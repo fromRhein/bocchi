@@ -18,7 +18,23 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。每轮开始先在此写本轮详细的算法实现策略，本轮目标完成后再精简归档到第三节。）
+### R7 轮（进行中：阻塞，等待用户裁定）
+
+**状态**：规则已归档（rules.md 第 9 节），发现 5 组阻塞项，按注意事项第 7 条**停轮**，未写业务代码。
+
+**已完成的非规则事项**：用户第 17 条（GitHub Pages）已核实——仓库 Settings → Pages 的 Source 已是 `GitHub Actions`，`https://fromrhein.github.io/bocchi/` 返回 200，无头浏览器跑通完整交互（落子 / 换手 / 建炮兵 / 转向 / 铺 1 格铁路），无 pageErrors。远端 R4 音效提交（fffb4e8 / f35d26b / 970738a / 48a3db7）保持不动，`music/` 未跟踪目录不入库。
+
+**阻塞项**（详见 rules.md 9.1）：补给传导与阻断、工兵拆除语义、规则 6 荧光范围、横版棋盘落位、斜线方向。
+
+**裁定后的实现策略草案**（待细化，按此执行）：
+1. 棋盘转置：`BOARD_ROWS=10 / BOARD_COLS=16`，`getCell` 仍为 `board[row-1][col-1]`；初始大本营改由「转置映射」生成——旧 (r,c) → 新 (c,r)，红 `(1,1)(1,2)(1,3)(1,4)`、蓝 `(7,16)(8,16)(9,16)(10,16)`；`checkVictory` 与 `BASE_LAYOUT` 同步。
+2. 补给层：新增 `src/game/supply.ts`，`computeSupply(board, player): boolean[][]`——以「已补给」集合做 BFS，每个已补给补给单位（步兵/铁路/要塞）把自身 + 8 邻域加入下一层，直到不动点；`isSupplied(state,coord)` 供行动校验调用；`GameState.supply` 缓存，任何棋盘变更后重算。
+3. 行动门禁：`canPlacePiece` / `availableOptions` / 炮击 / 展开 / 毒气蔓延 / 要塞保护全部加 `isSupplied` 前置判定。
+4. 工兵：`Piece.type` 增 `"sapper"`（由步兵升级而来），`GameState.menu` 给步兵追加「升级为工兵」；升级消耗本回合动作；工兵行动 = 拆铁路（选 ≤2 格，须自身或其 8 邻）/ 拆屏障（选 ≤2 个，须 8 邻）。
+5. 矢量图标：新增 `src/ui/icons.ts`，用 SVG 画要塞（放大方块 + 居中编号）、炮兵（两条平行线，横竖同一路径旋转）、毒气（V 形开口按 facing 旋转）、工兵（圆 + 铲子）；候选栏与棋盘复用同一图标函数。
+6. 斜线阴影：`.fire-zone`（红 `/`）、`.gas-zone`（绿 `\\`）用 `repeating-linear-gradient` 铺满格子，火力区无单位也画。
+7. 布局：`.board` 改 16 列 × 10 行，`--cell: clamp(...)` 由视口最短板推导，整页 `overflow: hidden`；删除顶部状态栏，回合按钮左侧放红/蓝圆点。
+8. 唯一真相：所有新增判定写成纯函数，单测覆盖补给连通/断链、工兵拆除、横版大本营、胜负判定。
 
 ## 三、项目综合算法实现说明
 
@@ -184,11 +200,11 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 
 本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
 
-1. **GitHub Pages（长期方案，需仓库管理员一次性启用）**
+1. **GitHub Pages（长期方案，已启用并验证）**
    - 工作流 `.github/workflows/deploy.yml`：push main → pnpm install/test/build → upload-pages-artifact → deploy-pages。
    - **前置条件**：仓库 Settings → Pages → Source 选 `GitHub Actions`；没启用前 `actions/deploy-pages` 必失败。
    - 实测限制：用 `GITHUB_TOKEN` 调 `POST /repos/{owner}/{repo}/pages` 返回 403 `Resource not accessible by integration`，CI 无法自己开启 Pages，必须由有 admin 权限的人点一次。
-   - 启用后地址 `https://fromrhein.github.io/bocchi/`，每次 push main 自动更新。
+   - 启用后地址 `https://fromrhein.github.io/bocchi/`，每次 push main 自动更新。**2026-11-29 已由用户在 Settings → Pages 把 Source 设为 `GitHub Actions`，实测首页返回 200，无头浏览器跑通全流程（无 pageErrors）**。
 2. **cloudflared 临时隧道（立刻可玩）**
    - `./.tools/cloudflared.exe tunnel --url http://127.0.0.1:5173 --no-autoupdate --logfile .tmp/cf.log`
    - 域名形如 `https://xxx.trycloudflare.com`，**每次重启都变**，进程或本机停止即失效。
