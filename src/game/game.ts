@@ -87,8 +87,6 @@ export interface GameState {
   history: string[];
   /** 本次操作产生的音效事件（由界面取走播放） */
   events: SoundId[];
-  /** 是否静音 */
-  muted: boolean;
 }
 
 /** 对手 */
@@ -116,10 +114,8 @@ export function undo(state: GameState): boolean {
   }
   const restored = JSON.parse(last) as GameState;
   const stack = state.history;
-  const muted = state.muted;
   Object.assign(state, restored);
   state.history = stack;
-  state.muted = muted;
   state.events = [];
   state.message = "已悔棋，请继续操作";
   emit(state, "undo");
@@ -147,7 +143,6 @@ export function createGame(): GameState {
     serials: { red: 0, blue: 0 },
     history: [],
     events: [],
-    muted: false,
   };
   return state;
 }
@@ -177,12 +172,6 @@ function useAction(state: GameState): void {
 /** 记录一个音效事件 */
 function emit(state: GameState, id: SoundId): void {
   state.events.push(id);
-}
-
-/** 切换静音 */
-export function toggleMute(state: GameState): void {
-  state.muted = !state.muted;
-  state.message = state.muted ? "已静音" : "已开启声音";
 }
 
 /** 检查胜负并写入状态 */

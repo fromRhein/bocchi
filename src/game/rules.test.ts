@@ -27,7 +27,7 @@ import {
   spreadGasForPlayer,
   syncGasSupply,
 } from "./effects";
-import { computeSupplyCells } from "./supply";
+import { computeSupplyCells, computeSupplyLinks } from "./supply";
 import {
   availableOptions,
   chooseAction,
@@ -358,5 +358,46 @@ describe("胜负与其它", () => {
       { row: 2, col: 1 },
       { row: 3, col: 1 },
     ]);
+  });
+
+  it("补给链路把大本营的两个步兵连起来", () => {
+    const board = createInitialBoard();
+    const links = computeSupplyLinks(board);
+    // 红方 (2,1) 与 (3,1) 相邻，应该有至少一条属于红方的链路
+    const redLinks = links.filter((link) => link.player === "red");
+    expect(redLinks.length).toBeGreaterThan(0);
+    expect(
+      redLinks.some(
+        (link) =>
+          (link.from.row === 2 && link.from.col === 1 && link.to.row === 3 && link.to.col === 1) ||
+          (link.to.row === 2 && link.to.col === 1 && link.from.row === 3 && link.from.col === 1),
+      ),
+    ).toBe(true);
+  });
+
+  it("补给链路随补给范围延伸（新增铁路会带出新链路）", () => {
+    const board = createInitialBoard();
+    const before = computeSupplyLinks(board).filter((link) => link.player === "red").length;
+    // 红方步兵 (3,1) 相邻铺一格铁路，铁路本身是补给节点
+    getCell(board, 4, 1).railway = true;
+    const after = computeSupplyLinks(board).filter((link) => link.player === "red").length;
+    expect(after).toBeGreaterThan(before);
+  });
+
+  it("每一对节点只产生一条链路（不会画两遍）", () => {
+    const board = createInitialBoard();
+    const keys = computeSupplyLinks(board).map(
+      (link) =>
+        link.player +
+        ":" +
+        link.from.row +
+        "," +
+        link.from.col +
+        "-" +
+        link.to.row +
+        "," +
+        link.to.col,
+    );
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });

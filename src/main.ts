@@ -10,7 +10,6 @@ import {
   endTurn,
   handleCellClick,
   selectPiece,
-  toggleMute,
   undo,
 } from "./game/game";
 import { mountGame } from "./ui/render";
@@ -36,13 +35,18 @@ function redraw(): void {
   view.render(state);
 }
 
-/** 浏览器要求先有用户手势才允许出声：第一次点击/按键时解锁并起播配乐 */
+/**
+ * 浏览器要求「先有用户手势」才允许出声，所以每次手势都试着解锁，
+ * 直到 AudioContext 真正 running（这时起播的配乐才有声音）才把监听摘掉。
+ */
 function unlockAudio(): void {
   audio.unlock();
-  audio.setMuted(state.muted);
+  if (!audio.isRunning()) return;
+  window.removeEventListener("pointerdown", unlockAudio);
+  window.removeEventListener("keydown", unlockAudio);
 }
-window.addEventListener("pointerdown", unlockAudio, { once: true });
-window.addEventListener("keydown", unlockAudio, { once: true });
+window.addEventListener("pointerdown", unlockAudio);
+window.addEventListener("keydown", unlockAudio);
 
 view = mountGame(app, {
   onSelectPalette(choice) {
@@ -90,11 +94,6 @@ view = mountGame(app, {
   onCancel() {
     cancelPending(state);
     flushSounds();
-    redraw();
-  },
-  onToggleMute() {
-    toggleMute(state);
-    audio.setMuted(state.muted);
     redraw();
   },
 });

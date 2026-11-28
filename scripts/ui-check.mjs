@@ -1,10 +1,39 @@
-// 用真实浏览器（Edge）跑一遍 R7 的界面与交互流程
+// 用真实浏览器（Edge）跑一遍界面与交互流程
 // 棋盘是横版 16 列 × 10 行，所以第 (row, col) 格的序号是 (row-1)*16 + (col-1)
+// 除游戏流程外，这里还断言两件 R8 的事：声音真的走 WebAudio 播出去、补给线是动画虚线。
 import { chromium } from "playwright-core";
 
 const url = process.env.BOCCHI_URL ?? "http://127.0.0.1:4173/";
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+// --autoplay-policy：无头浏览器默认会拦自动播放，这个参数让它和"用户点过页面"一样
+const browser = await chromium.launch({
+  channel: "msedge",
+  headless: true,
+  args: ["--autoplay-policy=no-user-gesture-required"],
+});
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+// 在页面脚本之前埋钩子，统计 AudioContext 与 AudioBufferSourceNode.start，
+// 用来证明声音不是"调用了 play() 就算数"，而是真的送去声卡播放。
+await page.addInitScript(() => {
+  const probe = { contexts: 0, starts: 0, instances: [] };
+  window.__audioProbe = probe;
+  const NativeContext = window.AudioContext;
+  if (typeof NativeContext === "function") {
+    class ProbedContext extends NativeContext {
+      constructor(...args) {
+        super(...args);
+        probe.contexts += 1;
+        probe.instances.push(this);
+      }
+    }
+    window.AudioContext = ProbedContext;
+  }
+  const nativeStart = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (...args) {
+    probe.starts += 1;
+    return nativeStart.apply(this, args);
+  };
+});
 
 const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(String(error)));
@@ -25,11 +54,20 @@ let failed = null;
 try {
   await page.goto(url, { waitUntil: "networkidle" });
 
+  const animationName = await page
+    .locator(".supply-line")
+    .first()
+    .evaluate((node) => getComputedStyle(node).animationName);
+
   await record("初始状态", {
     棋盘格数: await page.locator(".cell").count(),
     候选栏按钮数: await page.locator(".palette-item").count(),
     矢量棋子数: await page.locator(".piece svg").count(),
-    补给虚线格数: await page.locator(".supply-edge").count(),
+    补给链路条数: await page.locator(".supply-line").count(),
+    当前方高亮链路: await page.locator(".supply-line.active").count(),
+    旧的补给描边数: await page.locator(".supply-edge").count(),
+    补给链路动画: animationName,
+    静音按钮数: await page.locator(".action-button", { hasText: "🔊" }).count(),
     回合点: await page.locator(".turn-dot").getAttribute("class"),
   });
 
@@ -37,7 +75,10 @@ try {
   await page.locator(".palette-item", { hasText: "步兵" }).click();
   steps.push(["红方选步兵后的荧光格数", await page.locator(".cell.hint").count()]);
   await cellAt(2, 2).click();
-  await record("红方落步兵后", { 该格有棋子: (await cellAt(2, 2).locator(".piece").count()) > 0 });
+  await record("红方落步兵后", {
+    该格有棋子: (await cellAt(2, 2).locator(".piece").count()) > 0,
+    补给链路条数: await page.locator(".supply-line").count(),
+  });
 
   await endTurn();
   await record("换手后");
@@ -67,7 +108,10 @@ try {
   await cellAt(3, 1).click();
   steps.push(["已点选铁路格数", await page.locator(".cell.picked").count()]);
   await endTurn();
-  await record("铁路结算后", { 铁路格数: await page.locator(".cell.railway").count() });
+  await record("铁路结算后", {
+    铁路格数: await page.locator(".cell.railway").count(),
+    补给链路条数: await page.locator(".supply-line").count(),
+  });
 
   // 蓝方 -> 红方，点步兵看升级选项
   await endTurn();
@@ -81,6 +125,22 @@ try {
   await endTurn();
   await cellAt(2, 2).click();
   steps.push(["工兵行动菜单", await page.locator(".panel .action-button").allTextContents()]);
+
+  // 声音：等一会儿让音频解码完成，再取统计
+  await page.waitForFunction(() => window.__audioProbe && window.__audioProbe.starts > 0, null, {
+    timeout: 20000,
+  });
+  const audioProbe = await page.evaluate(() => {
+    const probe = window.__audioProbe;
+    return {
+      contexts: probe.contexts,
+      starts: probe.starts,
+      states: probe.instances.map((context) => context.state),
+      currentTime: probe.instances.map((context) => Math.round(context.currentTime)),
+      sfxSources: probe.starts,
+    };
+  });
+  steps.push(["声音探针（WebAudio）", audioProbe]);
 } catch (error) {
   failed = String(error).slice(0, 400);
 }

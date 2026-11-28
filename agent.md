@@ -18,7 +18,7 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。下一轮规则输入后，按注意事项第 4 条先在此写详细算法策略，再编码。）
+（暂无进行中的轮次。新一轮规则到达后，先在这里写策略再动代码。）
 
 <!-- 已归档的轮次策略见第三节对应小节 -->
 
@@ -68,12 +68,15 @@ D:/bocchi
 │  │  └─ engine.ts     音频引擎：解锁、音效、环境音、配乐、静音
 │  ├─ game/
 │  │  ├─ types.ts      Player / PieceType / Piece / Cell / Board / Coord
-│  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营
-│  │  ├─ rules.ts      接壤判定、单位可落格、铁路可铺判定
+│  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营、铁路归属
+│  │  ├─ supply.ts     补给范围（BFS）与补给链路（节点连线）
+│  │  ├─ rules.ts      接壤判定、单位可落格、铁路可铺判定、要塞保护
+│  │  ├─ effects.ts    炮击/爆炸/展开/毒气蔓延与补给同步/胜负
 │  │  ├─ rules.test.ts 规则层单测
 │  │  └─ game.ts       游戏状态与点击处理
 │  └─ ui/
-│     └─ render.ts     DOM 渲染（棋盘 + 候选栏 + 状态栏）
+│     ├─ icons.ts      全部棋子的 SVG 矢量图标
+│     └─ render.ts     DOM 渲染（棋盘 + 补给链路 SVG + 候选栏 + 侧栏）
 ├─ rules.md            规则书（按轮次维护）
 └─ agent.md            本手册
 ```
@@ -127,6 +130,11 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 门禁：`canPlacePiece`、要塞保护、要塞展开、开炮、毒气蔓延与同步、棋子行动菜单都先查 `isSupplied`。
 - 例外：空铁路铺设（`canPlaceRailway`）不走补给门禁，否则开局三格铁路无法落地（连通性规则本身已经把范围限死在步兵接壤区）。
 
+**补给链路**（`computeSupplyLinks(board)`，R8）
+- 节点：某方「已补给 且 可传导」的格——己方步兵 / 工兵 / 要塞格，以及己方或共有的铁路格。
+- 边：两个节点在 8 邻域内就连一条线；端点用 `coordKey` 排序、只保留 `from` 偏上/偏左的一侧，保证同一对节点只出一条。
+- 双方各算一遍，所以共有铁路段两方都会画出自己的颜色。
+
 **回合状态机**（`src/game/game.ts`）
 - 一轮动作集合：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动 / 升级为工兵 / 工兵拆除，只能选一个；做完不自动换手，必须点「进入下一回合」。
 - 工兵拆除是唯一「不占本回合行动」的动作：用独立的 `demolitionUsed` 标记，拆完仍可建造或开炮。
@@ -170,7 +178,9 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 棋子一律 SVG 矢量（`src/ui/icons.ts`，viewBox `0 0 100 100`）：步兵空心圆、工兵圆 + 铲子、屏障 X、要塞实心方块 + 居中编号、炮兵两条平行线（横竖同一图形，只换坐标）、毒气 V 形箭头按 `DIRECTION_ANGLE` 旋转（`up = 0` 时箭头朝上）、铁路横线 + 中点。棋盘与候选栏共用 `createPieceIcon` / `createPaletteIcon`，不再用字符。
 - 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}`；四周都没有铁路时补左右两段横轨，避免只剩一个点看不出是铁路；棋子叠在铁路之上，铁路格本身不设底色。
 - 阴影与荧光：`.cell.zone-fire` 红斜线 45°、`.cell.zone-gas` 绿斜线 -45°（方向相反，两种同时命中时两条渐变一起画）；`.cell.shield-red` / `.cell.shield-blue` 是要塞保护范围底色（双方常显）；`.gas` 是绿色迷雾覆盖层，已冒出毒气的格子同时带绿斜线。
-- 补给：`.supply-edge` 画在当前方补给范围的边界边上，用 `--edge` 变量按红/蓝取色（虚线）。
+- 补给链路：棋盘内插一层 SVG（`.supply-links`，`viewBox` 用 `0 0 16 10`，一格 = 1 用户单位，随格子缩放），每条链路一个 `<line>`，端点取格中心 `(col-0.5, row-0.5)`，两端各缩进 0.26 格，虚线只落在两枚棋子的空隙里、不戳进图标内部。
+- 链路配色与动效：红 `rgba(192,57,43,.9)`、蓝 `rgba(44,95,208,.9)`；当前行动方 `.active` 更粗（0.075 格）更亮，另一方 0.045 格 + 0.5 透明度。`stroke-dasharray: .16 .12` 配 `keyframes supply-flow`（`stroke-dashoffset` 0 → -0.36）1.2s 线性无限循环，`prefers-reduced-motion` 下关闭。
+- 层级：`.board { position: relative }` + SVG `z-index: 1` `pointer-events: none`——压在格子底纹之上、棋子图标（`z-index: 2`）之下，不挡点选。
 - 高亮与状态：`.hint` 可放置、`.target` 炮击目标、`.picked` 已点选、`.piece.cutoff` 脱离补给、`.piece.paralyzed` 被毒气瘫痪、`.piece.damaged` 要塞掉血（黑 X 线）、`.icon-serial` 要塞编号。
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（160 格无性能问题）。
@@ -206,6 +216,10 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **毒气箭头方向反了（R7）**：path 画成「尖端朝下」时 0° 看起来像朝下，与 `up` 相反；统一成 `up = 0` 时尖端朝上，facing 与图形才一致。
 - **孤立铁路只剩一个点（R7）**：单格铁路四向都没有相邻铁路时只画中心 `.rail-dot`，看不出是铁路；补左右两段 `.rail-seg`。
 - **空棋盘测试会误判补给（R7）**：要塞保护、毒气蔓延都要求单位在补给内，`createEmptyBoard` 上的用例会整体失效；这类用例必须改用 `createInitialBoard` 或先放大本营步兵。
+- **`play()` 的 reject 被吞掉（R8）**：`new Audio(url).play().catch(()=>{})` 在自动播放策略下会静默失败——文件能解码、`currentTime` 也会走，但一点声音都没有。判断"到底有没有出声"不能看 `paused`，要看 `AudioContext.state` 是否为 `running` 且有 `AudioBufferSourceNode.start` 调用。
+- **无头浏览器默认拦自动播放（R8）**：playwright 里要带 `--autoplay-policy=no-user-gesture-required`，否则 `ctx.state` 一直是 `suspended`，测不出真实通路。
+- **SVG 线戳进棋子图标（R8）**：链路端点取格中心会画进空心图标内部，看起来像棋子被穿透；两端各缩进 0.26 格后只留棋子之间的空隙。
+- **vite preview 有进程锁（R8）**：同项目已有 preview 在跑时新进程直接报 `Found another Vite preview process`；验证前先确认端口上跑的就是最新 `dist`（改完源码必须重新 `pnpm build`）。
 
 ### 3.9 部署与公网访问
 
@@ -231,14 +245,14 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 ### 3.10 音频系统（R4）
 
 - **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
-- **引擎**：`src/audio/engine.ts` 导出单例 `audio`。`unlock()` 首次手势后起播两条循环长音轨；`play(id)` 每次 `new Audio(...)` 播一次性音效（允许叠音，播完即弃）；`setMuted()` 同时静音并暂停/恢复长音轨。
+- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 18 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
 - **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
-- **静音开关**：`state.muted` 存在游戏状态里，回合框按钮切换（🔊 声音 / 🔇 静音）；静音时 `play()` 直接返回，长音轨 `pause()`。
+- **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 
 ### 3.11 版本记录
 
@@ -253,4 +267,5 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R4 | 音频系统：18 种音效 + 雨声环境音 + 循环配乐（音量低于音效）+ 静音开关；单文件版改到 docs/play.html 以带上音频；新增 audio-check / mute-check / file-play-check 验证脚本；类型检查、27 个单测、构建与浏览器验证通过 |
 | R6 | 换掉突兀的金属音：建要塞/建炮兵由铁砧音、换回合由铜钟音改为 deepslate/calcite 方块放置音并补增益，运行音量下调；新增 make-sfx / sfx-check 脚本；27 个单测与浏览器验证通过 |
 | R5 | 音频调优：环境音去掉鸟鸣并按用户"仍偏突出"的反馈再降 7 dB（低通 520 Hz、起伏 0.25、播放音量 0.16）；配乐加入动态压缩 + 响度归一（LRA 19.7 → 7.3 LU，I -18.9 LUFS，峰值 -3.7 dBFS）；新增 make-ambient / make-music 可复现脚本；27 个单测与浏览器验证通过 |
+| R8 | 删除静音按钮与 `state.muted`；音频引擎由 `HTMLAudioElement` 改为 WebAudio（`AudioContext` + `decodeAudioData` + 三条母线，失败回退旧通路）；补给连线由「格子边界描边」改为棋子之间的 SVG 链路（`computeSupplyLinks`，两端缩进 0.26 格），加 `supply-flow` 流动动画；31 个单测、构建、无头 Edge（含 `AudioContext.state=running` 与 21 次 source.start 断言）通过 |
 | R7 | 规则书 v6；棋盘改横版 16×10 并重排大本营；补给系统（BFS 逐层外传 + 动态红蓝虚线 + 行动门禁）；工兵升级与拆除铁路/屏障；毒气与补给联动（失补给消散、重连立刻蔓延、转向/移除消散）；全部棋子改 SVG 矢量图标（要塞放大带编号、炮兵横竖同形、毒气箭头随开口旋转）；炮兵红色斜线火力区 + 毒气绿色反向斜线；整盘一屏自适应（4 种窗口尺寸无滚动）；28 个单测、构建与浏览器全流程验证通过 |

@@ -42,6 +42,7 @@ body {
 
 /* ---------- 棋盘 ---------- */
 .board {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(16, var(--cell));
   grid-auto-rows: var(--cell);
@@ -169,47 +170,56 @@ body {
   box-shadow: inset 0 0 0 3px #2f8f4e;
 }
 
-/* 补给范围虚线（当前方） */
-.supply-edge {
+/* 补给链路：连在棋子/铁路之间的虚线，会流动 */
+.supply-links {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   z-index: 1;
+  overflow: visible;
 }
 
-.supply-edge.red {
-  --edge: rgba(192, 57, 43, 0.85);
+.supply-line {
+  fill: none;
+  /* 线宽用格子坐标（1 = 一格），换分辨率时自动跟着缩放 */
+  stroke-width: 0.045;
+  stroke-dasharray: 0.16 0.12;
+  stroke-linecap: round;
+  opacity: 0.5;
+  animation: supply-flow 1.2s linear infinite;
 }
 
-.supply-edge.blue {
-  --edge: rgba(44, 95, 208, 0.85);
+.supply-line.red {
+  stroke: rgba(192, 57, 43, 0.9);
 }
 
-.supply-edge.up {
-  left: 0;
-  right: 0;
-  top: 0;
-  border-top: 2px dashed var(--edge);
+.supply-line.blue {
+  stroke: rgba(44, 95, 208, 0.9);
 }
 
-.supply-edge.down {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-bottom: 2px dashed var(--edge);
+/* 当前行动方的链路更粗更亮 */
+.supply-line.active {
+  stroke-width: 0.075;
+  opacity: 1;
 }
 
-.supply-edge.left {
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-left: 2px dashed var(--edge);
+/* 虚线朝「下游」流动，表示补给从大本营传出去 */
+@keyframes supply-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+
+  to {
+    stroke-dashoffset: -0.36;
+  }
 }
 
-.supply-edge.right {
-  top: 0;
-  bottom: 0;
-  right: 0;
-  border-right: 2px dashed var(--edge);
+@media (prefers-reduced-motion: reduce) {
+  .supply-line {
+    animation: none;
+  }
 }
 
 /* ---------- 棋子（矢量图标） ---------- */

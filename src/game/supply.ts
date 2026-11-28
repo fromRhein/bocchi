@@ -54,3 +54,40 @@ function canConductSupply(cell: Cell, player: Player): boolean {
 export function isSupplied(board: Board, player: Player, coord: Coord): boolean {
   return computeSupplyCells(board, player).has(coordKey(coord));
 }
+/**
+ * 补给链路（R8 规则 3/4）：把「补给是怎么传下去的」画成棋子与铁路之间的连线。
+ *
+ * 做法：对双方分别求一次补给范围，凡是「被补给到的可传导格」（己方步兵/工兵/要塞、
+ * 以及己方或共有的铁路格）都是链路节点；两个节点在 8 邻域内就有一条链路。
+ * 为了方便渲染，把端点按行/列排序，只保留 from 小的一侧，保证每条边只出现一次。
+ */
+export type SupplyLink = {
+  /** 这条链路属于哪一方 */
+  player: Player;
+  from: Coord;
+  to: Coord;
+};
+
+export function computeSupplyLinks(board: Board): SupplyLink[] {
+  const links: SupplyLink[] = [];
+  for (const player of ["red", "blue"] as Player[]) {
+    const lit = computeSupplyCells(board, player);
+    const nodes: Coord[] = [];
+    for (const key of lit) {
+      const [rowText, colText] = key.split(",");
+      const coord = { row: Number(rowText), col: Number(colText) };
+      if (canConductSupply(getCell(board, coord.row, coord.col), player)) nodes.push(coord);
+    }
+    const nodeKeys = new Set(nodes.map((coord) => coordKey(coord)));
+    for (const from of nodes) {
+      for (const to of neighbors8(from)) {
+        if (!nodeKeys.has(coordKey(to))) continue;
+        // 只保留「行小的一侧」或「同行列小的一侧」，避免同一条线画两遍
+        if (to.row < from.row) continue;
+        if (to.row === from.row && to.col <= from.col) continue;
+        links.push({ player, from, to });
+      }
+    }
+  }
+  return links;
+}

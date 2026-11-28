@@ -11,7 +11,7 @@ import { artilleryZoneCells, isParalyzedByGas } from "../game/effects";
 import { getHighlightCells, remainingCounts, supplyView } from "../game/game";
 import type { ActionKind, GameState } from "../game/game";
 import { fortressProtectionCells } from "../game/rules";
-import { computeSupplyCells } from "../game/supply";
+import { computeSupplyCells, computeSupplyLinks } from "../game/supply";
 import type { BuildChoice, Cell, Coord, Direction8, Orientation, Piece, Player } from "../game/types";
 import { createPaletteIcon, createPieceIcon } from "./icons";
 
@@ -58,8 +58,8 @@ const RAIL_SIDES: { name: "up" | "down" | "left" | "right"; dr: number; dc: numb
   { name: "right", dr: 0, dc: 1 },
 ];
 
-/** 四方向（补给虚线用） */
-const EDGE_SIDES: { name: "up" | "down" | "left" | "right"; dr: number; dc: number }[] = RAIL_SIDES;
+/** SVG 命名空间（补给链路用矢量画线） */
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface GameHandlers {
   onSelectPalette: (choice: BuildChoice) => void;
@@ -70,7 +70,6 @@ export interface GameHandlers {
   onOrientation: (value: Orientation | Direction8) => void;
   onDemolishConfirm: () => void;
   onCancel: () => void;
-  onToggleMute: () => void;
 }
 
 export type GameView = { render: (state: GameState) => void };
@@ -140,21 +139,41 @@ function gasZoneCells(state: GameState, player: Player): Coord[] {
   return result;
 }
 
-/** 补给范围的边界：返回每格要画哪几条虚线边 */
-function supplyEdges(lit: Set<string>): Map<string, ("up" | "down" | "left" | "right")[]> {
-  const edges = new Map<string, ("up" | "down" | "left" | "right")[]>();
-  for (const key of lit) {
-    const [row, col] = key.split(",").map(Number);
-    const sides: ("up" | "down" | "left" | "right")[] = [];
-    for (const side of EDGE_SIDES) {
-      const nextRow = row + side.dr;
-      const nextCol = col + side.dc;
-      const open = !inBounds(nextRow, nextCol) || !lit.has(nextRow + "," + nextCol);
-      if (open) sides.push(side.name);
-    }
-    if (sides.length > 0) edges.set(key, sides);
+/** 棋盘坐标 → 格子中心的 SVG 坐标（一格 = 1 个用户单位） */
+function cellCenter(coord: Coord): { x: number; y: number } {
+  return { x: coord.col - 0.5, y: coord.row - 0.5 };
+}
+
+/**
+ * 补给链路：把补给怎么从大本营传导下去画成棋子/铁路之间的动态虚线。
+ * 棋盘是 16×10 格等大的正方形格，所以 viewBox 直接用 16×10，一格一个单位，
+ * 换分辨率时线宽会自动跟着格子缩放。
+ */
+function createSupplyLinks(state: GameState): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "supply-links");
+  svg.setAttribute("viewBox", "0 0 " + BOARD_COLS + " " + BOARD_ROWS);
+  // 线的两端各缩进一点，让虚线只出现在两枚棋子的空隙里，不会戳进图标内部
+  const trim = 0.26;
+  for (const link of computeSupplyLinks(state.board)) {
+    const from = cellCenter(link.from);
+    const to = cellCenter(link.to);
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    const unitX = dx / length;
+    const unitY = dy / length;
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", String(from.x + unitX * trim));
+    line.setAttribute("y1", String(from.y + unitY * trim));
+    line.setAttribute("x2", String(to.x - unitX * trim));
+    line.setAttribute("y2", String(to.y - unitY * trim));
+    // 当前行动方更粗更亮，另一方淡一点
+    const active = link.player === state.currentPlayer ? " active" : "";
+    line.setAttribute("class", "supply-line " + link.player + active);
+    svg.append(line);
   }
-  return edges;
+  return svg;
 }
 
 /** 装配界面 */
@@ -176,7 +195,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     protection: { red: Set<string>; blue: Set<string> },
     fireZone: Coord[],
     gasZone: Coord[],
-    edges: Map<string, ("up" | "down" | "left" | "right")[]>,
     supply: Set<string>,
   ): HTMLElement {
     const cell: Cell = getCell(state.board, coord.row, coord.col);
@@ -215,14 +233,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       // 已经冒出毒气的格子同样用绿色斜线标识
       node.classList.add("zone-gas");
       node.append(element("div", "gas"));
-    }
-
-    // 当前方的补给范围虚线
-    const sides = edges.get(coordKey(coord));
-    if (sides) {
-      for (const sideName of sides) {
-        node.append(element("div", "supply-edge " + state.currentPlayer + " " + sideName));
-      }
     }
 
     if (highlights.some((item) => sameCoord(item, coord))) {
@@ -382,10 +392,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     endTurn.addEventListener("click", () => handlers.onEndTurn());
     const undoButton = element("button", "action-button ghost", "悔棋");
     undoButton.addEventListener("click", () => handlers.onUndo());
-    const muteButton = element("button", "action-button ghost", state.muted ? "🔇" : "🔊");
-    muteButton.title = state.muted ? "取消静音" : "静音";
-    muteButton.addEventListener("click", () => handlers.onToggleMute());
-    row.append(dot, endTurn, undoButton, muteButton);
+    row.append(dot, endTurn, undoButton);
     box.append(row);
     if (state.winner) {
       box.append(element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"));
@@ -402,9 +409,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     };
     const fireZone = [...fireZoneCells(state, "red"), ...fireZoneCells(state, "blue")];
     const gasZone = [...gasZoneCells(state, "red"), ...gasZoneCells(state, "blue")];
-    const edges = supplyEdges(supply[state.currentPlayer]);
 
     boardEl.innerHTML = "";
+    // 补给链路铺在棋格底纹之上、棋子之下
+    boardEl.append(createSupplyLinks(state));
     for (let row = 1; row <= BOARD_ROWS; row++) {
       for (let col = 1; col <= BOARD_COLS; col++) {
         boardEl.append(
@@ -415,7 +423,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
             protection,
             fireZone,
             gasZone,
-            edges,
             supply[state.currentPlayer],
           ),
         );
