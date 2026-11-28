@@ -8,7 +8,7 @@
 
 **早期版本试玩/参与策划：H（ao）、S**
 
-**Deepseek-Harness+Deepseek-V4.1flash、Claude-opus5.5、GPT-Astra6.2**
+**Deepseek-Harness + Deepseek-V4.1flash、Claude-opus5.5、GPT-astra6.2**
 
 **架构设计/联机策略/规则策略100%人工手搓，AI仅负责算法实现/规则整理**
 
