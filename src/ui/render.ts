@@ -70,6 +70,7 @@ export interface GameHandlers {
   onAction: (kind: ActionKind) => void;
   onOrientation: (value: Orientation | Direction8) => void;
   onCancel: () => void;
+  onToggleMute: () => void;
 }
 
 /** 造一个元素 */
@@ -282,7 +283,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     endTurn.addEventListener("click", () => handlers.onEndTurn());
     const undoButton = element("button", "action-button ghost", "悔棋");
     undoButton.addEventListener("click", () => handlers.onUndo());
-    row.append(endTurn, undoButton);
+    const muteButton = element("button", "action-button ghost", state.muted ? "🔇 静音" : "🔊 声音");
+    muteButton.addEventListener("click", () => handlers.onToggleMute());
+    row.append(endTurn, undoButton, muteButton);
     box.append(row);
     if (state.winner) {
       box.append(

@@ -1,4 +1,6 @@
 import "./style.css";
+import { audio } from "./audio/engine";
+import type { SoundId } from "./audio/engine";
 import {
   cancelPending,
   chooseAction,
@@ -7,6 +9,7 @@ import {
   endTurn,
   handleCellClick,
   selectPiece,
+  toggleMute,
   undo,
 } from "./game/game";
 import { mountGame } from "./ui/render";
@@ -21,22 +24,39 @@ const state = createGame();
 
 let view: GameView;
 
+/** 把队列里的音效事件播放掉 */
+function flushSounds(): void {
+  const events = state.events.splice(0, state.events.length);
+  for (const event of events) audio.play(event as SoundId);
+}
+
 /** 每次改动后重绘 */
 function redraw(): void {
   view.render(state);
 }
 
+/** 浏览器要求先有用户手势才允许出声：第一次点击/按键时解锁并起播配乐 */
+function unlockAudio(): void {
+  audio.unlock();
+  audio.setMuted(state.muted);
+}
+window.addEventListener("pointerdown", unlockAudio, { once: true });
+window.addEventListener("keydown", unlockAudio, { once: true });
+
 view = mountGame(app, {
   onSelectPalette(choice) {
     selectPiece(state, choice);
+    flushSounds();
     redraw();
   },
   onCellClick(coord) {
     handleCellClick(state, coord);
+    flushSounds();
     redraw();
   },
   onEndTurn() {
     endTurn(state);
+    flushSounds();
     redraw();
   },
   onUndo() {
@@ -48,18 +68,27 @@ view = mountGame(app, {
     // 规则：悔棋需要征得敌方同意（热座用一个确认框代表敌方同意）
     if (!window.confirm("悔棋需要征得敌方同意，已征得同意？")) return;
     undo(state);
+    flushSounds();
     redraw();
   },
   onAction(kind) {
     chooseAction(state, kind);
+    flushSounds();
     redraw();
   },
   onOrientation(value) {
     chooseOrientation(state, value);
+    flushSounds();
     redraw();
   },
   onCancel() {
     cancelPending(state);
+    flushSounds();
+    redraw();
+  },
+  onToggleMute() {
+    toggleMute(state);
+    audio.setMuted(state.muted);
     redraw();
   },
 });

@@ -5,4 +5,6 @@ cdn-check.png
 play-check.png
 .tmp/
 .tools/
-audio/
+/audio/
+/docs/
+*.m4a

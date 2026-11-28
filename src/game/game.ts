@@ -20,6 +20,7 @@ import {
   MAX_ARTILLERY,
   MAX_POISON,
 } from "./rules";
+import type { SoundId } from "../audio/engine";
 import type { Board, BuildChoice, Coord, Direction8, Orientation, PieceType, Player } from "./types";
 
 /** 棋子身上可以执行的行动 */
@@ -58,6 +59,10 @@ export interface GameState {
   serials: Record<Player, number>;
   /** 悔棋栈（序列化的历史局面） */
   history: string[];
+  /** 本次操作产生的音效事件（由界面取走播放） */
+  events: SoundId[];
+  /** 是否静音 */
+  muted: boolean;
 }
 
 /** 对手 */
@@ -85,9 +90,13 @@ export function undo(state: GameState): boolean {
   }
   const restored = JSON.parse(last) as GameState;
   const stack = state.history;
+  const muted = state.muted;
   Object.assign(state, restored);
   state.history = stack;
+  state.muted = muted;
+  state.events = [];
   state.message = "已悔棋，请继续操作";
+  emit(state, "undo");
   return true;
 }
 
@@ -109,6 +118,8 @@ export function createGame(): GameState {
     winner: null,
     serials: { red: 0, blue: 0 },
     history: [],
+    events: [],
+    muted: false,
   };
   return state;
 }
@@ -134,12 +145,24 @@ function useAction(state: GameState): void {
   state.turnUsed = true;
 }
 
+/** 记录一个音效事件 */
+function emit(state: GameState, id: SoundId): void {
+  state.events.push(id);
+}
+
+/** 切换静音 */
+export function toggleMute(state: GameState): void {
+  state.muted = !state.muted;
+  state.message = state.muted ? "已静音" : "已开启声音";
+}
+
 /** 检查胜负并写入状态 */
 function refreshVictory(state: GameState): void {
   const winner = checkVictory(state.board);
-  if (winner) {
+  if (winner && !state.winner) {
     state.winner = winner;
     state.message = (winner === "red" ? "红方" : "蓝方") + "获胜！";
+    emit(state, "win");
   }
 }
 
@@ -152,6 +175,7 @@ function startTurn(state: GameState, player: Player): void {
   clearSelection(state);
   const logs = spreadGasForPlayer(state.board, player);
   applyAllGasEffects(state.board);
+  if (logs.length > 0) emit(state, "gas");
   refreshVictory(state);
   if (state.winner) return;
   state.message =
@@ -174,10 +198,13 @@ export function endTurn(state: GameState): void {
     }
     state.turnUsed = true;
     state.railPlan = [];
+    emit(state, "rail");
+    emit(state, "endturn");
     startTurn(state, otherPlayer(state.currentPlayer));
     return;
   }
   pushHistory(state);
+  emit(state, "endturn");
   startTurn(state, otherPlayer(state.currentPlayer));
 }
 
@@ -191,6 +218,7 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
   clearSelection(state);
   state.railPlan = [];
   state.selectedPiece = choice;
+  if (choice) emit(state, "click");
   if (choice === "railway") {
     state.message = "点选 1~3 格铁路，然后点「进入下一回合」结算";
     return;
@@ -234,9 +262,11 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       clearSelection(state);
       useAction(state);
       refreshVictory(state);
+      emit(state, "fire");
       state.message = "炮击命中！请点「进入下一回合」";
     } else {
       clearSelection(state);
+      emit(state, "invalid");
       state.message = "已取消炮击";
     }
     return;
@@ -255,9 +285,11 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       useAction(state);
       state.moving = null;
       state.menu = { coord, options: ["turn"] };
+      emit(state, "move");
       state.message = "已沿铁路移动，可点「转向」调整炮口（不额外消耗回合）";
     } else {
       clearSelection(state);
+      emit(state, "invalid");
       state.message = "已取消移动";
     }
     return;
@@ -270,19 +302,23 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       const already = state.railPlan.some((cell) => sameCoord(cell, coord));
       if (already) {
         state.railPlan = state.railPlan.filter((cell) => !sameCoord(cell, coord));
+        emit(state, "click");
         state.message = "已取消该格，当前 " + state.railPlan.length + "/3 格";
         return;
       }
       if (!nextCells.some((cell) => sameCoord(cell, coord))) {
+        emit(state, "invalid");
         state.message = "该格不能铺铁路（需接壤己方步兵且为空地）";
         return;
       }
       state.railPlan.push(coord);
+      emit(state, "click");
       state.message = "已点选 " + state.railPlan.length + "/3 格";
       return;
     }
     const type = state.selectedPiece;
     if (!canPlacePiece(state.board, state.currentPlayer, type, coord)) {
+      emit(state, "invalid");
       state.message = "该格不能放置" + (type === "artillery" ? "炮兵" : "这个棋子");
       return;
     }
@@ -298,6 +334,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     clearSelection(state);
     state.selectedPiece = null;
     refreshVictory(state);
+    emit(state, type === "fortress" ? "fortress" : "place");
     state.message = "落子完成，请点「进入下一回合」";
     return;
   }
@@ -309,15 +346,18 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     return;
   }
   if (piece.owner !== state.currentPlayer) {
+    emit(state, "invalid");
     state.message = "这是对方的棋子";
     return;
   }
   const options = availableOptions(state, coord);
   if (options.length === 0) {
+    emit(state, "invalid");
     state.message = "这个棋子现在没有可用行动";
     return;
   }
   state.menu = { coord, options };
+  emit(state, "click");
   state.message = "选择要执行的行动";
 }
 
@@ -369,6 +409,7 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     clearSelection(state);
     useAction(state);
     refreshVictory(state);
+    emit(state, "bomb");
     state.message = "爆炸完成，请点「进入下一回合」";
     return;
   }
@@ -379,6 +420,7 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     clearSelection(state);
     useAction(state);
     refreshVictory(state);
+    emit(state, "expand");
     state.message = "要塞展开完成，请点「进入下一回合」";
     return;
   }
@@ -393,6 +435,7 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
   if (kind === "move") {
     state.menu = null;
     state.moving = coord;
+    emit(state, "click");
     state.message = "请点击相连己方铁路上要移动到的空格";
     return;
   }
@@ -432,6 +475,7 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
       useAction(state);
       clearSelection(state);
       state.selectedPiece = null;
+      emit(state, "artillery");
       state.message = "炮兵已就位，请点「进入下一回合」";
       return;
     }
@@ -442,6 +486,7 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
       useAction(state);
       clearSelection(state);
       state.selectedPiece = null;
+      emit(state, "poison");
       state.message = "毒气发生器已就位，请点「进入下一回合」";
       return;
     }
@@ -463,6 +508,7 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     piece.orientation = value;
     clearSelection(state);
     if (!wasUsed) useAction(state);
+    emit(state, "turn");
     state.message = "炮口已转向，请点「进入下一回合」";
     return;
   }
@@ -474,6 +520,7 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     piece.gasBlocked = false;
     clearSelection(state);
     if (!wasUsed) useAction(state);
+    emit(state, "gas");
     state.message = "毒气方向已改变（旧毒气保留），请点「进入下一回合」";
   }
 }

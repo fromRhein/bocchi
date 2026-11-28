@@ -1,7 +1,7 @@
-// 把 docs/ 里的产物合并成一个自包含的 play.html：
+// 把 docs/ 里的产物合并成一个自包含的 docs/play.html：
 // CSS 内联为 <style>，JS 内联为普通 <script>（去掉 type="module"），
-// 这样双击用 file:// 打开也能玩，不依赖任何服务器或 CDN。
-import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+// 双击用 file:// 打开也能玩。音频（docs/audio）保持独立文件，随 play.html 同目录加载。
+import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 
 const html = readFileSync("docs/index.html", "utf8");
 const assets = readdirSync("docs/assets");
@@ -22,5 +22,10 @@ let output = html
 output = output.replace("</head>", `  <style>\n${css}\n  </style>\n</head>`);
 output = output.replace("</body>", `  <script>\n${js}\n  </script>\n</body>`);
 
-writeFileSync("play.html", output, "utf8");
-console.log("已生成 play.html:", output.length, "字节");
+writeFileSync("docs/play.html", output, "utf8");
+console.log("已生成 docs/play.html:", output.length, "字节");
+if (existsSync("docs/audio")) {
+  console.log("音频目录 docs/audio 就绪，双击 docs/play.html 即有声音");
+} else {
+  console.log("警告：docs/audio 不存在，play.html 将没有声音（请先 pnpm build:docs）");
+}

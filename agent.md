@@ -40,19 +40,26 @@ D:/bocchi
 ├─ package.json        依赖与脚本
 ├─ tsconfig.json       TS 配置（include: src, vite.config.ts）
 ├─ vite.config.ts      Vite 配置（base "./"，端口 5173）
-├─ .gitignore          忽略 node_modules / dist / docs 之外的截图 / .tmp / .tools
+├─ .gitignore          忽略 node_modules / dist / docs / 素材 audio / *.m4a / 截图 / .tmp / .tools
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
 │  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑最小交互流程
 │  ├─ cdn-check.mjs    用无头浏览器打开任意 URL，检查棋盘是否渲染
-│  └─ make-single-file.mjs  把 docs/ 产物合并成自包含 play.html
-├─ docs/               静态构建产物（供 CDN 直链 / 下载）
-├─ play.html           单文件版，双击即可玩（file:// 可用）
+│  ├─ make-single-file.mjs  把 docs/ 产物合并成自包含 docs/play.html
+│  ├─ extract-mc-sounds.mjs 按 Minecraft 资产表解出 ogg 音效素材
+│  ├─ audio-check.mjs  钩 play() 验证音效触发
+│  ├─ mute-check.mjs   钩 Audio 实例验证音量/循环/静音
+│  └─ file-play-check.mjs 验证 file:// 打开 docs/play.html
+├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
+├─ public/audio/       生产音频：sfx/*.ogg、ambient/rain.ogg、music/theme.ogg
+├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配状态与界面
 │  ├─ style.css        全局样式（棋盘、棋子、候选栏、高亮）
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
+│  ├─ audio/
+│  │  └─ engine.ts     音频引擎：解锁、音效、环境音、配乐、静音
 │  ├─ game/
 │  │  ├─ types.ts      Player / PieceType / Piece / Cell / Board / Coord
 │  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营
@@ -73,8 +80,11 @@ D:/bocchi
 - `pnpm ui-check`：用真实浏览器跑一遍最小交互流程（需先起 dev server）
 - `pnpm preview`：预览构建产物
 - `pnpm build:docs`：打包到 `docs/`（供 CDN 直链或下载）
-- `node scripts/make-single-file.mjs`：由 `docs/` 生成自包含单文件 `play.html`
+- `node scripts/make-single-file.mjs`：由 `docs/` 生成自包含单文件 `docs/play.html`（音频在 `docs/audio/`）
 - `node scripts/cdn-check.mjs <URL>`：无头浏览器打开任意地址，报告棋盘格数/候选栏数/报错
+- `node scripts/audio-check.mjs`：验证点击/落子触发对应音效（需先 `pnpm preview`）
+- `node scripts/mute-check.mjs`：验证配乐/环境音音量、循环与静音行为
+- `node scripts/file-play-check.mjs`：验证 `file://` 打开 `docs/play.html` 可玩且有声音
 
 ### 3.4 启动链路
 
@@ -156,6 +166,9 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **ui-check 的点击顺序要符合回合规则**：本回合已行动时点棋子不会出菜单，脚本必须先「进入下一回合」回到该方再点。
 - **vite 8 dev server 默认只监听 `[::1]`**：cloudflared 用 `127.0.0.1` 回源会 502，必须 `npx vite --port 5173 --strictPort --host 127.0.0.1` 启动（preview 同理，浏览器访问用 `localhost`）。
 - **`.panel` 被回合按钮复用**：`.panel .action-button` 会连带数到「进入下一回合 / 悔棋」，统计朝向按钮数量时要按文字筛选。
+- **自动播放必须等用户手势（R4）**：浏览器拒绝在无手势时播放，`audio.unlock()` 要挂在首次 `pointerdown`/`keydown`；`play()` 一律 `.catch(() => {})`，否则控制台一片 NotAllowedError。
+- **file:// 下单文件版的音频路径（R4）**：`new URL("audio/…", document.baseURI)` 会按 play.html 所在目录解析，所以 play.html 必须与 `audio/` 同级（现为 `docs/play.html` + `docs/audio/`）。
+- **preview 服务的是 dist 快照（R4）**：改完源码要重新 `pnpm build` 再跑浏览器验证，否则测到的是旧包（曾误判静音无效）。
 
 ### 3.9 部署与公网访问
 
@@ -170,14 +183,24 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
    - `./.tools/cloudflared.exe tunnel --url http://127.0.0.1:5173 --no-autoupdate --logfile .tmp/cf.log`
    - 域名形如 `https://xxx.trycloudflare.com`，**每次重启都变**，进程或本机停止即失效。
    - `vite.config.ts` 的 `server.allowedHosts` 必须含 `.trycloudflare.com`，否则 Vite 的 Host 校验返回 403。
-3. **单文件 play.html（离线兜底）**
-   - `pnpm build:docs && node scripts/make-single-file.mjs` 生成自包含 `play.html`：CSS/JS 全部内联、去掉 `type="module"`，双击即可玩，也能直接发给别人。
+3. **单文件 docs/play.html（离线兜底）**
+   - `pnpm build:docs && node scripts/make-single-file.mjs` 生成自包含 `docs/play.html`：CSS/JS 全部内联、去掉 `type="module"`，双击即可玩，也能直接发给别人。
+   - 音频保持独立文件（`docs/audio/`），因此 play.html 必须和 `audio/` 同目录；这也是它从仓库根移到 `docs/` 的原因。
 
 相关坑：
 - jsDelivr / statically.io 把 `.html` 按 `text/plain` 返回，浏览器只显示源码，不能当网页托管（JS/CSS 正常）。
 - 未登录、无 token 时读不到 Actions 运行日志（`/actions/runs/<id>` 重定向到 commit 页）。因此工作流在失败时用 `gh issue create` 把日志写进 issue（issue 页匿名可读），这是本项目排查 CI 的主要手段。
 
-### 3.10 版本记录
+### 3.10 音频系统（R4）
+
+- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/rain.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
+- **引擎**：`src/audio/engine.ts` 导出单例 `audio`。`unlock()` 首次手势后起播两条循环长音轨；`play(id)` 每次 `new Audio(...)` 播一次性音效（允许叠音，播完即弃）；`setMuted()` 同时静音并暂停/恢复长音轨。
+- **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.18 > 配乐 0.12，满足「配乐比音效小声」。
+- **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
+- **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
+- **静音开关**：`state.muted` 存在游戏状态里，回合框按钮切换（🔊 声音 / 🔇 静音）；静音时 `play()` 直接返回，长音轨 `pause()`。
+
+### 3.11 版本记录
 
 | 轮次 | 内容 |
 | --- | --- |
@@ -185,3 +208,4 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 | R1 | 规则书 v2（口径确认）；棋盘 10×16、1×4 大本营、候选栏 6 项、己方步兵接壤建造、铁路三格铺设、回合交替；规则层 16 个单测全过，构建通过，浏览器交互验证通过 |
 | R2-infra | 对外可玩三路径：GitHub Pages 工作流（待管理员启用）、cloudflared 临时隧道、单文件 play.html；新增 cdn-check/make-single-file 脚本；CI 失败自动开 issue 取证；清理误提交的 .tmp |
 | R3 | 规则书 v4（8.3 裁定表）；实现全部 R3 规则：手动换回合 + 悔棋、爆炸、要塞展开与编号、要塞保护、要塞通行、铁路延伸建造、炮兵 3×3 炮击/转向/沿铁路移动、毒气发生器蔓延与瘫痪、屏障封角、胜负判定；27 个单测全过，浏览器交互验证通过 |
+| R4 | 音频系统：18 种音效 + 雨声环境音 + 循环配乐（音量低于音效）+ 静音开关；单文件版改到 docs/play.html 以带上音频；新增 audio-check / mute-check / file-play-check 验证脚本；类型检查、27 个单测、构建与浏览器验证通过 |
