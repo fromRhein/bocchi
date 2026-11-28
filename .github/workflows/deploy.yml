@@ -1,5 +1,5 @@
 # 推送到 main 即自动构建并发布到 GitHub Pages
-# 构建/测试失败则整体失败、不发布；失败日志会自动开 issue，方便远程排查
+# 构建/测试失败则整体失败、不发布；失败日志自动开 issue，便于远程排查
 name: Deploy to GitHub Pages
 
 on:
@@ -47,10 +47,20 @@ jobs:
           set -o pipefail
           pnpm build 2>&1 | tee -a ci.log
 
-      - name: 启用并配置 Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      # 直接用 API 确保 Pages 站点存在（build_type=workflow），并把返回码写进日志
+      - name: 确保 Pages 已启用
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          api="https://api.github.com/repos/${{ github.repository }}/pages"
+          code=$(curl -s -o /tmp/pages.json -w '%{http_code}'             -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api")
+          echo "GET pages -> $code" | tee -a ci.log
+          if [ "$code" != "200" ]; then
+            code=$(curl -s -o /tmp/pages.json -w '%{http_code}' -X POST               -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json"               "$api" -d '{"build_type":"workflow"}')
+            echo "POST pages -> $code" | tee -a ci.log
+          fi
+          cat /tmp/pages.json | tee -a ci.log
 
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -63,7 +73,7 @@ jobs:
             echo "### CI 失败：run=${{ github.run_id }} commit=${{ github.sha }}"
             echo ""
             echo "\`\`\`"
-            if [ -s ci.log ]; then tail -150 ci.log; else echo "run 步骤没有产生日志，失败可能发生在 uses 步骤（如 configure-pages）"; fi
+            if [ -s ci.log ]; then tail -150 ci.log; else echo "run 步骤没有产生日志"; fi
             echo "\`\`\`"
           } > /tmp/issue-body.md
           gh issue create --title "[CI] build 失败 run=${{ github.run_id }}" --body-file /tmp/issue-body.md || true
@@ -79,3 +89,10 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: 部署失败取证（写入 issue）
+        if: failure()
+        run: |
+          gh issue create --title "[CI] deploy 失败 run=${{ github.run_id }}" --body "deploy-pages 失败，请查看 Actions 日志" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
