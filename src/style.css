@@ -1,99 +1,79 @@
 :root {
-  --cell: 40px;
   --red: #c0392b;
   --blue: #2c5fd0;
   --ink: #2b2b2b;
   --paper: #f4f0e6;
-  --line: #b9ae97;
+  --board-bg: #fdfaf1;
+  --line: #d8d1c0;
+  /* 格子尺寸：按视口高度与宽度一起算，保证整块棋盘不用上下滚动 */
+  --cell: min(calc((100dvh - 40px) / 10), calc((100vw - 360px) / 16), 68px);
 }
 
 * {
   box-sizing: border-box;
 }
 
+html,
 body {
+  height: 100%;
   margin: 0;
-  background: #23262b;
+  overflow: hidden;
+}
+
+body {
+  background: var(--paper);
   color: var(--ink);
   font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
 }
 
 .app {
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 16px;
-  background: var(--paper);
-  min-height: 100vh;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
 }
 
-/* 状态栏 */
-.status {
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-left: 6px solid var(--ink);
-  background: #fffdf7;
-  border-radius: 6px;
-  font-size: 15px;
-  line-height: 1.5;
-}
-
-.status.red {
-  border-left-color: var(--red);
-}
-
-.status.blue {
-  border-left-color: var(--blue);
-}
-
-/* 主体布局 */
 .layout {
   display: flex;
-  gap: 20px;
-  align-items: flex-start;
-  margin-top: 14px;
+  gap: 14px;
+  align-items: center;
 }
 
-/* 棋盘 */
+/* ---------- 棋盘 ---------- */
 .board {
   display: grid;
-  grid-template-columns: repeat(10, var(--cell));
+  grid-template-columns: repeat(16, var(--cell));
   grid-auto-rows: var(--cell);
   border: 2px solid #6d6250;
-  background: #fffdf7;
+  background: var(--board-bg);
   flex: none;
 }
 
 .cell {
   position: relative;
-  border: 1px solid #d8d1c0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 1px solid var(--line);
   cursor: pointer;
   overflow: hidden;
   user-select: none;
 }
 
 .cell:hover {
-  background: #fbf3d6;
+  background-color: #fbf3d6;
 }
 
-/* 铁路 */
-.cell.railway {
-  background: #efe9dc;
-}
-
+/* 铁路：只画轨道，不改变格子底色（避免看起来像荧光） */
 .rail-seg {
   position: absolute;
-  background: #5d5346;
-  opacity: 0.85;
+  background: #6d6250;
+  z-index: 1;
 }
 
 .rail-up,
 .rail-down {
-  width: 5px;
+  width: 4px;
   left: 50%;
-  margin-left: -2.5px;
+  margin-left: -2px;
 }
 
 .rail-up {
@@ -108,9 +88,9 @@ body {
 
 .rail-left,
 .rail-right {
-  height: 5px;
+  height: 4px;
   top: 50%;
-  margin-top: -2.5px;
+  margin-top: -2px;
 }
 
 .rail-left {
@@ -125,34 +105,121 @@ body {
 
 .rail-dot {
   position: absolute;
-  width: 7px;
-  height: 7px;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: #5d5346;
+  background: #6d6250;
+  z-index: 1;
 }
 
-/* 毒气迷雾 */
+/* 毒气迷雾：双方统一绿色 */
 .gas {
   position: absolute;
   inset: 0;
+  background: rgba(74, 156, 84, 0.32);
+  z-index: 0;
   pointer-events: none;
 }
 
-.gas-red {
-  background: rgba(96, 196, 92, 0.38);
+/* 炮兵火力区：红色斜线 / ；毒气预定路径：绿色斜线 \ （方向相反） */
+.cell.zone-fire {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(192, 57, 43, 0.3) 0 3px,
+    transparent 3px 10px
+  );
 }
 
-.gas-blue {
-  background: rgba(72, 172, 118, 0.38);
+.cell.zone-gas {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(38, 132, 66, 0.32) 0 3px,
+    transparent 3px 10px
+  );
 }
 
-/* 棋子 */
+.cell.zone-fire.zone-gas {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(192, 57, 43, 0.3) 0 3px, transparent 3px 10px),
+    repeating-linear-gradient(-45deg, rgba(38, 132, 66, 0.32) 0 3px, transparent 3px 10px);
+}
+
+/* 要塞保护范围：红方红色、蓝方蓝色，双方都显示 */
+.cell.shield-red {
+  background-color: rgba(192, 57, 43, 0.18);
+}
+
+.cell.shield-blue {
+  background-color: rgba(44, 95, 208, 0.18);
+}
+
+/* 可放置 / 炮击目标 / 铁路点选 */
+.cell.hint {
+  background-color: #ffef9b;
+}
+
+.cell.target {
+  background-color: #ffc0bb;
+}
+
+.cell.picked {
+  box-shadow: inset 0 0 0 3px #2f8f4e;
+}
+
+/* 补给范围虚线（当前方） */
+.supply-edge {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.supply-edge.red {
+  --edge: rgba(192, 57, 43, 0.85);
+}
+
+.supply-edge.blue {
+  --edge: rgba(44, 95, 208, 0.85);
+}
+
+.supply-edge.up {
+  left: 0;
+  right: 0;
+  top: 0;
+  border-top: 2px dashed var(--edge);
+}
+
+.supply-edge.down {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-bottom: 2px dashed var(--edge);
+}
+
+.supply-edge.left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-left: 2px dashed var(--edge);
+}
+
+.supply-edge.right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  border-right: 2px dashed var(--edge);
+}
+
+/* ---------- 棋子（矢量图标） ---------- */
 .piece {
-  position: relative;
+  position: absolute;
+  inset: 6%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   z-index: 2;
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1;
 }
 
 .piece.red {
@@ -167,74 +234,90 @@ body {
   color: #3a3a3a;
 }
 
-.piece.paralyzed {
-  opacity: 0.45;
-  filter: grayscale(1);
+.piece-icon {
+  width: 100%;
+  height: 100%;
 }
 
+.icon-stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.icon-stroke.thin {
+  stroke-width: 4.5;
+}
+
+.icon-fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+.icon-serial {
+  fill: #fdfaf1;
+  font-size: 46px;
+  font-weight: 700;
+  font-family: "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.piece.paralyzed {
+  opacity: 0.45;
+}
+
+.piece.cutoff {
+  opacity: 0.5;
+  filter: grayscale(0.7);
+}
+
+.piece.damaged::before,
 .piece.damaged::after {
   content: "";
   position: absolute;
-  left: 50%;
+  left: 8%;
+  right: 8%;
   top: 50%;
-  width: 30px;
-  height: 2px;
-  background: #8a1f14;
-  transform: translate(-50%, -50%) rotate(45deg);
+  height: 3px;
+  background: #1f1f1f;
+  opacity: 0.75;
 }
 
-.serial {
-  position: absolute;
-  right: 2px;
-  bottom: 0;
-  z-index: 2;
-  font-size: 9px;
-  color: #6b6b6b;
+.piece.damaged::before {
+  transform: rotate(45deg);
 }
 
-/* 高亮 */
-.cell.hint {
-  background: #ffef9b;
+.piece.damaged::after {
+  transform: rotate(-45deg);
 }
 
-.cell.target {
-  background: #ffc0bb;
-}
-
-.cell.picked {
-  box-shadow: inset 0 0 0 3px #2f8f4e;
-}
-
-.cell.shield {
-  background-image: linear-gradient(rgba(90, 170, 220, 0.25), rgba(90, 170, 220, 0.25));
-}
-
-.cell.hint.shield,
-.cell.target.shield {
-  background-image: none;
-}
-
-/* 侧栏 */
+/* ---------- 侧栏 ---------- */
 .side {
-  width: 250px;
+  width: 320px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
 }
 
 .palette {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
 
 .palette-item {
-  padding: 8px 10px;
-  font-size: 15px;
-  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 4px;
+  font-size: 13px;
   border: 1px solid #b8ac93;
   border-radius: 5px;
   background: #fffdf7;
+  color: #3a3a3a;
   cursor: pointer;
 }
 
@@ -252,10 +335,39 @@ body {
   opacity: 0.45;
 }
 
+.palette-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.palette-item .icon-stroke {
+  stroke: #3a3a3a;
+}
+
 .counts {
   font-size: 12px;
   color: #5c5346;
-  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.count-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.count-label {
+  width: 64px;
+}
+
+.count-value.red {
+  color: var(--red);
+}
+
+.count-value.blue {
+  color: var(--blue);
 }
 
 .panel {
@@ -276,6 +388,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  align-items: center;
 }
 
 .action-button {
@@ -303,18 +416,36 @@ body {
 }
 
 .action-button.direction {
-  min-width: 62px;
+  min-width: 34px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.turn-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.turn-dot.red {
+  background: var(--red);
+}
+
+.turn-dot.blue {
+  background: var(--blue);
 }
 
 .winner {
-  margin-top: 8px;
-  font-size: 16px;
+  margin-top: 6px;
+  font-size: 15px;
   font-weight: 700;
   color: #8a1f14;
 }
 
-.help {
+.message {
   font-size: 12px;
-  color: #6a6155;
-  line-height: 1.6;
+  color: #5c5346;
+  line-height: 1.5;
+  min-height: 18px;
 }

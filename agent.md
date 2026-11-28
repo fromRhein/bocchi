@@ -18,23 +18,9 @@
 
 ## 二、当前轮次策略
 
-### R7 轮（进行中：阻塞，等待用户裁定）
+（暂无进行中的轮次。下一轮规则输入后，按注意事项第 4 条先在此写详细算法策略，再编码。）
 
-**状态**：规则已归档（rules.md 第 9 节），发现 5 组阻塞项，按注意事项第 7 条**停轮**，未写业务代码。
-
-**已完成的非规则事项**：用户第 17 条（GitHub Pages）已核实——仓库 Settings → Pages 的 Source 已是 `GitHub Actions`，`https://fromrhein.github.io/bocchi/` 返回 200，无头浏览器跑通完整交互（落子 / 换手 / 建炮兵 / 转向 / 铺 1 格铁路），无 pageErrors。远端 R4 音效提交（fffb4e8 / f35d26b / 970738a / 48a3db7）保持不动，`music/` 未跟踪目录不入库。
-
-**阻塞项**（详见 rules.md 9.1）：补给传导与阻断、工兵拆除语义、规则 6 荧光范围、横版棋盘落位、斜线方向。
-
-**裁定后的实现策略草案**（待细化，按此执行）：
-1. 棋盘转置：`BOARD_ROWS=10 / BOARD_COLS=16`，`getCell` 仍为 `board[row-1][col-1]`；初始大本营改由「转置映射」生成——旧 (r,c) → 新 (c,r)，红 `(1,1)(1,2)(1,3)(1,4)`、蓝 `(7,16)(8,16)(9,16)(10,16)`；`checkVictory` 与 `BASE_LAYOUT` 同步。
-2. 补给层：新增 `src/game/supply.ts`，`computeSupply(board, player): boolean[][]`——以「已补给」集合做 BFS，每个已补给补给单位（步兵/铁路/要塞）把自身 + 8 邻域加入下一层，直到不动点；`isSupplied(state,coord)` 供行动校验调用；`GameState.supply` 缓存，任何棋盘变更后重算。
-3. 行动门禁：`canPlacePiece` / `availableOptions` / 炮击 / 展开 / 毒气蔓延 / 要塞保护全部加 `isSupplied` 前置判定。
-4. 工兵：`Piece.type` 增 `"sapper"`（由步兵升级而来），`GameState.menu` 给步兵追加「升级为工兵」；升级消耗本回合动作；工兵行动 = 拆铁路（选 ≤2 格，须自身或其 8 邻）/ 拆屏障（选 ≤2 个，须 8 邻）。
-5. 矢量图标：新增 `src/ui/icons.ts`，用 SVG 画要塞（放大方块 + 居中编号）、炮兵（两条平行线，横竖同一路径旋转）、毒气（V 形开口按 facing 旋转）、工兵（圆 + 铲子）；候选栏与棋盘复用同一图标函数。
-6. 斜线阴影：`.fire-zone`（红 `/`）、`.gas-zone`（绿 `\\`）用 `repeating-linear-gradient` 铺满格子，火力区无单位也画。
-7. 布局：`.board` 改 16 列 × 10 行，`--cell: clamp(...)` 由视口最短板推导，整页 `overflow: hidden`；删除顶部状态栏，回合按钮左侧放红/蓝圆点。
-8. 唯一真相：所有新增判定写成纯函数，单测覆盖补给连通/断链、工兵拆除、横版大本营、胜负判定。
+<!-- 已归档的轮次策略见第三节对应小节 -->
 
 ## 三、项目综合算法实现说明
 
@@ -114,63 +100,82 @@ D:/bocchi
 
 `index.html` → `<script type="module" src="/src/main.ts">` → `main.ts` 取 `#app` → `createGame()` 建局面 → `mountGame()` 搭界面 → `render(state)` 画首帧。找不到 `#app` 直接抛错，避免静默失败。
 
-### 3.5 规则层实现（R1 基础 + R3 全量规则）
+### 3.5 规则层实现（R1 基础 + R3 全量 + R7 补给 / 工兵 / 横版）
 
 **数据结构**（`src/game/types.ts`）
 ```
 Cell  { railway: boolean; piece: Piece | null; gas: Player | null }
-Piece { type, owner: Player | null, hp, serial?, orientation?, facing?,
-        expanded?, gasCells?: Coord[], gasBlocked? }
-Board = Cell[16][10]，board[row-1][col-1]；row 1..16 上→下，col 1..10 左→右
-GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aiming,
-            moving, placingAt, placingType, turning, message, winner, serials, history }
+Piece { type: "infantry" | "sapper" | "barrier" | "fortress" | "artillery" | "poison",
+        owner: Player | null, hp: number, serial?, orientation?, facing?,
+        expanded?, gasCells?: Coord[], gasBlocked?, gasActive? }
+Board = Cell[10][16]，board[row-1][col-1]；row 1..10 上→下，col 1..16 左→右（R7 起棋盘横向）
+GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railPlan,
+            menu, aiming, moving, placingAt, placingType, turning, demolish,
+            message, winner, serials, history }
 ```
 - 屏障 `owner = null`（双方共用）；`gas` 是地形层，可与棋子同格共存。
-- `serial`：每方要塞按建造顺序从 1 累加，用于「本局第几个」显示与要塞互保的大小比较。
-- `history`：每步操作前压入状态快照，悔棋 = 弹出并恢复（保留 history 数组本身，才能连续悔）。
+- `serial`：每方要塞按建造顺序从 1 累加（显示编号 + 要塞互保比较大小）。
+- 工兵与步兵同属「步兵系」（`isInfantryLike`），接壤建造、铁路延伸、胜负判定都按同一套处理。
+- `history`：每步操作前压入状态快照，悔棋 = 弹出恢复（保留 history 数组本身，才能连续悔）。
 
-**初始局面** `createInitialBoard`：模板 `[屏障, 步兵, 步兵, 屏障]` 写入红方 (1,1..4)、蓝方 (16,7..10)。
+**初始局面** `createInitialBoard`：模板 `[屏障, 步兵, 步兵, 屏障]` 竖排——红方 col1 / rows 1..4，蓝方 col16 / rows 7..10。`baseInfantryCells`：红 `(2,1)(3,1)`、蓝 `(8,16)(9,16)`。
+
+**补给系统**（`src/game/supply.ts`，R7 新增）
+- 种子：大本营两格上的己方步兵系单位。
+- 可传导（`canConductSupply`）：己方步兵 / 工兵 / 要塞 / 铁路（空铁路即共有铁路也算）。
+- 传导方式：BFS 逐层外扩——每个「已补给且可传导」的单位把自身 + 8 邻域写入已照亮集合（`Set<string>`，键 `coordKey = "row,col"`），再把邻域内可传导单位入队，直到队列空。敌方单位 / 要塞 / 铁路都不阻断。
+- 门禁：`canPlacePiece`、要塞保护、要塞展开、开炮、毒气蔓延与同步、棋子行动菜单都先查 `isSupplied`。
+- 例外：空铁路铺设（`canPlaceRailway`）不走补给门禁，否则开局三格铁路无法落地（连通性规则本身已经把范围限死在步兵接壤区）。
 
 **回合状态机**（`src/game/game.ts`）
-- 一个回合只有**一个动作**：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动，用 `useAction` 置 `turnUsed = true`；动作做完**不自动换手**，必须手动点「进入下一回合」。
-- `endTurn`：若 `railPlan` 非空且本回合未行动 → 先 `canPlaceRailway` 校验再铺轨；随后换手、清空全部临时选择、`turnUsed = false`，并执行毒气蔓延（`spreadGasForPlayer` + `applyAllGasEffects`）。
-- `handleCellClick` 决策顺序：胜负已定→返回；`placingType`/`turning` 等朝向→返回；`aiming` 选炮击目标；`moving` 选移动落点；`selectedPiece` 建造 / 铁路点选；否则点棋子开行动菜单（`availableOptions` 为空则提示「这个棋子现在没有可用行动」）。
-- `availableOptions`：步兵→爆炸；要塞→展开（未展开过）；炮兵→开炮 / 转向 / 沿铁路移动（在铁路上时）；毒气→转向。均要求本回合未行动，只有「移动后免费转向」是例外（`state.menu` 已在同一格时额外给 turn）。
-- `chooseAction` / `chooseOrientation` / `cancelPending`：动作选择、朝向选择（分新放置与转向两个分支）、取消当前点选。
+- 一轮动作集合：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动 / 升级为工兵 / 工兵拆除，只能选一个；做完不自动换手，必须点「进入下一回合」。
+- 工兵拆除是唯一「不占本回合行动」的动作：用独立的 `demolitionUsed` 标记，拆完仍可建造或开炮。
+- `settle(state)`：双方 `syncGasSupply` + `applyAllGasEffects` + `refreshVictory`；所有改动棋盘的动作末尾都调用。
+- `endTurn`：`railPlan` 非空且未行动 → `canPlaceRailway` 校验后铺轨；随后 settle、清空临时选择、换手、`turnUsed = demolitionUsed = false`。
+- `handleCellClick` 顺序：胜负已定→返回；`placingType`/`turning` 等朝向→返回；`demolish` 点选（同类上限 2 格，重复点取消）；`aiming` 选目标；`moving` 选落点；`selectedPiece` 建造 / 铁路点选；否则点棋子开菜单（先判补给，未补给提示「该单位脱离补给，没有行动能力」）。
+- `availableOptions`：步兵→爆炸 + 升级为工兵；工兵→拆除铁路 + 拆除屏障（仅 `!demolitionUsed`）；要塞→展开（`!expanded`）；炮兵→开炮 / 转向 / 沿铁路移动（在铁路上时）；毒气→转向。均要求本回合未行动。
 
-**建造判定** `canPlacePiece`（顺序短路，`src/game/rules.ts`）
-1. 越界或格上已有棋子 → 否；
-2. 铁路格只允许步兵 / 炮兵（炮兵可建在铁路上）；
-3. 炮兵、毒气发生器各自上限 3（`MAX_ARTILLERY` / `MAX_POISON`）；
-4. 通路 A：邻接己方步兵，且 `isDiagonalBlocked` 不成立（四正交相邻两向都有屏障时，夹住的斜角不能放）；
-5. 通路 B：要塞通行，仅限步兵——目标格与己方要塞四邻相邻，且该要塞四邻站着己方步兵；
-6. 通路 C：铁路延线，仅限步兵 / 炮兵——己方（含共有）铁路上的己方步兵，沿同一连通铁路 `collectRailNetwork` 能到的空格。
+**建造判定** `canPlacePiece`（顺序短路）
+1. 越界 / 已有棋子 → 否；
+2. 不在己方补给范围 → 否；
+3. 铁路格只允许步兵 / 炮兵；
+4. 炮兵、毒气发生器各自上限 3（`MAX_ARTILLERY` / `MAX_POISON`）；
+5. 通路 A：邻接己方步兵系，且 `isDiagonalBlocked` 不成立（四正交相邻两向都有屏障 → 夹住的斜角封锁）；
+6. 通路 B：要塞通行，仅限步兵——目标格与己方要塞四邻相邻，且该要塞四邻站着己方步兵；
+7. 通路 C：铁路延线，仅限步兵 / 工兵 / 炮兵——己方（含共有）铁路上的己方步兵系，沿同一连通铁路 `collectRailNetwork` 能到的空格。
 
-**铁路** `canPlaceRailway`：1..3 格、互不重复、每格空地；连通时只需起点接壤己方步兵，不连通时每格都要接壤。`getRailwayFirstCells` / `getRailwayNextCells` 提供连续点选候选。`railwayOwner` / `isOwnRailway` 实现「空铁路共有、有己方棋子即归该方」。
+**铁路** `canPlaceRailway`：1..3 格、互不重复、每格是空地或己方步兵系所在格（R7 允许铺在步兵上，`railway = true` 且单位保留）；连通时只需起点接壤己方步兵，不连通时每格都要接壤。`railwayOwner` / `isOwnRailway`：空铁路双方共有，被占领时归占领方。
 
-**炮兵**（`src/game/effects.ts`）
-- `artilleryZoneCells`：沿开口方向**第 1 格起算**的 3 宽 × 3 深，两个开口各一份；`orientation` 决定打横还是打竖。
-- `isProtectedFromArtillery`：己方要塞 8 邻保护；要塞对要塞时保护者 `serial` 必须**大于**目标（后建挡先建）。
-- `fireAt`：`hp - 1`，≤0 移除；`artilleryTargets` 过滤掉被保护与空格。
+**炮兵 / 要塞**
+- `artilleryZoneCells`：沿开口方向**第 1 格起算**的 3 宽 × 3 深，两个开口各一份。
+- `isProtectedFromArtillery`：己方要塞 8 邻保护；要塞本身必须在补给里；要塞对要塞时保护者 `serial` 必须**大于**目标（后建挡先建）。
+- `fireAt`：`hp - 1`，≤0 移除；`artilleryTargets` 过滤被保护与空格。
 
 **爆炸 / 展开 / 毒气**
-- `bombAt`：自身 + 上下左右清棋子，并把途经格的 `railway` 置 false（爆炸毁铁路）。
+- `bombAt`：自身 + 上下左右清棋子，并把途经格 `railway` 置 false（连铁路一起毁）。
 - `expandFortressAt`：清 8 邻域棋子（含己方、含铁路上的步兵，铁路本身保留），`expanded = true`，四方向非铁路空位生成 `barrier(null)`。
-- `spreadGasForPlayer`：逐发生器检查——自身格已有毒气 / 已 `gasBlocked` 则跳过；`gasCells` 已达 5 则置 `gasBlocked`；下一格出界或撞要塞 → `gasBlocked`；否则写入 `cell.gas` 并 `applyGasOnCell`（步兵立即移除）。
-- `applyGasOnCell` **必须先判 `if (!cell.gas) return;`**，否则会在没有毒气的格子上误清步兵（本轮踩过的坑）。
-- `isParalyzedByGas`：炮兵 / 发生器所在格有毒气 → 丧失行动力，「直至毒气消散」按实时推导，不设回合数。
+- `spreadGasOnce`：沿 `facing` 前进 1 格；出界或撞要塞 → `gasBlocked`；否则写入 `cell.gas` 并 `applyGasOnCell`（步兵系立即移除，炮兵/发生器之后由 `isParalyzedByGas` 判定丧失行动力）。
+- `spreadGasForPlayer`：只处理「在补给内 + 自身格无毒气 + 未 blocked」的发生器，`gasCells` 满 5 停。
+- `syncGasSupply`（规则 8）：失去补给或被毒气瘫痪 → `dissolveGasOf` 清掉该发生器所有毒气、`gasActive = false`；重新有补给且 `!gasActive` → `gasActive = true` 并**立刻**蔓延 1 格。发生器转向或被移除前同样先 `dissolveGasOf`（规则 9）。
 
-**胜负** `checkVictory`：红方 (1,2)(1,3)、蓝方 (16,8)(16,9)；某方这两格上没有己方步兵 → 对方获胜（重建的步兵也算存在）。
+**工兵**（R7 新增）
+- 步兵菜单「升级为工兵」→ 换成 `makePiece("sapper")`，占本回合行动。
+- 拆除：`sapperRailTargets` = 自身 + 8 邻域里的铁路格；`sapperBarrierTargets` = 8 邻域里的屏障；同类最多 2 格、只能二选一。`confirmDemolition`：拆铁路只把 `railway = false`（单位留在原地），拆屏障用 `clearPieceAt`；置 `demolitionUsed = true`，不置 `turnUsed`。可拆敌方的屏障与铁路。
+
+**胜负** `checkVictory`：红方 `(2,1)(3,1)`、蓝方 `(8,16)(9,16)`；某方这两格没有己方步兵系棋子 → 对方获胜（重建的也算存在）。
 
 ### 3.6 渲染约定
 
-- 棋盘用 CSS Grid：10 列 × 16 行，格宽由 CSS 变量 `--cell` 控制；`.cell[data-row][data-col]` 是统一的可点选单元。
-- 棋子字形：步兵 `O`、屏障 `X`、要塞 `■`、炮兵横 `=` / 竖 `‖`、毒气 `V`；颜色红 `#c0392b`、蓝 `#2c5fd0`、共用黑 `#3a3a3a`。
-- 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}` + 中心 `.rail-dot`，与棋子共存、棋子在铁路之上。
-- 高亮类：`.hint`（可放置，黄）、`.target`（炮击目标，红）、`.picked`（已点选的铁路格，绿框）、`.shield`（己方要塞保护范围，浅蓝）。
-- 状态类：`.gas.gas-red/.gas-blue`（毒气迷雾）、`.piece.paralyzed`（被毒气瘫痪，灰化降透明）、`.piece.damaged`（要塞仅剩 1 血，画斜线）、`.serial`（要塞编号角标）。
-- 侧栏：`.palette` 候选栏、`.counts` 数量提示、`.panel` 行动菜单 / 朝向选择 / 回合按钮、`.winner` 胜负、`.help` 操作说明。
-- 渲染层只读 `GameState`，不改状态；所有状态变更走 `game.ts` 的导出函数，改完调用 `render(state)` 重绘（当前实现是整盘重建，160 格无性能问题）。
+- 棋盘 CSS Grid：16 列 × 10 行；`--cell = min(calc((100dvh - 40px)/10), calc((100vw - 360px)/16), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。实测 1440×900 / 1280×720 / 1024×640 / 800×600 均无滚动条。
+- 棋子一律 SVG 矢量（`src/ui/icons.ts`，viewBox `0 0 100 100`）：步兵空心圆、工兵圆 + 铲子、屏障 X、要塞实心方块 + 居中编号、炮兵两条平行线（横竖同一图形，只换坐标）、毒气 V 形箭头按 `DIRECTION_ANGLE` 旋转（`up = 0` 时箭头朝上）、铁路横线 + 中点。棋盘与候选栏共用 `createPieceIcon` / `createPaletteIcon`，不再用字符。
+- 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}`；四周都没有铁路时补左右两段横轨，避免只剩一个点看不出是铁路；棋子叠在铁路之上，铁路格本身不设底色。
+- 阴影与荧光：`.cell.zone-fire` 红斜线 45°、`.cell.zone-gas` 绿斜线 -45°（方向相反，两种同时命中时两条渐变一起画）；`.cell.shield-red` / `.cell.shield-blue` 是要塞保护范围底色（双方常显）；`.gas` 是绿色迷雾覆盖层，已冒出毒气的格子同时带绿斜线。
+- 补给：`.supply-edge` 画在当前方补给范围的边界边上，用 `--edge` 变量按红/蓝取色（虚线）。
+- 高亮与状态：`.hint` 可放置、`.target` 炮击目标、`.picked` 已点选、`.piece.cutoff` 脱离补给、`.piece.paralyzed` 被毒气瘫痪、`.piece.damaged` 要塞掉血（黑 X 线）、`.icon-serial` 要塞编号。
+- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
+- 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（160 格无性能问题）。
+
+
 ### 3.7 后续轮次的实现约定
 
 - 新规则先在 `rules.md` 落条文，再在第二节写策略，最后编码。
@@ -195,6 +200,12 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **preview 服务的是 dist 快照（R4）**：改完源码要重新 `pnpm build` 再跑浏览器验证，否则测到的是旧包（曾误判静音无效）。
 - **`alimiter` 默认会自动电平（R5）**：不写 `level=false` 时它把输出重新抬到 0 dBFS，响度会被拉高、峰值超标（实测 `I=-13.7`、`Peak=1.6`）；写成 `alimiter=level=false:limit=0.55` 才对。
 - **ffmpeg 合成环境音的参数坑（R4）**：`anoisesrc` 的采样率参数是 `sample_rate` 不是 `rate`；`tremolo` 的频率下界是 0.1 Hz；`aecho` 的 out_gain 会整体衰减（0.5 = -6 dB），调鸟叫音量要把它算进去；`amix` 默认会归一化，叠加多轨必须写 `normalize=0`。
+
+- **补给门禁套到铁路上（R7）**：`canPlaceRailway` 加 `isSupplied` 后，开局 `(2,2)(2,3)(2,4)` 三格铁路全部非法（补给只照亮大本营一圈）。铁路铺设只受「1..3 格 + 接壤己方步兵」约束，不走补给门禁。
+- **毒气预览索引算错（R7）**：`gasPathCells` 写 `for (let step = used; ...)` 会从发生器格起算，既重复标已冒气的格子又少算剩余格；正确做法是从第 1 格遍历到第 5 格，`step > used` 才记入预览。
+- **毒气箭头方向反了（R7）**：path 画成「尖端朝下」时 0° 看起来像朝下，与 `up` 相反；统一成 `up = 0` 时尖端朝上，facing 与图形才一致。
+- **孤立铁路只剩一个点（R7）**：单格铁路四向都没有相邻铁路时只画中心 `.rail-dot`，看不出是铁路；补左右两段 `.rail-seg`。
+- **空棋盘测试会误判补给（R7）**：要塞保护、毒气蔓延都要求单位在补给内，`createEmptyBoard` 上的用例会整体失效；这类用例必须改用 `createInitialBoard` 或先放大本营步兵。
 
 ### 3.9 部署与公网访问
 
@@ -240,3 +251,4 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 | R4 | 音频系统：18 种音效 + 雨声环境音 + 循环配乐（音量低于音效）+ 静音开关；单文件版改到 docs/play.html 以带上音频；新增 audio-check / mute-check / file-play-check 验证脚本；类型检查、27 个单测、构建与浏览器验证通过 |
 | R6 | 换掉突兀的金属音：建要塞/建炮兵由铁砧音、换回合由铜钟音改为 deepslate/calcite 方块放置音并补增益，运行音量下调；新增 make-sfx / sfx-check 脚本；27 个单测与浏览器验证通过 |
 | R5 | 音频调优：环境音去掉鸟鸣并按用户"仍偏突出"的反馈再降 7 dB（低通 520 Hz、起伏 0.25、播放音量 0.16）；配乐加入动态压缩 + 响度归一（LRA 19.7 → 7.3 LU，I -18.9 LUFS，峰值 -3.7 dBFS）；新增 make-ambient / make-music 可复现脚本；27 个单测与浏览器验证通过 |
+| R7 | 规则书 v6；棋盘改横版 16×10 并重排大本营；补给系统（BFS 逐层外传 + 动态红蓝虚线 + 行动门禁）；工兵升级与拆除铁路/屏障；毒气与补给联动（失补给消散、重连立刻蔓延、转向/移除消散）；全部棋子改 SVG 矢量图标（要塞放大带编号、炮兵横竖同形、毒气箭头随开口旋转）；炮兵红色斜线火力区 + 毒气绿色反向斜线；整盘一屏自适应（4 种窗口尺寸无滚动）；28 个单测、构建与浏览器全流程验证通过 |

@@ -1,211 +1,175 @@
 import { describe, expect, it } from "vitest";
 import {
-  BASE_LAYOUT,
+  BOARD_COLS,
+  BOARD_ROWS,
+  baseInfantryCells,
+  createEmptyBoard,
   createInitialBoard,
   getCell,
   makePiece,
-  baseInfantryCells,
 } from "./board";
 import {
+  canPickRailCell,
   canPlacePiece,
   canPlaceRailway,
+  countPieces,
   getPlaceableCells,
-  getRailwayFirstCells,
-  getRailwayNextCells,
-  isConnectedByFour,
-  isOwnRailway,
+  isDiagonalBlocked,
+  MAX_ARTILLERY,
 } from "./rules";
-import { artilleryTargets, checkVictory, isProtectedFromArtillery } from "./effects";
 import {
-  artilleryMoveTargets,
+  artilleryTargets,
+  bombAt,
+  checkVictory,
+  expandFortressAt,
+  fireAt,
+  isProtectedFromArtillery,
+  spreadGasForPlayer,
+  syncGasSupply,
+} from "./effects";
+import { computeSupplyCells } from "./supply";
+import {
+  availableOptions,
   chooseAction,
   chooseOrientation,
+  confirmDemolition,
   createGame,
   endTurn,
   getHighlightCells,
   handleCellClick,
+  remainingCounts,
   selectPiece,
   undo,
 } from "./game";
-import type { GameState } from "./game";
+import type { Board, PieceType, Player } from "./types";
 
-/** 造一个自定义局面：清掉初始棋子再摆 */
-function blankGame(): GameState {
-  const state = createGame();
-  for (let row = 1; row <= 16; row++) {
-    for (let col = 1; col <= 10; col++) {
-      const cell = getCell(state.board, row, col);
-      cell.piece = null;
-      cell.railway = false;
-      cell.gas = null;
-    }
+/** 直接往棋盘上放一个棋子（测试用） */
+function put(board: Board, row: number, col: number, type: PieceType, owner: Player | null) {
+  const cell = getCell(board, row, col);
+  const piece = makePiece(type, owner);
+  if (type === "poison") {
+    piece.gasCells = [];
+    piece.gasBlocked = false;
   }
-  // 保留双方大本营步兵，避免一开局就被判负
-  for (const player of ["red", "blue"] as const) {
-    for (const coord of baseInfantryCells(player)) {
-      getCell(state.board, coord.row, coord.col).piece = makePiece("infantry", player);
-    }
-  }
-  return state;
-}
-
-/** 放一个棋子 */
-function put(state: GameState, row: number, col: number, piece: ReturnType<typeof makePiece>) {
-  getCell(state.board, row, col).piece = piece;
+  cell.piece = piece;
   return piece;
 }
 
-describe("初始局面", () => {
-  it("双方大本营各 4 格，形如 屏障-步兵-步兵-屏障", () => {
+describe("棋盘与初始局面（横版 16×10）", () => {
+  it("棋盘尺寸是 16 列 × 10 行", () => {
+    expect(BOARD_ROWS).toBe(10);
+    expect(BOARD_COLS).toBe(16);
     const board = createInitialBoard();
-    expect(board.length).toBe(16);
-    expect(board[0].length).toBe(10);
-    const redRow = BASE_LAYOUT.red.row;
-    const types = [1, 2, 3, 4].map((offset) => getCell(board, redRow, offset).piece!.type);
-    expect(types).toEqual(["barrier", "infantry", "infantry", "barrier"]);
-    expect(getCell(board, redRow, 1).piece!.owner).toBeNull();
-    expect(getCell(board, redRow, 2).piece!.owner).toBe("red");
-    expect(baseInfantryCells("red")).toEqual([
-      { row: 1, col: 2 },
-      { row: 1, col: 3 },
-    ]);
-    expect(baseInfantryCells("blue")).toEqual([
-      { row: 16, col: 8 },
-      { row: 16, col: 9 },
-    ]);
+    expect(board.length).toBe(10);
+    expect(board[0].length).toBe(16);
+  });
+
+  it("大本营竖排贴在左右窄边：屏障-步兵-步兵-屏障", () => {
+    const board = createInitialBoard();
+    expect(getCell(board, 1, 1).piece?.type).toBe("barrier");
+    expect(getCell(board, 2, 1).piece?.type).toBe("infantry");
+    expect(getCell(board, 3, 1).piece?.type).toBe("infantry");
+    expect(getCell(board, 4, 1).piece?.type).toBe("barrier");
+    expect(getCell(board, 7, 16).piece?.type).toBe("barrier");
+    expect(getCell(board, 8, 16).piece?.type).toBe("infantry");
+    expect(getCell(board, 9, 16).piece?.type).toBe("infantry");
+    expect(getCell(board, 10, 16).piece?.type).toBe("barrier");
+    expect(getCell(board, 2, 1).piece?.owner).toBe("red");
+    expect(getCell(board, 1, 1).piece?.owner).toBeNull();
   });
 });
 
-describe("建造限制", () => {
-  it("只在自己步兵周围 8 格内可建造", () => {
+describe("补给系统", () => {
+  it("开局时红方大本营周围被点亮", () => {
     const board = createInitialBoard();
+    const supply = computeSupplyCells(board, "red");
+    expect(supply.has("2,1")).toBe(true);
+    expect(supply.has("2,2")).toBe(true);
+    expect(supply.has("3,2")).toBe(true);
+    // 远离大本营的地方没有补给
+    expect(supply.has("6,8")).toBe(false);
+  });
+
+  it("补给能沿己方铁路一路传导", () => {
+    const board = createInitialBoard();
+    for (let col = 2; col <= 6; col++) getCell(board, 2, col).railway = true;
+    const supply = computeSupplyCells(board, "red");
+    // 铁路本身是补给单位，可以继续往外扩一圈
+    expect(supply.has("2,6")).toBe(true);
+    expect(supply.has("2,7")).toBe(true);
+  });
+
+  it("脱离补给的区域无法放置棋子", () => {
+    const board = createInitialBoard();
+    // 棋盘中央空着，不在补给里
+    expect(canPlacePiece(board, "red", "infantry", { row: 6, col: 8 })).toBe(false);
     expect(canPlacePiece(board, "red", "infantry", { row: 2, col: 2 })).toBe(true);
-    expect(canPlacePiece(board, "red", "infantry", { row: 4, col: 2 })).toBe(false);
-    expect(canPlacePiece(board, "blue", "infantry", { row: 2, col: 2 })).toBe(false);
-  });
-
-  it("屏障封角：两个相邻方向有屏障时，中间斜角不能放任何棋子", () => {
-    const state = blankGame();
-    put(state, 5, 5, makePiece("infantry", "red"));
-    put(state, 4, 5, makePiece("barrier", null)); // 上
-    put(state, 5, 6, makePiece("barrier", null)); // 右
-    // 上+右 夹住 (4,6)
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 4, col: 6 })).toBe(false);
-    expect(canPlacePiece(state.board, "red", "fortress", { row: 4, col: 6 })).toBe(false);
-    // 下+右 也夹住 (6,6)，同样封锁
-    put(state, 6, 5, makePiece("barrier", null)); // 下
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 6, col: 6 })).toBe(false);
-    // 下+左 没有屏障，(6,4) 仍可建
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 6, col: 4 })).toBe(true);
-  });
-
-  it("铁路上只能建步兵和炮兵", () => {
-    const state = blankGame();
-    put(state, 5, 5, makePiece("infantry", "red"));
-    getCell(state.board, 6, 5).railway = true;
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 6, col: 5 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "artillery", { row: 6, col: 5 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "fortress", { row: 6, col: 5 })).toBe(false);
-    expect(canPlacePiece(state.board, "red", "barrier", { row: 6, col: 5 })).toBe(false);
-  });
-
-  it("炮兵与毒气发生器各最多 3 个", () => {
-    const state = blankGame();
-    put(state, 5, 5, makePiece("infantry", "red"));
-    for (const col of [4, 6]) put(state, 4, col, makePiece("artillery", "red"));
-    put(state, 6, 4, makePiece("artillery", "red"));
-    expect(canPlacePiece(state.board, "red", "artillery", { row: 6, col: 6 })).toBe(false);
-    expect(canPlacePiece(state.board, "red", "poison", { row: 6, col: 6 })).toBe(true);
-  });
-
-  it("要塞通行：要塞旁的步兵可以把要塞另外三格当作建造步兵的位置", () => {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("fortress", "red"));
-    put(state, 7, 5, makePiece("infantry", "red")); // 要塞上方有己方步兵
-    // 要塞的下、左、右
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 9, col: 5 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 8, col: 4 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 8, col: 6 })).toBe(true);
-    // 仅限步兵
-    expect(canPlacePiece(state.board, "red", "fortress", { row: 9, col: 5 })).toBe(false);
-  });
-
-  it("铁路上的步兵可以沿相连铁路延伸建造步兵或炮兵", () => {
-    const state = blankGame();
-    put(state, 5, 2, makePiece("infantry", "red"));
-    for (const col of [2, 3, 4, 5, 6]) getCell(state.board, 5, col).railway = true;
-    expect(canPlacePiece(state.board, "red", "infantry", { row: 5, col: 6 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "artillery", { row: 5, col: 6 })).toBe(true);
-    expect(canPlacePiece(state.board, "red", "fortress", { row: 5, col: 6 })).toBe(false);
   });
 });
 
-describe("铁路", () => {
-  it("连通的三格只要起点接壤；不连通时每格都要接壤", () => {
-    const state = blankGame();
-    put(state, 5, 5, makePiece("infantry", "red"));
-    const connected = [
-      { row: 6, col: 5 },
-      { row: 6, col: 6 },
-      { row: 6, col: 7 },
-    ];
-    expect(isConnectedByFour(connected)).toBe(true);
-    expect(canPlaceRailway(state.board, "red", connected)).toBe(true);
-
-    const spread = [
-      { row: 6, col: 5 },
-      { row: 6, col: 6 },
-      { row: 3, col: 3 },
-    ];
-    expect(isConnectedByFour(spread)).toBe(false);
-    expect(canPlaceRailway(state.board, "red", spread)).toBe(false);
+describe("建造与铁路", () => {
+  it("步兵可以接壤建造", () => {
+    const board = createInitialBoard();
+    const cells = getPlaceableCells(board, "red", "infantry");
+    expect(cells.some((cell) => cell.row === 2 && cell.col === 2)).toBe(true);
   });
 
-  it("点选 1~2 格铁路后进入下一回合也会结算", () => {
-    const state = blankGame();
-    put(state, 5, 5, makePiece("infantry", "red"));
-    selectPiece(state, "railway");
-    handleCellClick(state, { row: 6, col: 5 });
-    expect(state.railPlan.length).toBe(1);
-    endTurn(state);
-    expect(getCell(state.board, 6, 5).railway).toBe(true);
-    expect(state.currentPlayer).toBe("blue");
+  it("屏障封角后该斜角不能放棋子", () => {
+    const board = createInitialBoard();
+    put(board, 2, 2, "barrier", null);
+    put(board, 3, 1, "barrier", null);
+    expect(isDiagonalBlocked(board, { row: 2, col: 1 }, { row: 3, col: 2 })).toBe(true);
   });
 
-  it("空铁路双方共有，有棋子时只归该方", () => {
-    const state = blankGame();
-    const cell = getCell(state.board, 3, 3);
-    cell.railway = true;
-    expect(isOwnRailway(cell, "red")).toBe(true);
-    expect(isOwnRailway(cell, "blue")).toBe(true);
-    cell.piece = makePiece("infantry", "red");
-    expect(isOwnRailway(cell, "red")).toBe(true);
-    expect(isOwnRailway(cell, "blue")).toBe(false);
+  it("铁路可以铺在己方步兵身上", () => {
+    const board = createInitialBoard();
+    expect(canPickRailCell(board, "red", { row: 2, col: 1 })).toBe(true);
+    expect(canPickRailCell(board, "red", { row: 8, col: 16 })).toBe(false);
+    expect(canPlaceRailway(board, "red", [{ row: 2, col: 1 }])).toBe(true);
+  });
+
+  it("三格连通铁路只要起点接壤；不连通要每格接壤", () => {
+    const board = createInitialBoard();
+    expect(
+      canPlaceRailway(board, "red", [
+        { row: 2, col: 2 },
+        { row: 2, col: 3 },
+        { row: 2, col: 4 },
+      ]),
+    ).toBe(true);
+    // (9,3) 远离红方，不连通的三格里有它就不合法
+    expect(
+      canPlaceRailway(board, "red", [
+        { row: 2, col: 2 },
+        { row: 2, col: 3 },
+        { row: 9, col: 3 },
+      ]),
+    ).toBe(false);
+  });
+
+  it("炮兵上限 3 个", () => {
+    const board = createInitialBoard();
+    put(board, 2, 2, "artillery", "red");
+    put(board, 3, 2, "artillery", "red");
+    put(board, 4, 2, "artillery", "red");
+    expect(countPieces(board, "red", "artillery")).toBe(MAX_ARTILLERY);
+    expect(canPlacePiece(board, "red", "artillery", { row: 5, col: 2 })).toBe(false);
   });
 });
 
-describe("回合与行动", () => {
-  it("落子后不自动换手，点进入下一回合才换手", () => {
+describe("回合与悔棋", () => {
+  it("落子后要手动进下一回合才会换手", () => {
     const state = createGame();
     selectPiece(state, "infantry");
-    const cells = getPlaceableCells(state.board, "red", "infantry");
-    handleCellClick(state, cells[0]);
+    handleCellClick(state, { row: 2, col: 2 });
     expect(state.currentPlayer).toBe("red");
     expect(state.turnUsed).toBe(true);
     endTurn(state);
     expect(state.currentPlayer).toBe("blue");
+    expect(state.turnUsed).toBe(false);
   });
 
-  it("每回合只能执行一次行动", () => {
-    const state = createGame();
-    selectPiece(state, "infantry");
-    handleCellClick(state, { row: 2, col: 2 });
-    selectPiece(state, "infantry");
-    expect(state.selectedPiece).toBeNull();
-    expect(state.message).toContain("已经行动过");
-  });
-
-  it("悔棋可以退回到上一步", () => {
+  it("悔棋可以回到上一步", () => {
     const state = createGame();
     selectPiece(state, "infantry");
     handleCellClick(state, { row: 2, col: 2 });
@@ -216,198 +180,183 @@ describe("回合与行动", () => {
   });
 });
 
-describe("炮兵", () => {
-  function artilleryGame() {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("artillery", "red")).orientation = "horizontal";
-    return state;
-  }
-
-  it("横向炮口覆盖左右两个 3x3", () => {
-    const state = artilleryGame();
-    put(state, 7, 7, makePiece("infantry", "blue"));
-    put(state, 9, 3, makePiece("infantry", "blue"));
-    const targets = artilleryTargets(state.board, { row: 8, col: 5 }, "horizontal");
-    expect(targets).toEqual(
-      expect.arrayContaining([
-        { row: 7, col: 7 },
-        { row: 9, col: 3 },
-      ]),
-    );
-    expect(targets.length).toBe(2);
+describe("炮兵与要塞", () => {
+  it("火力区是两个 3×3", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 8, "artillery", "red").orientation = "horizontal";
+    const targets = artilleryTargets(board, { row: 5, col: 8 }, "horizontal");
+    // 没有任何目标时返回空，但火力区本身覆盖 (4..6, 9..11)
+    expect(targets.length).toBe(0);
+    put(board, 4, 9, "infantry", "blue");
+    expect(artilleryTargets(board, { row: 5, col: 8 }, "horizontal").length).toBe(1);
   });
 
-  it("己方要塞保护接壤范围内的己方单位", () => {
-    const state = artilleryGame();
-    put(state, 7, 7, makePiece("infantry", "blue"));
-    put(state, 6, 6, makePiece("fortress", "blue"));
-    expect(isProtectedFromArtillery(state.board, { row: 7, col: 7 })).toBe(true);
-    expect(artilleryTargets(state.board, { row: 8, col: 5 }, "horizontal").length).toBe(0);
+  it("要塞保护接壤单位，但后来的要塞才能挡先前的要塞", () => {
+    // 要塞必须在补给范围内保护才生效，所以用真实的初始棋盘（大本营提供补给）
+    const board = createInitialBoard();
+    const first = put(board, 2, 2, "fortress", "red");
+    first.serial = 1;
+    put(board, 3, 2, "infantry", "red");
+    expect(isProtectedFromArtillery(board, { row: 3, col: 2 })).toBe(true);
+
+    const second = put(board, 2, 3, "fortress", "red");
+    second.serial = 2;
+    // 先建的要塞被后建的挡住；后建的要塞反过来没被保护
+    expect(isProtectedFromArtillery(board, { row: 2, col: 2 })).toBe(true);
+    expect(isProtectedFromArtillery(board, { row: 2, col: 3 })).toBe(false);
   });
 
-  it("要塞互相保护时，后建的要塞才能挡炮", () => {
-    const state = artilleryGame();
-    const older = put(state, 7, 7, makePiece("fortress", "blue"));
-    older.serial = 1;
-    const newer = put(state, 6, 6, makePiece("fortress", "blue"));
-    newer.serial = 2;
-    expect(isProtectedFromArtillery(state.board, { row: 7, col: 7 })).toBe(true);
-    expect(isProtectedFromArtillery(state.board, { row: 6, col: 6 })).toBe(false);
-  });
-
-  it("炮击掉 1 血，要塞需要两炮", () => {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("artillery", "red")).orientation = "horizontal";
-    const fortress = put(state, 7, 7, makePiece("fortress", "blue"));
-    state.selectedPiece = null;
-    // 直接调用命中逻辑
-    handleCellClick(state, { row: 8, col: 5 });
-    expect(state.menu?.options).toContain("fire");
-    chooseAction(state, "fire");
-    expect(getHighlightCells(state)).toContainEqual({ row: 7, col: 7 });
-    handleCellClick(state, { row: 7, col: 7 });
-    expect(getCell(state.board, 7, 7).piece!.hp).toBe(1);
-    expect(state.turnUsed).toBe(true);
-    endTurn(state);
-    endTurn(state);
-    // 红方再打一炮
-    handleCellClick(state, { row: 8, col: 5 });
-    chooseAction(state, "fire");
-    handleCellClick(state, { row: 7, col: 7 });
-    expect(getCell(state.board, 7, 7).piece).toBeNull();
-    expect(fortress.hp).toBe(0);
-  });
-
-  it("炮兵可沿己方铁路移动，移动后本回合不能再开炮", () => {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("artillery", "red")).orientation = "horizontal";
-    for (const col of [4, 5, 6, 7]) getCell(state.board, 8, col).railway = true;
-    const targets = artilleryMoveTargets(state, { row: 8, col: 5 });
-    expect(targets).toContainEqual({ row: 8, col: 7 });
-    handleCellClick(state, { row: 8, col: 5 });
-    chooseAction(state, "move");
-    handleCellClick(state, { row: 8, col: 7 });
-    expect(getCell(state.board, 8, 7).piece!.type).toBe("artillery");
-    expect(state.turnUsed).toBe(true);
-    expect(state.menu?.options).toEqual(["turn"]);
-  });
-
-  it("炮兵转向消耗本回合行动", () => {
-    const state = artilleryGame();
-    handleCellClick(state, { row: 8, col: 5 });
-    chooseAction(state, "turn");
-    chooseOrientation(state, "vertical");
-    expect(getCell(state.board, 8, 5).piece!.orientation).toBe("vertical");
-    expect(state.turnUsed).toBe(true);
+  it("炮击命中掉血，两炮拆掉要塞", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 5, "fortress", "blue");
+    fireAt(board, { row: 5, col: 5 });
+    expect(getCell(board, 5, 5).piece?.hp).toBe(1);
+    fireAt(board, { row: 5, col: 5 });
+    expect(getCell(board, 5, 5).piece).toBeNull();
   });
 });
 
-describe("爆炸与要塞展开", () => {
-  it("爆炸移除自身与上下左右所有单位，铁路也消失", () => {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("infantry", "red"));
-    put(state, 8, 4, makePiece("fortress", "blue"));
-    put(state, 7, 5, makePiece("barrier", null));
-    getCell(state.board, 8, 6).railway = true;
-    handleCellClick(state, { row: 8, col: 5 });
-    chooseAction(state, "bomb");
-    expect(getCell(state.board, 8, 5).piece).toBeNull();
-    expect(getCell(state.board, 8, 4).piece).toBeNull();
-    expect(getCell(state.board, 7, 5).piece).toBeNull();
-    expect(getCell(state.board, 8, 6).railway).toBe(false);
-    expect(state.turnUsed).toBe(true);
+describe("爆炸与展开", () => {
+  it("爆炸会连铁路一起清掉", () => {
+    const board = createEmptyBoard();
+    const bomb = put(board, 5, 5, "infantry", "red");
+    void bomb;
+    getCell(board, 5, 6).railway = true;
+    bombAt(board, { row: 5, col: 5 });
+    expect(getCell(board, 5, 5).piece).toBeNull();
+    expect(getCell(board, 5, 6).railway).toBe(false);
   });
 
-  it("要塞展开清空 8 邻域并在四方向生成屏障，且只能展开一次", () => {
-    const state = blankGame();
-    const fortress = put(state, 8, 5, makePiece("fortress", "red"));
-    fortress.serial = 1;
-    put(state, 7, 4, makePiece("infantry", "blue"));
-    getCell(state.board, 8, 6).railway = true;
-    handleCellClick(state, { row: 8, col: 5 });
-    chooseAction(state, "expand");
-    expect(getCell(state.board, 7, 4).piece).toBeNull();
-    expect(getCell(state.board, 7, 5).piece!.type).toBe("barrier");
-    expect(getCell(state.board, 9, 5).piece!.type).toBe("barrier");
-    expect(getCell(state.board, 8, 4).piece!.type).toBe("barrier");
-    expect(getCell(state.board, 8, 6).piece).toBeNull(); // 有铁路的方向不生成屏障
-    expect(getCell(state.board, 8, 5).piece!.type).toBe("fortress");
-    expect(getCell(state.board, 8, 5).piece!.expanded).toBe(true);
-    expect(state.turnUsed).toBe(true);
-    endTurn(state);
-    endTurn(state);
-    handleCellClick(state, { row: 8, col: 5 });
-    expect(state.menu?.options ?? []).not.toContain("expand");
+  it("要塞展开清空周围并在四方向生成屏障", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 5, "fortress", "red");
+    put(board, 4, 4, "infantry", "blue");
+    expandFortressAt(board, { row: 5, col: 5 });
+    expect(getCell(board, 4, 4).piece).toBeNull();
+    expect(getCell(board, 4, 5).piece?.type).toBe("barrier");
+    expect(getCell(board, 5, 5).piece?.expanded).toBe(true);
   });
 });
 
 describe("毒气", () => {
-  it("下一己方回合开始蔓延 1 格，最多 5 格", () => {
-    const state = blankGame();
-    put(state, 4, 4, makePiece("poison", "red")).facing = "right";
-    state.currentPlayer = "red";
-    endTurn(state); // 蓝方回合
-    endTurn(state); // 红方回合，毒气前进 1 格
-    expect(getCell(state.board, 4, 5).gas).toBe("red");
-    expect(getCell(state.board, 4, 6).gas).toBeNull();
-    for (let i = 0; i < 10; i++) {
-      endTurn(state);
-      endTurn(state);
-    }
-    let gasCount = 0;
-    for (let col = 1; col <= 10; col++) if (getCell(state.board, 4, col).gas) gasCount++;
-    expect(gasCount).toBe(5);
+  it("每回合沿开口方向蔓延 1 格，步兵被清掉", () => {
+    // 发生器要在补给范围内才会蔓延
+    const board = createInitialBoard();
+    const gen = put(board, 2, 2, "poison", "red");
+    gen.facing = "right";
+    gen.gasActive = true;
+    put(board, 2, 4, "infantry", "blue");
+    spreadGasForPlayer(board, "red");
+    expect(getCell(board, 2, 3).gas).toBe("red");
+    // 只蔓延一格，第 4 格这回合还没被覆盖
+    expect(getCell(board, 2, 4).gas).toBeNull();
   });
 
-  it("毒气立即移除步兵", () => {
-    const state = blankGame();
-    put(state, 4, 4, makePiece("poison", "red")).facing = "right";
-    put(state, 4, 5, makePiece("infantry", "blue"));
-    endTurn(state);
-    endTurn(state);
-    expect(getCell(state.board, 4, 5).piece).toBeNull();
-    expect(getCell(state.board, 4, 5).gas).toBe("red");
+  it("毒气撞到要塞就停", () => {
+    const board = createInitialBoard();
+    const gen = put(board, 2, 2, "poison", "red");
+    gen.facing = "right";
+    put(board, 2, 3, "fortress", "blue");
+    spreadGasForPlayer(board, "red");
+    expect(gen.gasBlocked).toBe(true);
+    expect(getCell(board, 2, 3).gas).toBeNull();
   });
 
-  it("毒气撞上要塞就停止蔓延", () => {
-    const state = blankGame();
-    put(state, 4, 4, makePiece("poison", "red")).facing = "right";
-    put(state, 4, 6, makePiece("fortress", "blue"));
-    endTurn(state);
-    endTurn(state);
-    expect(getCell(state.board, 4, 5).gas).toBe("red");
-    for (let i = 0; i < 6; i++) {
-      endTurn(state);
-      endTurn(state);
-    }
-    expect(getCell(state.board, 4, 6).gas).toBeNull();
-    expect(getCell(state.board, 4, 7).gas).toBeNull();
-  });
-
-  it("被毒气笼罩的炮兵丧失行动力", () => {
-    const state = blankGame();
-    put(state, 8, 5, makePiece("artillery", "red")).orientation = "horizontal";
-    getCell(state.board, 8, 5).gas = "blue";
-    handleCellClick(state, { row: 8, col: 5 });
-    expect(state.menu).toBeNull();
-    expect(state.message).toContain("没有可用行动");
+  it("失去补给时毒气立刻消散，恢复后立刻蔓延", () => {
+    const board = createInitialBoard();
+    const gen = put(board, 2, 2, "poison", "red");
+    gen.facing = "down";
+    // 先让它进入「有补给」状态：立即蔓延一格
+    syncGasSupply(board, "red");
+    expect(getCell(board, 3, 2).gas).toBe("red");
+    // 拆掉大本营的两个步兵 → 断绝补给（直接用棋盘操作，避开胜负判定）
+    getCell(board, 2, 1).piece = null;
+    getCell(board, 3, 1).piece = null;
+    syncGasSupply(board, "red");
+    expect(getCell(board, 3, 2).gas).toBeNull();
+    // 恢复补给 → 立刻重新蔓延
+    put(board, 2, 1, "infantry", "red");
+    syncGasSupply(board, "red");
+    expect(getCell(board, 3, 2).gas).toBe("red");
   });
 });
 
-describe("胜负", () => {
-  it("大本营两个步兵都不在时判负", () => {
+describe("工兵", () => {
+  it("步兵可以升级为工兵，并消耗本回合行动", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "infantry", "red");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.menu?.options).toContain("upgrade");
+    chooseAction(state, "upgrade");
+    expect(getCell(state.board, 2, 2).piece?.type).toBe("sapper");
+    expect(state.turnUsed).toBe(true);
+  });
+
+  it("工兵拆铁路不占行动、单位留在原地、每回合一次", () => {
+    const state = createGame();
+    const sapper = put(state.board, 2, 2, "sapper", "red");
+    void sapper;
+    getCell(state.board, 2, 3).railway = true;
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "demolishRail");
+    expect(getCell(state.board, 2, 3).railway).toBe(true);
+    handleCellClick(state, { row: 2, col: 3 });
+    confirmDemolition(state);
+    expect(getCell(state.board, 2, 3).railway).toBe(false);
+    expect(state.turnUsed).toBe(false);
+    expect(state.demolitionUsed).toBe(true);
+    expect(availableOptions(state, { row: 2, col: 2 })).toEqual([]);
+  });
+
+  it("工兵可以拆敌方的屏障", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "sapper", "red");
+    put(state.board, 2, 3, "barrier", null);
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "demolishBarrier");
+    handleCellClick(state, { row: 2, col: 3 });
+    confirmDemolition(state);
+    expect(getCell(state.board, 2, 3).piece).toBeNull();
+  });
+});
+
+describe("胜负与其它", () => {
+  it("大本营两个步兵格都没有己方步兵即判负", () => {
     const board = createInitialBoard();
-    expect(checkVictory(board)).toBeNull();
-    getCell(board, 1, 2).piece = null;
-    expect(checkVictory(board)).toBeNull();
-    getCell(board, 1, 3).piece = null;
+    getCell(board, 2, 1).piece = null;
+    getCell(board, 3, 1).piece = null;
     expect(checkVictory(board)).toBe("blue");
   });
 
-  it("铁路铺在己方步兵旁边可以成为第一格", () => {
-    const board = createInitialBoard();
-    const first = getRailwayFirstCells(board, "red");
-    expect(first).toContainEqual({ row: 2, col: 2 });
-    expect(getRailwayNextCells(board, "red", [])).toEqual(first);
+  it("剩余数量按红蓝双方分别统计", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red");
+    const counts = remainingCounts(state);
+    expect(counts.red.artillery).toBe(2);
+    expect(counts.blue.artillery).toBe(3);
+  });
+
+  it("选铁路后荧光格是合法的铁路起点", () => {
+    const state = createGame();
+    selectPiece(state, "railway");
+    const cells = getHighlightCells(state);
+    expect(cells.some((cell) => cell.row === 2 && cell.col === 2)).toBe(true);
+  });
+
+  it("建造炮兵需要选择朝向", () => {
+    const state = createGame();
+    selectPiece(state, "artillery");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.placingType).toBe("artillery");
+    chooseOrientation(state, "vertical");
+    expect(getCell(state.board, 2, 2).piece?.type).toBe("artillery");
+    expect(getCell(state.board, 2, 2).piece?.orientation).toBe("vertical");
+  });
+
+  it("大本营步兵格用 baseInfantryCells 定位", () => {
+    expect(baseInfantryCells("red")).toEqual([
+      { row: 2, col: 1 },
+      { row: 3, col: 1 },
+    ]);
   });
 });

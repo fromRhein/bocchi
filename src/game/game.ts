@@ -1,30 +1,45 @@
-import { createInitialBoard, getCell, inBounds, makePiece, sameCoord } from "./board";
+import { coordKey, createInitialBoard, getCell, inBounds, makePiece, sameCoord } from "./board";
 import {
   applyAllGasEffects,
   artilleryTargets,
   bombAt,
   checkVictory,
+  clearPieceAt,
   expandFortressAt,
   fireAt,
   isParalyzedByGas,
   pieceAt,
   spreadGasForPlayer,
+  syncGasSupply,
 } from "./effects";
 import {
+  MAX_ARTILLERY,
+  MAX_POISON,
   canPlacePiece,
   canPlaceRailway,
   collectRailNetwork,
   countPieces,
   getPlaceableCells,
   getRailwayNextCells,
-  MAX_ARTILLERY,
-  MAX_POISON,
+  sapperBarrierTargets,
+  sapperRailTargets,
+  supplyOf,
 } from "./rules";
+import { computeSupplyCells } from "./supply";
 import type { SoundId } from "../audio/engine";
 import type { Board, BuildChoice, Coord, Direction8, Orientation, PieceType, Player } from "./types";
 
 /** 棋子身上可以执行的行动 */
-export type ActionKind = "bomb" | "expand" | "fire" | "turn" | "move" | "turnGas";
+export type ActionKind =
+  | "bomb"
+  | "expand"
+  | "fire"
+  | "turn"
+  | "move"
+  | "turnGas"
+  | "upgrade"
+  | "demolishRail"
+  | "demolishBarrier";
 
 /** 点击棋子后弹出的行动菜单 */
 export interface PieceMenu {
@@ -32,11 +47,20 @@ export interface PieceMenu {
   options: ActionKind[];
 }
 
+/** 工兵正在挑选的拆除目标 */
+export interface DemolishPlan {
+  mode: "rail" | "barrier";
+  sapper: Coord;
+  cells: Coord[];
+}
+
 export interface GameState {
   board: Board;
   currentPlayer: Player;
   /** 本回合是否已经用掉了唯一的行动 */
   turnUsed: boolean;
+  /** 本回合工兵是否已经拆过一次（拆除不占行动，但每回合一次） */
+  demolitionUsed: boolean;
   /** 候选栏选中的项目（建造模式，铁路也在其中） */
   selectedPiece: BuildChoice | null;
   /** 本回合已点选的铁路格（1..3，进入下一回合时结算） */
@@ -45,13 +69,15 @@ export interface GameState {
   menu: PieceMenu | null;
   /** 正在选炮击目标的炮兵位置 */
   aiming: Coord | null;
-  /** 正在选落点的炮兵位置（沿铁路移动） */
+  /** 正在选落点（沿铁路移动）的炮兵位置 */
   moving: Coord | null;
   /** 正在等待选择朝向的落点 */
   placingAt: Coord | null;
   placingType: "artillery" | "poison" | null;
   /** 正在等待选择新朝向的棋子（炮兵转向 / 毒气转向） */
   turning: { coord: Coord; kind: "artillery" | "poison" } | null;
+  /** 工兵拆除模式 */
+  demolish: DemolishPlan | null;
   /** 状态栏提示 */
   message: string;
   winner: Player | null;
@@ -78,7 +104,7 @@ function snapshot(state: GameState): string {
 /** 压入悔棋栈 */
 function pushHistory(state: GameState): void {
   state.history.push(snapshot(state));
-  if (state.history.length > 60) state.history.shift();
+  if (state.history.length > 80) state.history.shift();
 }
 
 /** 悔棋一步 */
@@ -106,6 +132,7 @@ export function createGame(): GameState {
     board: createInitialBoard(),
     currentPlayer: "red",
     turnUsed: false,
+    demolitionUsed: false,
     selectedPiece: null,
     railPlan: [],
     menu: null,
@@ -114,6 +141,7 @@ export function createGame(): GameState {
     placingAt: null,
     placingType: null,
     turning: null,
+    demolish: null,
     message: "红方先行：选中棋子后点击棋盘落子",
     winner: null,
     serials: { red: 0, blue: 0 },
@@ -132,6 +160,7 @@ function clearSelection(state: GameState): void {
   state.placingAt = null;
   state.placingType = null;
   state.turning = null;
+  state.demolish = null;
 }
 
 /** 取消当前未完成的点选（等待朝向、开炮、移动等） */
@@ -166,10 +195,22 @@ function refreshVictory(state: GameState): void {
   }
 }
 
-/** 开始某一方的回合：清空选择 + 毒气蔓延 */
+/** 任何一次棋盘改动之后：毒气与补给对齐、毒气即时效果、胜负 */
+function settle(state: GameState): void {
+  let gasChanged = false;
+  for (const player of ["red", "blue"] as Player[]) {
+    if (syncGasSupply(state.board, player)) gasChanged = true;
+  }
+  applyAllGasEffects(state.board);
+  if (gasChanged) emit(state, "gas");
+  refreshVictory(state);
+}
+
+/** 开始某一方的回合：清空选择 + 已用行动复位 + 毒气蔓延 */
 function startTurn(state: GameState, player: Player): void {
   state.currentPlayer = player;
   state.turnUsed = false;
+  state.demolitionUsed = false;
   state.selectedPiece = null;
   state.railPlan = [];
   clearSelection(state);
@@ -200,6 +241,8 @@ export function endTurn(state: GameState): void {
     state.railPlan = [];
     emit(state, "rail");
     emit(state, "endturn");
+    settle(state);
+    if (state.winner) return;
     startTurn(state, otherPlayer(state.currentPlayer));
     return;
   }
@@ -213,6 +256,10 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
   if (state.winner) return;
   if (state.turnUsed) {
     state.message = "本回合已经行动过了，请点「进入下一回合」";
+    return;
+  }
+  if (state.demolitionUsed) {
+    state.message = "本回合已经拆过一次了，请点「进入下一回合」";
     return;
   }
   clearSelection(state);
@@ -247,6 +294,34 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   if (!inBounds(coord.row, coord.col)) return;
   if (state.placingType || state.turning) return; // 等待选朝向，忽略格子点击
 
+  // 0) 工兵拆除模式：点选要拆的格子
+  if (state.demolish) {
+    const plan = state.demolish;
+    const targets = plan.mode === "rail"
+      ? sapperRailTargets(state.board, plan.sapper)
+      : sapperBarrierTargets(state.board, plan.sapper);
+    if (plan.cells.some((cell) => sameCoord(cell, coord))) {
+      plan.cells = plan.cells.filter((cell) => !sameCoord(cell, coord));
+      emit(state, "click");
+      state.message = "已取消该格，当前 " + plan.cells.length + "/2 格";
+      return;
+    }
+    if (!targets.some((cell) => sameCoord(cell, coord))) {
+      emit(state, "invalid");
+      state.message = plan.mode === "rail" ? "该格不是可拆的铁路" : "该格不是可拆的屏障";
+      return;
+    }
+    if (plan.cells.length >= 2) {
+      emit(state, "invalid");
+      state.message = "一次最多拆 2 格";
+      return;
+    }
+    plan.cells.push(coord);
+    emit(state, "click");
+    state.message = "已点选 " + plan.cells.length + "/2 格，点「确认拆除」执行";
+    return;
+  }
+
   // 1) 正在选炮击目标
   if (state.aiming) {
     const from = state.aiming;
@@ -261,9 +336,9 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       fireAt(state.board, coord);
       clearSelection(state);
       useAction(state);
-      refreshVictory(state);
+      settle(state);
       emit(state, "fire");
-      state.message = "炮击命中！请点「进入下一回合」";
+      if (!state.winner) state.message = "炮击命中！请点「进入下一回合」";
     } else {
       clearSelection(state);
       emit(state, "invalid");
@@ -283,6 +358,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       cell.piece = null;
       getCell(state.board, coord.row, coord.col).piece = piece;
       useAction(state);
+      settle(state);
       state.moving = null;
       state.menu = { coord, options: ["turn"] };
       emit(state, "move");
@@ -297,6 +373,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
 
   // 3) 建造模式
   if (state.selectedPiece) {
+    const supply = supplyOf(state.board, state.currentPlayer);
     if (state.selectedPiece === "railway") {
       const nextCells = getRailwayNextCells(state.board, state.currentPlayer, state.railPlan);
       const already = state.railPlan.some((cell) => sameCoord(cell, coord));
@@ -308,7 +385,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       }
       if (!nextCells.some((cell) => sameCoord(cell, coord))) {
         emit(state, "invalid");
-        state.message = "该格不能铺铁路（需接壤己方步兵且为空地）";
+        state.message = "该格不能铺铁路（需接壤己方步兵、在补给内且可点选）";
         return;
       }
       state.railPlan.push(coord);
@@ -317,9 +394,9 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       return;
     }
     const type = state.selectedPiece;
-    if (!canPlacePiece(state.board, state.currentPlayer, type, coord)) {
+    if (!canPlacePiece(state.board, state.currentPlayer, type, coord, supply)) {
       emit(state, "invalid");
-      state.message = "该格不能放置" + (type === "artillery" ? "炮兵" : "这个棋子");
+      state.message = "该格不能放置" + pieceName(type);
       return;
     }
     if (type === "artillery" || type === "poison") {
@@ -333,9 +410,9 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     useAction(state);
     clearSelection(state);
     state.selectedPiece = null;
-    refreshVictory(state);
+    settle(state);
     emit(state, type === "fortress" ? "fortress" : "place");
-    state.message = "落子完成，请点「进入下一回合」";
+    if (!state.winner) state.message = "落子完成，请点「进入下一回合」";
     return;
   }
 
@@ -350,6 +427,11 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     state.message = "这是对方的棋子";
     return;
   }
+  if (!isCellSupplied(state, coord)) {
+    emit(state, "invalid");
+    state.message = "该单位脱离补给，没有行动能力";
+    return;
+  }
   const options = availableOptions(state, coord);
   if (options.length === 0) {
     emit(state, "invalid");
@@ -361,15 +443,44 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   state.message = "选择要执行的行动";
 }
 
+/** 棋子中文名 */
+function pieceName(type: PieceType): string {
+  const names: Record<PieceType, string> = {
+    infantry: "步兵",
+    sapper: "工兵",
+    barrier: "屏障",
+    fortress: "要塞",
+    artillery: "炮兵",
+    poison: "毒气发生器",
+  };
+  return names[type];
+}
+
+/** 该格是否在己方补给范围内 */
+function isCellSupplied(state: GameState, coord: Coord): boolean {
+  return computeSupplyCells(state.board, state.currentPlayer).has(coordKey(coord));
+}
+
 /** 某个己方棋子当前可以执行哪些行动 */
 export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
   const cell = getCell(state.board, coord.row, coord.col);
   const piece = cell.piece;
   if (!piece || piece.owner !== state.currentPlayer) return [];
   if (state.winner) return [];
+  if (!isCellSupplied(state, coord)) return [];
   const options: ActionKind[] = [];
   if (piece.type === "infantry") {
-    if (!state.turnUsed) options.push("bomb");
+    if (!state.turnUsed) {
+      options.push("bomb");
+      options.push("upgrade");
+    }
+  }
+  if (piece.type === "sapper") {
+    // 拆除不占本回合行动，但每回合只能拆一次
+    if (!state.demolitionUsed) {
+      options.push("demolishRail");
+      options.push("demolishBarrier");
+    }
   }
   if (piece.type === "fortress") {
     if (!state.turnUsed && !piece.expanded) options.push("expand");
@@ -408,9 +519,9 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     bombAt(state.board, coord);
     clearSelection(state);
     useAction(state);
-    refreshVictory(state);
+    settle(state);
     emit(state, "bomb");
-    state.message = "爆炸完成，请点「进入下一回合」";
+    if (!state.winner) state.message = "爆炸完成，请点「进入下一回合」";
     return;
   }
 
@@ -419,9 +530,37 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     expandFortressAt(state.board, coord);
     clearSelection(state);
     useAction(state);
-    refreshVictory(state);
+    settle(state);
     emit(state, "expand");
-    state.message = "要塞展开完成，请点「进入下一回合」";
+    if (!state.winner) state.message = "要塞展开完成，请点「进入下一回合」";
+    return;
+  }
+
+  if (kind === "upgrade") {
+    pushHistory(state);
+    cell.piece = makePiece("sapper", state.currentPlayer);
+    clearSelection(state);
+    useAction(state);
+    settle(state);
+    emit(state, "place");
+    if (!state.winner) state.message = "步兵已升级为工兵，本回合行动用掉了";
+    return;
+  }
+
+  if (kind === "demolishRail" || kind === "demolishBarrier") {
+    state.menu = null;
+    state.aiming = null;
+    state.moving = null;
+    state.demolish = {
+      mode: kind === "demolishRail" ? "rail" : "barrier",
+      sapper: coord,
+      cells: [],
+    };
+    emit(state, "click");
+    state.message =
+      kind === "demolishRail"
+        ? "点选要拆的铁路（自身及其周围 8 格内，最多 2 格）"
+        : "点选要拆的屏障（自身周围 8 格内，最多 2 个）";
     return;
   }
 
@@ -447,6 +586,28 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
       kind === "turn" ? "请选择新的炮口朝向（横 / 竖）" : "请选择毒气新的蔓延方向";
     return;
   }
+}
+
+/** 工兵确认拆除 */
+export function confirmDemolition(state: GameState): void {
+  const plan = state.demolish;
+  if (!plan || state.winner) return;
+  if (plan.cells.length === 0) {
+    state.message = "还没有点选要拆除的格子";
+    return;
+  }
+  pushHistory(state);
+  if (plan.mode === "rail") {
+    // 规则：拆铁路只是移走地形，单位留在原地
+    for (const cell of plan.cells) getCell(state.board, cell.row, cell.col).railway = false;
+  } else {
+    for (const cell of plan.cells) clearPieceAt(state.board, cell);
+  }
+  state.demolitionUsed = true;
+  clearSelection(state);
+  settle(state);
+  emit(state, "remove");
+  if (!state.winner) state.message = "拆除完成（不消耗本回合行动）";
 }
 
 /** 炮兵沿己方铁路能移动到的空格 */
@@ -475,8 +636,9 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
       useAction(state);
       clearSelection(state);
       state.selectedPiece = null;
+      settle(state);
       emit(state, "artillery");
-      state.message = "炮兵已就位，请点「进入下一回合」";
+      if (!state.winner) state.message = "炮兵已就位，请点「进入下一回合」";
       return;
     }
     if (type === "poison" && value !== "horizontal" && value !== "vertical") {
@@ -486,8 +648,9 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
       useAction(state);
       clearSelection(state);
       state.selectedPiece = null;
+      settle(state);
       emit(state, "poison");
-      state.message = "毒气发生器已就位，请点「进入下一回合」";
+      if (!state.winner) state.message = "毒气发生器已就位，请点「进入下一回合」";
       return;
     }
     return;
@@ -508,26 +671,34 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     piece.orientation = value;
     clearSelection(state);
     if (!wasUsed) useAction(state);
+    settle(state);
     emit(state, "turn");
-    state.message = "炮口已转向，请点「进入下一回合」";
+    if (!state.winner) state.message = "炮口已转向，请点「进入下一回合」";
     return;
   }
   if (kind === "poison" && value !== "horizontal" && value !== "vertical") {
     pushHistory(state);
     const wasUsed = state.turnUsed;
     piece.facing = value;
+    // 规则 9：发生器转向后，先前生成的毒气消散
     piece.gasCells = [];
     piece.gasBlocked = false;
     clearSelection(state);
     if (!wasUsed) useAction(state);
+    settle(state);
     emit(state, "gas");
-    state.message = "毒气方向已改变（旧毒气保留），请点「进入下一回合」";
+    if (!state.winner) state.message = "毒气方向已改变（旧毒气消散），请点「进入下一回合」";
   }
 }
 
 /** 当前要荧光标出的格子 */
 export function getHighlightCells(state: GameState): Coord[] {
   if (state.winner) return [];
+  if (state.demolish) {
+    return state.demolish.mode === "rail"
+      ? sapperRailTargets(state.board, state.demolish.sapper)
+      : sapperBarrierTargets(state.board, state.demolish.sapper);
+  }
   if (state.aiming) {
     const piece = pieceAt(state.board, state.aiming);
     if (piece) return artilleryTargets(state.board, state.aiming, piece.orientation);
@@ -543,11 +714,25 @@ export function getHighlightCells(state: GameState): Coord[] {
   return [];
 }
 
-/** 剩余可建造数量（状态栏显示） */
-export function remainingCounts(state: GameState): { artillery: number; poison: number } {
+/** 剩余可建造数量（红蓝双方都要显示） */
+export function remainingCounts(state: GameState): Record<Player, { artillery: number; poison: number }> {
   return {
-    artillery: MAX_ARTILLERY - countPieces(state.board, state.currentPlayer, "artillery"),
-    poison: MAX_POISON - countPieces(state.board, state.currentPlayer, "poison"),
+    red: {
+      artillery: MAX_ARTILLERY - countPieces(state.board, "red", "artillery"),
+      poison: MAX_POISON - countPieces(state.board, "red", "poison"),
+    },
+    blue: {
+      artillery: MAX_ARTILLERY - countPieces(state.board, "blue", "artillery"),
+      poison: MAX_POISON - countPieces(state.board, "blue", "poison"),
+    },
+  };
+}
+
+/** 双方补给范围（渲染用，算一次就够） */
+export function supplyView(state: GameState): Record<Player, Set<string>> {
+  return {
+    red: computeSupplyCells(state.board, "red"),
+    blue: computeSupplyCells(state.board, "blue"),
   };
 }
 
@@ -556,5 +741,3 @@ export function refreshAfterExternalChange(state: GameState): void {
   applyAllGasEffects(state.board);
   refreshVictory(state);
 }
-
-

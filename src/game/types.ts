@@ -1,13 +1,13 @@
 /** 阵营 */
 export type Player = "red" | "blue";
 
-/** 棋子种类（铁路是地形，不在此列） */
-export type PieceType = "infantry" | "barrier" | "fortress" | "artillery" | "poison";
+/** 棋子种类（铁路是地形，不在此列）；工兵由步兵升级而来 */
+export type PieceType = "infantry" | "sapper" | "barrier" | "fortress" | "artillery" | "poison";
 
 /** 候选栏里可以选择的东西：棋子或铁路 */
-export type BuildChoice = PieceType | "railway";
+export type BuildChoice = "infantry" | "barrier" | "fortress" | "artillery" | "poison" | "railway";
 
-/** 炮兵朝向：horizontal = 平行线横向、开口朝左右；vertical = 平行线竖向、开口朝上下 */
+/** 炮兵朝向：horizontal = 两条平行线横向、开口朝左右；vertical = 竖向、开口朝上下 */
 export type Orientation = "horizontal" | "vertical";
 
 /** 毒气发生器的八个蔓延方向 */
@@ -40,6 +40,8 @@ export interface Piece {
   gasCells?: Coord[];
   /** 蔓延被要塞挡住或已达 5 格 */
   gasBlocked?: boolean;
+  /** 上一时刻是否处于「能蔓延」状态（用于识别「重新获得补给」的瞬间） */
+  gasActive?: boolean;
 }
 
 /** 棋盘格：铁路是地形，可与棋子共存；毒气也是地形层 */

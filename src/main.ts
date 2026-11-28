@@ -5,6 +5,7 @@ import {
   cancelPending,
   chooseAction,
   chooseOrientation,
+  confirmDemolition,
   createGame,
   endTurn,
   handleCellClick,
@@ -78,6 +79,11 @@ view = mountGame(app, {
   },
   onOrientation(value) {
     chooseOrientation(state, value);
+    flushSounds();
+    redraw();
+  },
+  onDemolishConfirm() {
+    confirmDemolition(state);
     flushSounds();
     redraw();
   },
