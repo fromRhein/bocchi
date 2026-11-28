@@ -18,12 +18,7 @@
 
 ## 二、当前轮次策略
 
-### R3（第 2 轮规则批次）· 状态：阻塞，未写代码
-
-- 用户一次性给出 20 条规则（rules.md 第 8 节归档原文）。
-- 按注意事项第 7 条（规则自相矛盾/存在漏洞即终止会话，不得臆测），未进入编码。
-- 阻塞清单：6 处硬冲突（规则 1↔铁路细则、规则 3↔回合流程、规则 16↔每回合一个动作、规则 15↔14/19、规则 11a↔13、规则 17 语义不明）+ 14 处未定义项，详见 rules.md 8.1 / 8.2。
-- 待用户裁定后：先在本节写 R3 详细实现策略（数据结构扩展、回合状态机、各棋子动作、毒气蔓延时序、胜负判定），再编码。
+（暂无进行中的轮次。每轮开始先在此写本轮详细的算法实现策略，本轮目标完成后再精简归档到第三节。）
 
 ## 三、项目综合算法实现说明
 
@@ -85,43 +80,63 @@ D:/bocchi
 
 `index.html` → `<script type="module" src="/src/main.ts">` → `main.ts` 取 `#app` → `createGame()` 建局面 → `mountGame()` 搭界面 → `render(state)` 画首帧。找不到 `#app` 直接抛错，避免静默失败。
 
-### 3.5 规则层（R1 已实现的核心）
+### 3.5 规则层实现（R1 基础 + R3 全量规则）
 
-**数据结构**
+**数据结构**（`src/game/types.ts`）
 ```
-Cell  { railway: boolean; piece: Piece | null }
-Piece { type: PieceType; owner: Player | null }        // 屏障 owner = null（双方共用）
+Cell  { railway: boolean; piece: Piece | null; gas: Player | null }
+Piece { type, owner: Player | null, hp, serial?, orientation?, facing?,
+        expanded?, gasCells?: Coord[], gasBlocked? }
 Board = Cell[16][10]，board[row-1][col-1]；row 1..16 上→下，col 1..10 左→右
-GameState { board, currentPlayer, selectedPiece, selectedRailCells }
+GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aiming,
+            moving, placingAt, placingType, turning, message, winner, serials, history }
 ```
+- 屏障 `owner = null`（双方共用）；`gas` 是地形层，可与棋子同格共存。
+- `serial`：每方要塞按建造顺序从 1 累加，用于「本局第几个」显示与要塞互保的大小比较。
+- `history`：每步操作前压入状态快照，悔棋 = 弹出并恢复（保留 history 数组本身，才能连续悔）。
 
-**初始局面** `createInitialBoard`：模板 `[屏障, 步兵, 步兵, 屏障]` 写入红方 (1, 1..4)、蓝方 (16, 7..10)，屏障 `owner = null`。
+**初始局面** `createInitialBoard`：模板 `[屏障, 步兵, 步兵, 屏障]` 写入红方 (1,1..4)、蓝方 (16,7..10)。
 
-**单位可落格** `canPlacePiece`，按顺序短路判定：
-1. 越界 → 否
-2. 格上已有棋子 → 否
-3. 8 邻域内没有**己方**步兵 → 否
-4. 该格有铁路 → 仅 `infantry` 可放，其余不行
-5. 否则可放
+**回合状态机**（`src/game/game.ts`）
+- 一个回合只有**一个动作**：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动，用 `useAction` 置 `turnUsed = true`；动作做完**不自动换手**，必须手动点「进入下一回合」。
+- `endTurn`：若 `railPlan` 非空且本回合未行动 → 先 `canPlaceRailway` 校验再铺轨；随后换手、清空全部临时选择、`turnUsed = false`，并执行毒气蔓延（`spreadGasForPlayer` + `applyAllGasEffects`）。
+- `handleCellClick` 决策顺序：胜负已定→返回；`placingType`/`turning` 等朝向→返回；`aiming` 选炮击目标；`moving` 选移动落点；`selectedPiece` 建造 / 铁路点选；否则点棋子开行动菜单（`availableOptions` 为空则提示「这个棋子现在没有可用行动」）。
+- `availableOptions`：步兵→爆炸；要塞→展开（未展开过）；炮兵→开炮 / 转向 / 沿铁路移动（在铁路上时）；毒气→转向。均要求本回合未行动，只有「移动后免费转向」是例外（`state.menu` 已在同一格时额外给 turn）。
+- `chooseAction` / `chooseOrientation` / `cancelPending`：动作选择、朝向选择（分新放置与转向两个分支）、取消当前点选。
 
-**铁路三格** `canPlaceRailway`：恰好 3 格；全在界内；三格均为空地（无棋子、无铁路）；**每格**都与己方步兵 8 邻接壤；三格按上下左右四邻接连成一片。
+**建造判定** `canPlacePiece`（顺序短路，`src/game/rules.ts`）
+1. 越界或格上已有棋子 → 否；
+2. 铁路格只允许步兵 / 炮兵（炮兵可建在铁路上）；
+3. 炮兵、毒气发生器各自上限 3（`MAX_ARTILLERY` / `MAX_POISON`）；
+4. 通路 A：邻接己方步兵，且 `isDiagonalBlocked` 不成立（四正交相邻两向都有屏障时，夹住的斜角不能放）；
+5. 通路 B：要塞通行，仅限步兵——目标格与己方要塞四邻相邻，且该要塞四邻站着己方步兵；
+6. 通路 C：铁路延线，仅限步兵 / 炮兵——己方（含共有）铁路上的己方步兵，沿同一连通铁路 `collectRailNetwork` 能到的空格。
 
-**交互状态机** `clickCell`
-- 未选棋子时点击棋盘 → 忽略。
-- 选铁路：逐格点选；点已选格 → 取消该格；首格从 `getRailwayFirstCells` 取，第 2/3 格必须与已选格四邻接（`getRailwayNextCells`）且仍合法；满 3 格校验通过才铺轨并换手，校验失败回退最后一格；未满 3 格不消耗回合。
-- 选其他棋子：点合法格 → 落子 → 换手 → 清空选择；点非法格不消耗回合。
-- 换手 `finishTurn`：`currentPlayer` 取反、`selectedPiece` 置 null、清空 `selectedRailCells`。
+**铁路** `canPlaceRailway`：1..3 格、互不重复、每格空地；连通时只需起点接壤己方步兵，不连通时每格都要接壤。`getRailwayFirstCells` / `getRailwayNextCells` 提供连续点选候选。`railwayOwner` / `isOwnRailway` 实现「空铁路共有、有己方棋子即归该方」。
 
-**高亮** `getHighlightCells`：未选棋子返回空；铁路按「已选格数」返回首格集合或次格集合；其他棋子返回 `getPlaceableCells` 全量合法格。
+**炮兵**（`src/game/effects.ts`）
+- `artilleryZoneCells`：沿开口方向**第 1 格起算**的 3 宽 × 3 深，两个开口各一份；`orientation` 决定打横还是打竖。
+- `isProtectedFromArtillery`：己方要塞 8 邻保护；要塞对要塞时保护者 `serial` 必须**大于**目标（后建挡先建）。
+- `fireAt`：`hp - 1`，≤0 移除；`artilleryTargets` 过滤掉被保护与空格。
+
+**爆炸 / 展开 / 毒气**
+- `bombAt`：自身 + 上下左右清棋子，并把途经格的 `railway` 置 false（爆炸毁铁路）。
+- `expandFortressAt`：清 8 邻域棋子（含己方、含铁路上的步兵，铁路本身保留），`expanded = true`，四方向非铁路空位生成 `barrier(null)`。
+- `spreadGasForPlayer`：逐发生器检查——自身格已有毒气 / 已 `gasBlocked` 则跳过；`gasCells` 已达 5 则置 `gasBlocked`；下一格出界或撞要塞 → `gasBlocked`；否则写入 `cell.gas` 并 `applyGasOnCell`（步兵立即移除）。
+- `applyGasOnCell` **必须先判 `if (!cell.gas) return;`**，否则会在没有毒气的格子上误清步兵（本轮踩过的坑）。
+- `isParalyzedByGas`：炮兵 / 发生器所在格有毒气 → 丧失行动力，「直至毒气消散」按实时推导，不设回合数。
+
+**胜负** `checkVictory`：红方 (1,2)(1,3)、蓝方 (16,8)(16,9)；某方这两格上没有己方步兵 → 对方获胜（重建的步兵也算存在）。
 
 ### 3.6 渲染约定
 
-- 棋盘用 CSS Grid：10 列 × 16 行，格宽由 CSS 变量 `--cell-size` 控制。
-- 棋子字形：步兵 `O`、屏障 `X`、要塞 `■`、炮兵 `=`、毒气 `V`；颜色红 `#c0392b`、蓝 `#2857b8`、共用黑 `#1c1a16`。
-- 铁路是地形：按上下左右四个方向是否有铁路，画 `.rail` 内的 `.up/.down/.left/.right` 线段，栅格与棋子共存（棋子在铁路之上）。
-- 可放置格加 `.cell--highlight`（黄色荧光），已点选的铁路格加 `.cell--rail-picked`。
-- 渲染层只读 `GameState`，不改状态；所有状态变更都走 `game.ts` 的导出函数，改完再 `render(state)` 重绘。
-
+- 棋盘用 CSS Grid：10 列 × 16 行，格宽由 CSS 变量 `--cell` 控制；`.cell[data-row][data-col]` 是统一的可点选单元。
+- 棋子字形：步兵 `O`、屏障 `X`、要塞 `■`、炮兵横 `=` / 竖 `‖`、毒气 `V`；颜色红 `#c0392b`、蓝 `#2c5fd0`、共用黑 `#3a3a3a`。
+- 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}` + 中心 `.rail-dot`，与棋子共存、棋子在铁路之上。
+- 高亮类：`.hint`（可放置，黄）、`.target`（炮击目标，红）、`.picked`（已点选的铁路格，绿框）、`.shield`（己方要塞保护范围，浅蓝）。
+- 状态类：`.gas.gas-red/.gas-blue`（毒气迷雾）、`.piece.paralyzed`（被毒气瘫痪，灰化降透明）、`.piece.damaged`（要塞仅剩 1 血，画斜线）、`.serial`（要塞编号角标）。
+- 侧栏：`.palette` 候选栏、`.counts` 数量提示、`.panel` 行动菜单 / 朝向选择 / 回合按钮、`.winner` 胜负、`.help` 操作说明。
+- 渲染层只读 `GameState`，不改状态；所有状态变更走 `game.ts` 的导出函数，改完调用 `render(state)` 重绘（当前实现是整盘重建，160 格无性能问题）。
 ### 3.7 后续轮次的实现约定
 
 - 新规则先在 `rules.md` 落条文，再在第二节写策略，最后编码。
@@ -135,6 +150,11 @@ GameState { board, currentPlayer, selectedPiece, selectedRailCells }
 - **vite 首次启动会 re-optimize 依赖**：首屏可能空白，刷新一次即正常。
 - **桌面坐标点击在缩放屏幕下不可靠**：验证界面交互改用 `scripts/ui-check.mjs`（playwright-core 驱动 Edge），不要依赖截图坐标点击。
 - **favicon 404**：`index.html` 里放 `<link rel="icon" href="data:,">` 消掉噪音。
+- **毒气误清全盘（R3）**：`applyGasOnCell` 一开始没判 `cell.gas` 就清步兵，导致每回合开始全盘步兵消失、胜负误判；此类「效果函数」必须先确认触发条件再改局面。
+- **移动忘了消耗回合（R3）**：炮兵沿铁路移动的分支漏了 `useAction`，会让一回合动两次；新增动作分支时统一在成功路径调用 `useAction`。
+- **vite preview 只监听 localhost**：`127.0.0.1:4173` 可能拒连（绑定到 `::1`），`ui-check.mjs` 用 `http://localhost:4173/`。
+- **ui-check 的点击顺序要符合回合规则**：本回合已行动时点棋子不会出菜单，脚本必须先「进入下一回合」回到该方再点。
+- **`.panel` 被回合按钮复用**：`.panel .action-button` 会连带数到「进入下一回合 / 悔棋」，统计朝向按钮数量时要按文字筛选。
 
 ### 3.9 部署与公网访问
 
@@ -163,3 +183,4 @@ GameState { board, currentPlayer, selectedPiece, selectedRailCells }
 | R0 | 初始化 Vite + TS 工程骨架、规则书与工作手册；构建与 dev server 验证通过 |
 | R1 | 规则书 v2（口径确认）；棋盘 10×16、1×4 大本营、候选栏 6 项、己方步兵接壤建造、铁路三格铺设、回合交替；规则层 16 个单测全过，构建通过，浏览器交互验证通过 |
 | R2-infra | 对外可玩三路径：GitHub Pages 工作流（待管理员启用）、cloudflared 临时隧道、单文件 play.html；新增 cdn-check/make-single-file 脚本；CI 失败自动开 issue 取证；清理误提交的 .tmp |
+| R3 | 规则书 v4（8.3 裁定表）；实现全部 R3 规则：手动换回合 + 悔棋、爆炸、要塞展开与编号、要塞保护、要塞通行、铁路延伸建造、炮兵 3×3 炮击/转向/沿铁路移动、毒气发生器蔓延与瘫痪、屏障封角、胜负判定；27 个单测全过，浏览器交互验证通过 |

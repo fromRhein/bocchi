@@ -1,29 +1,58 @@
-// 游戏基础类型
-
-/** 阵营：红方先手，蓝方后手 */
+/** 阵营 */
 export type Player = "red" | "blue";
 
-/** 棋子类型（railway 只作为候选栏条目，棋盘上属于地形） */
-export type PieceType = "infantry" | "barrier" | "fortress" | "artillery" | "poison" | "railway";
+/** 棋子种类（铁路是地形，不在此列） */
+export type PieceType = "infantry" | "barrier" | "fortress" | "artillery" | "poison";
 
-/** 棋盘上的棋子 */
+/** 候选栏里可以选择的东西：棋子或铁路 */
+export type BuildChoice = PieceType | "railway";
+
+/** 炮兵朝向：horizontal = 平行线横向、开口朝左右；vertical = 平行线竖向、开口朝上下 */
+export type Orientation = "horizontal" | "vertical";
+
+/** 毒气发生器的八个蔓延方向 */
+export type Direction8 =
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "upLeft"
+  | "upRight"
+  | "downLeft"
+  | "downRight";
+
+/** 一个棋子 */
 export interface Piece {
   type: PieceType;
-  /** 屏障是共用棋子，owner 为 null */
+  /** 屏障为 null（双方共用），其余为所属阵营 */
   owner: Player | null;
+  /** 血量：要塞 2 点，其余 1 点 */
+  hp: number;
+  /** 要塞编号：本局己方第几个要塞（从 1 开始） */
+  serial?: number;
+  /** 炮兵开口朝向 */
+  orientation?: Orientation;
+  /** 毒气发生器开口朝向 */
+  facing?: Direction8;
+  /** 要塞是否已经展开过（只能展开一次） */
+  expanded?: boolean;
+  /** 该发生器已经生成的毒气格（按生成顺序） */
+  gasCells?: Coord[];
+  /** 蔓延被要塞挡住或已达 5 格 */
+  gasBlocked?: boolean;
 }
 
-/** 一个格子：可能铺了铁路（地形），也可能站着棋子，两者可共存 */
+/** 棋盘格：铁路是地形，可与棋子共存；毒气也是地形层 */
 export interface Cell {
   railway: boolean;
   piece: Piece | null;
+  /** 该格毒气由谁释放；null 表示没有毒气 */
+  gas: Player | null;
 }
 
-/** 棋盘：按 [row-1][col-1] 索引的二维格子数组 */
-export type Board = Cell[][];
-
-/** 棋盘坐标：row 1..16 从上到下，col 1..10 从左到右 */
 export interface Coord {
   row: number;
   col: number;
 }
+
+export type Board = Cell[][];

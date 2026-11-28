@@ -1,194 +1,332 @@
-import { BOARD_COLS, BOARD_ROWS, getCell, inBounds } from "../game/board";
-import { getHighlightCells } from "../game/game";
-import type { GameState } from "../game/game";
-import type { Board } from "../game/types";
-import type { PieceType, Player } from "../game/types";
+import { getCell, neighbors8, sameCoord } from "../game/board";
+import { isParalyzedByGas } from "../game/effects";
+import { getHighlightCells, remainingCounts } from "../game/game";
+import type { ActionKind, GameState } from "../game/game";
+import type { BuildChoice, Cell, Coord, Direction8, Orientation, Piece } from "../game/types";
 
-/** 棋子在棋盘与候选栏上的字形 */
-const PIECE_TEXT: Record<PieceType, string> = {
-  infantry: "O",
-  barrier: "X",
-  fortress: "■",
-  artillery: "=",
-  poison: "V",
-  railway: "—",
-};
+/** 候选栏可建造的项目 */
+const PALETTE: { choice: BuildChoice; label: string }[] = [
+  { choice: "infantry", label: "O 步兵" },
+  { choice: "barrier", label: "X 屏障" },
+  { choice: "fortress", label: "■ 要塞" },
+  { choice: "artillery", label: "= 炮兵" },
+  { choice: "poison", label: "V 毒气" },
+  { choice: "railway", label: "— 铁路" },
+];
 
-const PIECE_NAME: Record<PieceType, string> = {
-  infantry: "步兵",
-  barrier: "屏障",
-  fortress: "要塞",
-  artillery: "炮兵",
-  poison: "毒气",
-  railway: "铁路",
-};
-
-const PLAYER_NAME: Record<Player, string> = {
-  red: "红方（先手）",
-  blue: "蓝方（后手）",
-};
-
-/** 候选栏顺序 */
-const PALETTE_ORDER: PieceType[] = ["infantry", "barrier", "fortress", "artillery", "poison", "railway"];
-
-export interface ViewHandlers {
-  onSelectPiece: (type: PieceType) => void;
-  onCellClick: (row: number, col: number) => void;
+/** 棋子在地图上的字符 */
+function pieceGlyph(piece: Piece): string {
+  switch (piece.type) {
+    case "infantry":
+      return "O";
+    case "barrier":
+      return "X";
+    case "fortress":
+      return "■";
+    case "artillery":
+      return piece.orientation === "vertical" ? "‖" : "=";
+    case "poison":
+      return "V";
+    default:
+      return "?";
+  }
 }
 
-export interface GameView {
-  render: (state: GameState) => void;
+/** 行动按钮文字 */
+const ACTION_LABEL: Record<ActionKind, string> = {
+  bomb: "爆炸",
+  expand: "展开",
+  fire: "开炮",
+  turn: "转向",
+  move: "沿铁路移动",
+  turnGas: "毒气转向",
+};
+
+/** 八方向文字 */
+const DIRECTION_LABEL: Record<Direction8, string> = {
+  up: "↑ 上",
+  down: "↓ 下",
+  left: "← 左",
+  right: "→ 右",
+  upLeft: "↖ 左上",
+  upRight: "↗ 右上",
+  downLeft: "↙ 左下",
+  downRight: "↘ 右下",
+};
+
+/** 棋盘格的一个铁路线段方向 */
+const RAIL_SIDES: { name: string; dr: number; dc: number }[] = [
+  { name: "up", dr: -1, dc: 0 },
+  { name: "down", dr: 1, dc: 0 },
+  { name: "left", dr: 0, dc: -1 },
+  { name: "right", dr: 0, dc: 1 },
+];
+
+export interface GameHandlers {
+  onSelectPalette: (choice: BuildChoice) => void;
+  onCellClick: (coord: Coord) => void;
+  onEndTurn: () => void;
+  onUndo: () => void;
+  onAction: (kind: ActionKind) => void;
+  onOrientation: (value: Orientation | Direction8) => void;
+  onCancel: () => void;
 }
 
-/** 在 root 上搭出棋盘与候选栏，返回 render 方法 */
-export function mountGame(root: HTMLElement, handlers: ViewHandlers): GameView {
-  root.replaceChildren();
+/** 造一个元素 */
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
-  const layout = document.createElement("div");
-  layout.className = "layout";
+/** 坐标文字 */
+function coordText(coord: Coord): string {
+  return "(" + coord.row + "," + coord.col + ")";
+}
 
-  // ---------- 左侧：状态栏 + 棋盘 ----------
-  const boardArea = document.createElement("div");
-  boardArea.className = "board-area";
-
-  const statusEl = document.createElement("div");
-  statusEl.className = "status";
-
-  const boardEl = document.createElement("div");
-  boardEl.className = "board";
-  boardEl.style.gridTemplateColumns = `repeat(${BOARD_COLS}, var(--cell-size))`;
-  boardEl.style.gridTemplateRows = `repeat(${BOARD_ROWS}, var(--cell-size))`;
-
-  const cellEls: HTMLDivElement[][] = [];
-  for (let row = 1; row <= BOARD_ROWS; row++) {
-    const line: HTMLDivElement[] = [];
-    for (let col = 1; col <= BOARD_COLS; col++) {
-      const cellEl = document.createElement("div");
-      cellEl.className = "cell";
-      cellEl.addEventListener("click", () => handlers.onCellClick(row, col));
-      boardEl.appendChild(cellEl);
-      line.push(cellEl);
+/** 当前玩家要塞的保护范围（浅色荧光） */
+function protectionCells(state: GameState): Coord[] {
+  const result: Coord[] = [];
+  for (let row = 1; row <= 16; row++) {
+    for (let col = 1; col <= 10; col++) {
+      const piece = getCell(state.board, row, col).piece;
+      if (!piece || piece.type !== "fortress" || piece.owner !== state.currentPlayer) continue;
+      for (const near of neighbors8({ row, col })) {
+        if (result.some((cell) => sameCoord(cell, near))) continue;
+        result.push(near);
+      }
     }
-    cellEls.push(line);
   }
+  return result;
+}
 
-  boardArea.append(statusEl, boardEl);
+/** 视图对象：外部只需持有 render */
+export type GameView = { render: (state: GameState) => void };
 
-  // ---------- 右侧：候选栏 ----------
-  const paletteEl = document.createElement("div");
-  paletteEl.className = "palette";
+/** 装配界面：只在开始时构建骨架，之后每次 render 重建内容 */
+export function mountGame(root: HTMLElement, handlers: GameHandlers) {
+  root.innerHTML = "";
+  const wrapper = element("div", "app");
+  const status = element("div", "status");
+  const layout = element("div", "layout");
+  const boardEl = element("div", "board");
+  const side = element("aside", "side");
+  layout.append(boardEl, side);
+  wrapper.append(status, layout);
+  root.append(wrapper);
 
-  const paletteButtons = new Map<PieceType, HTMLButtonElement>();
-  for (const type of PALETTE_ORDER) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "palette-item";
+  /** 渲染一个格子 */
+  function renderCell(
+    state: GameState,
+    coord: Coord,
+    highlights: Coord[],
+    protections: Coord[],
+  ): HTMLElement {
+    const cell: Cell = getCell(state.board, coord.row, coord.col);
+    const node = element("div", "cell");
+    node.dataset.row = String(coord.row);
+    node.dataset.col = String(coord.col);
 
-    const glyph = document.createElement("span");
-    glyph.className = "palette-glyph";
-    glyph.textContent = PIECE_TEXT[type];
+    if (cell.railway) {
+      node.classList.add("railway");
+      for (const sideInfo of RAIL_SIDES) {
+        const nearRow = coord.row + sideInfo.dr;
+        const nearCol = coord.col + sideInfo.dc;
+        if (nearRow < 1 || nearRow > 16 || nearCol < 1 || nearCol > 10) continue;
+        if (!getCell(state.board, nearRow, nearCol).railway) continue;
+        node.append(element("div", "rail-seg rail-" + sideInfo.name));
+      }
+      node.append(element("div", "rail-dot"));
+    }
 
-    const name = document.createElement("span");
-    name.className = "palette-name";
-    name.textContent = PIECE_NAME[type];
+    if (cell.gas) {
+      const gas = element("div", "gas gas-" + cell.gas);
+      node.append(gas);
+    }
 
-    button.append(glyph, name);
-    button.addEventListener("click", () => handlers.onSelectPiece(type));
-    paletteEl.appendChild(button);
-    paletteButtons.set(type, button);
-  }
+    if (highlights.some((item) => sameCoord(item, coord))) {
+      node.classList.add(state.aiming ? "target" : "hint");
+    }
+    if (state.railPlan.some((item) => sameCoord(item, coord))) {
+      node.classList.add("picked");
+    }
+    if (protections.some((item) => sameCoord(item, coord))) {
+      node.classList.add("shield");
+    }
 
-  layout.append(boardArea, paletteEl);
-  root.appendChild(layout);
-
-  /** 画铁路：根据上下左右是否有铁路决定线段方向 */
-  function createRailElement(board: Board, row: number, col: number): HTMLElement {
-    const rail = document.createElement("div");
-    rail.className = "rail";
-
-    const directions = [
-      { dRow: -1, dCol: 0, className: "up" },
-      { dRow: 1, dCol: 0, className: "down" },
-      { dRow: 0, dCol: -1, className: "left" },
-      { dRow: 0, dCol: 1, className: "right" },
-    ];
-
-    const classes = ["center"];
-    for (const direction of directions) {
-      const neighborRow = row + direction.dRow;
-      const neighborCol = col + direction.dCol;
-      if (inBounds(neighborRow, neighborCol) && getCell(board, neighborRow, neighborCol).railway) {
-        classes.push(direction.className);
+    if (cell.piece) {
+      const piece = cell.piece;
+      const glyph = element("span", "piece", pieceGlyph(piece));
+      glyph.classList.add(piece.owner === null ? "neutral" : piece.owner);
+      if (isParalyzedByGas(cell)) glyph.classList.add("paralyzed");
+      if (piece.type === "fortress" && piece.hp < 2) glyph.classList.add("damaged");
+      node.append(glyph);
+      if (piece.type === "fortress" && piece.serial) {
+        node.append(element("span", "serial", String(piece.serial)));
       }
     }
 
-    for (const className of classes) {
-      const segment = document.createElement("span");
-      segment.className = className;
-      rail.appendChild(segment);
+    node.addEventListener("click", () => handlers.onCellClick(coord));
+    return node;
+  }
+
+  /** 侧栏：候选栏 */
+  function renderPalette(state: GameState): HTMLElement {
+    const box = element("div", "palette");
+    for (const item of PALETTE) {
+      const button = element("button", "palette-item", item.label);
+      if (state.selectedPiece === item.choice) button.classList.add("active");
+      if (state.turnUsed) button.classList.add("disabled");
+      button.addEventListener("click", () => handlers.onSelectPalette(item.choice));
+      box.append(button);
     }
-    return rail;
+    return box;
+  }
+
+  /** 侧栏：剩余数量 */
+  function renderCounts(state: GameState): HTMLElement {
+    const counts = remainingCounts(state);
+    return element(
+      "div",
+      "counts",
+      "炮兵剩余 " +
+        counts.artillery +
+        "/3 ｜ 毒气剩余 " +
+        counts.poison +
+        "/3 ｜ 本局要塞：红 " +
+        state.serials.red +
+        " 蓝 " +
+        state.serials.blue,
+    );
+  }
+
+  /** 侧栏：棋子行动菜单 */
+  function renderMenu(state: GameState): HTMLElement | null {
+    if (!state.menu) return null;
+    const box = element("div", "panel");
+    box.append(element("div", "panel-title", "行动 " + coordText(state.menu.coord)));
+    const row = element("div", "panel-row");
+    for (const option of state.menu.options) {
+      const button = element("button", "action-button", ACTION_LABEL[option]);
+      button.addEventListener("click", () => handlers.onAction(option));
+      row.append(button);
+    }
+    const cancel = element("button", "action-button ghost", "取消");
+    cancel.addEventListener("click", () => handlers.onCancel());
+    row.append(cancel);
+    box.append(row);
+    return box;
+  }
+
+  /** 侧栏：朝向选择 */
+  function renderOrientation(state: GameState): HTMLElement | null {
+    const placing = state.placingType;
+    const turning = state.turning;
+    if (!placing && !turning) return null;
+    const kind = placing ?? turning!.kind;
+    const box = element("div", "panel");
+    box.append(
+      element(
+        "div",
+        "panel-title",
+        placing
+          ? kind === "artillery"
+            ? "选择炮口朝向"
+            : "选择毒气蔓延方向"
+          : kind === "artillery"
+            ? "选择新的炮口朝向"
+            : "选择新的毒气方向",
+      ),
+    );
+    const row = element("div", "panel-row");
+    if (kind === "artillery") {
+      const options: { value: Orientation; label: string }[] = [
+        { value: "horizontal", label: "横（开口朝左右）" },
+        { value: "vertical", label: "竖（开口朝上下）" },
+      ];
+      for (const option of options) {
+        const button = element("button", "action-button", option.label);
+        button.addEventListener("click", () => handlers.onOrientation(option.value));
+        row.append(button);
+      }
+    } else {
+      for (const key of Object.keys(DIRECTION_LABEL) as Direction8[]) {
+        const button = element("button", "action-button direction", DIRECTION_LABEL[key]);
+        button.addEventListener("click", () => handlers.onOrientation(key));
+        row.append(button);
+      }
+    }
+    const cancel = element("button", "action-button ghost", "取消");
+    cancel.addEventListener("click", () => handlers.onCancel());
+    row.append(cancel);
+    box.append(row);
+    return box;
+  }
+
+  /** 侧栏：回合按钮与胜负 */
+  function renderTurnBox(state: GameState): HTMLElement {
+    const box = element("div", "panel");
+    const row = element("div", "panel-row");
+    const endTurn = element(
+      "button",
+      "action-button primary",
+      state.selectedPiece === "railway" && state.railPlan.length > 0
+        ? "进入下一回合（铺设铁路）"
+        : "进入下一回合",
+    );
+    endTurn.addEventListener("click", () => handlers.onEndTurn());
+    const undoButton = element("button", "action-button ghost", "悔棋");
+    undoButton.addEventListener("click", () => handlers.onUndo());
+    row.append(endTurn, undoButton);
+    box.append(row);
+    if (state.winner) {
+      box.append(
+        element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"),
+      );
+    }
+    return box;
   }
 
   function render(state: GameState): void {
-    const highlightKeys = new Set(getHighlightCells(state).map((coord) => `${coord.row},${coord.col}`));
-    const pickedKeys = new Set(state.selectedRailCells.map((coord) => `${coord.row},${coord.col}`));
+    const highlights = getHighlightCells(state);
+    const protections = protectionCells(state);
 
-    for (let row = 1; row <= BOARD_ROWS; row++) {
-      for (let col = 1; col <= BOARD_COLS; col++) {
-        const cellEl = cellEls[row - 1][col - 1];
-        const cell = getCell(state.board, row, col);
-        const key = `${row},${col}`;
+    // 状态栏
+    const turnName = state.currentPlayer === "red" ? "红方（先手）" : "蓝方（后手）";
+    let text = turnName + "回合 ｜ " + state.message;
+    if (state.turnUsed) text += " ｜ 本回合已行动";
+    if (state.selectedPiece === "railway") text += " ｜ 铁路 " + state.railPlan.length + "/3";
+    status.textContent = text;
+    status.className = "status " + state.currentPlayer;
 
-        cellEl.className = "cell";
-        cellEl.replaceChildren();
-
-        // 铁路地形（在下层）
-        if (cell.railway) {
-          cellEl.classList.add("cell--rail");
-          cellEl.appendChild(createRailElement(state.board, row, col));
-        }
-
-        // 棋子（在上层）
-        if (cell.piece !== null) {
-          const pieceEl = document.createElement("span");
-          const colorClass = cell.piece.owner === null
-            ? "piece--black"
-            : cell.piece.owner === "red"
-              ? "piece--red"
-              : "piece--blue";
-          pieceEl.className = `piece ${colorClass}`;
-          pieceEl.textContent = PIECE_TEXT[cell.piece.type];
-          cellEl.appendChild(pieceEl);
-        }
-
-        // 可放置范围（荧光）与已点选的铁路格
-        if (highlightKeys.has(key)) cellEl.classList.add("cell--highlight");
-        if (pickedKeys.has(key)) cellEl.classList.add("cell--rail-picked");
+    // 棋盘
+    boardEl.innerHTML = "";
+    for (let row = 1; row <= 16; row++) {
+      for (let col = 1; col <= 10; col++) {
+        boardEl.append(renderCell(state, { row, col }, highlights, protections));
       }
     }
 
-    for (const [type, button] of paletteButtons) {
-      button.classList.toggle("palette-item--active", state.selectedPiece === type);
-    }
-
-    statusEl.textContent = buildStatusText(state);
+    // 侧栏
+    side.innerHTML = "";
+    side.append(renderPalette(state), renderCounts(state));
+    const menu = renderMenu(state);
+    if (menu) side.append(menu);
+    const orientation = renderOrientation(state);
+    if (orientation) side.append(orientation);
+    side.append(renderTurnBox(state));
+    const help = element(
+      "div",
+      "help",
+      "点候选栏选棋子→点荧光格落子；点己方棋子可爆炸/展开/开炮/转向/沿铁路移动；铺设铁路点 1~3 格后按「进入下一回合」。",
+    );
+    side.append(help);
   }
 
   return { render };
-}
-
-/** 状态栏文案 */
-function buildStatusText(state: GameState): string {
-  const parts: string[] = [`${PLAYER_NAME[state.currentPlayer]}回合`];
-
-  if (state.selectedPiece === null) {
-    parts.push("请在右侧候选栏选择棋子");
-  } else {
-    parts.push(`已选择：${PIECE_NAME[state.selectedPiece]}`);
-    if (state.selectedPiece === "railway") {
-      parts.push(`已点选 ${state.selectedRailCells.length}/3 格`);
-    }
-  }
-  return parts.join(" ｜ ");
 }
