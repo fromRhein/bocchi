@@ -79,6 +79,8 @@ D:/bocchi
 - `pnpm test`：规则层单测
 - `pnpm ui-check`：用真实浏览器跑一遍最小交互流程（需先起 dev server）
 - `pnpm preview`：预览构建产物
+- `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
+- `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
 - `pnpm build:docs`：打包到 `docs/`（供 CDN 直链或下载）
 - `node scripts/make-single-file.mjs`：由 `docs/` 生成自包含单文件 `docs/play.html`（音频在 `docs/audio/`）
 - `node scripts/cdn-check.mjs <URL>`：无头浏览器打开任意地址，报告棋盘格数/候选栏数/报错
@@ -169,6 +171,7 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **自动播放必须等用户手势（R4）**：浏览器拒绝在无手势时播放，`audio.unlock()` 要挂在首次 `pointerdown`/`keydown`；`play()` 一律 `.catch(() => {})`，否则控制台一片 NotAllowedError。
 - **file:// 下单文件版的音频路径（R4）**：`new URL("audio/…", document.baseURI)` 会按 play.html 所在目录解析，所以 play.html 必须与 `audio/` 同级（现为 `docs/play.html` + `docs/audio/`）。
 - **preview 服务的是 dist 快照（R4）**：改完源码要重新 `pnpm build` 再跑浏览器验证，否则测到的是旧包（曾误判静音无效）。
+- **`alimiter` 默认会自动电平（R5）**：不写 `level=false` 时它把输出重新抬到 0 dBFS，响度会被拉高、峰值超标（实测 `I=-13.7`、`Peak=1.6`）；写成 `alimiter=level=false:limit=0.55` 才对。
 - **ffmpeg 合成环境音的参数坑（R4）**：`anoisesrc` 的采样率参数是 `sample_rate` 不是 `rate`；`tremolo` 的频率下界是 0.1 Hz；`aecho` 的 out_gain 会整体衰减（0.5 = -6 dB），调鸟叫音量要把它算进去；`amix` 默认会归一化，叠加多轨必须写 `normalize=0`。
 
 ### 3.9 部署与公网访问
@@ -196,8 +199,9 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 
 - **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
 - **引擎**：`src/audio/engine.ts` 导出单例 `audio`。`unlock()` 首次手势后起播两条循环长音轨；`play(id)` 每次 `new Audio(...)` 播一次性音效（允许叠音，播完即弃）；`setMuted()` 同时静音并暂停/恢复长音轨。
-- **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 90 Hz 高通 + 650 Hz 低通 + `tremolo=f=0.1:d=0.45` 做成缓慢起伏的风声（首尾 2 秒 `acrossfade` 保证循环无缝），再在 8s / 26s / 46s 三处叠入极轻的远处鸟叫（鹦鹉 idle 与鸡鸣经低通 + `aecho` 做距离感）。整段 `mean_volume` 约 -30 dB、底噪段约 -34 dB，比旧版雨声安静约 8 dB。
-- **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.22 > 配乐 0.12，满足「配乐比音效小声」。
+- **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
+- **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
+- **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
 - **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **静音开关**：`state.muted` 存在游戏状态里，回合框按钮切换（🔊 声音 / 🔇 静音）；静音时 `play()` 直接返回，长音轨 `pause()`。
@@ -211,3 +215,4 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 | R2-infra | 对外可玩三路径：GitHub Pages 工作流（待管理员启用）、cloudflared 临时隧道、单文件 play.html；新增 cdn-check/make-single-file 脚本；CI 失败自动开 issue 取证；清理误提交的 .tmp |
 | R3 | 规则书 v4（8.3 裁定表）；实现全部 R3 规则：手动换回合 + 悔棋、爆炸、要塞展开与编号、要塞保护、要塞通行、铁路延伸建造、炮兵 3×3 炮击/转向/沿铁路移动、毒气发生器蔓延与瘫痪、屏障封角、胜负判定；27 个单测全过，浏览器交互验证通过 |
 | R4 | 音频系统：18 种音效 + 雨声环境音 + 循环配乐（音量低于音效）+ 静音开关；单文件版改到 docs/play.html 以带上音频；新增 audio-check / mute-check / file-play-check 验证脚本；类型检查、27 个单测、构建与浏览器验证通过 |
+| R5 | 音频调优：环境音去掉鸟鸣并按用户"仍偏突出"的反馈再降 7 dB（低通 520 Hz、起伏 0.25、播放音量 0.16）；配乐加入动态压缩 + 响度归一（LRA 19.7 → 7.3 LU，I -18.9 LUFS，峰值 -3.7 dBFS）；新增 make-ambient / make-music 可复现脚本；27 个单测与浏览器验证通过 |

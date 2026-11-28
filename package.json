@@ -10,6 +10,7 @@
     "test": "vitest run",
     "ui-check": "node scripts/ui-check.mjs",
     "ambient": "node scripts/make-ambient.mjs",
+    "music": "node scripts/make-music.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {

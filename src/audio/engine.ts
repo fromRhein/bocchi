@@ -65,8 +65,8 @@ const SFX_VOLUME: Partial<Record<SoundId, number>> = {
 
 /** 默认音效音量 */
 const DEFAULT_SFX_VOLUME = 0.6;
-/** 环境音音量（比音效小：底噪约 -44 dB，只在背景里若隐若现） */
-const AMBIENT_VOLUME = 0.22;
+/** 环境音音量（比音效小得多：源本身 mean -37 dB，播放后约 -53 dB，只在背景里若有若无） */
+const AMBIENT_VOLUME = 0.16;
 /** 配乐音量（按需求比音效小） */
 const MUSIC_VOLUME = 0.12;
 
