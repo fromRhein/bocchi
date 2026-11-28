@@ -1,5 +1,5 @@
 # 推送到 main 即自动构建并发布到 GitHub Pages
-# 构建或测试失败则整体失败，不会发布半成品
+# 构建/测试失败则整体失败、不发布；失败日志会自动开 issue，方便远程排查
 name: Deploy to GitHub Pages
 
 on:
@@ -11,6 +11,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write
 
 concurrency:
   group: pages
@@ -24,7 +25,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 12
+          version: 12.15.0
 
       - uses: actions/setup-node@v4
         with:
@@ -32,13 +33,19 @@ jobs:
           cache: pnpm
 
       - name: 安装依赖
-        run: pnpm install --frozen-lockfile
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile 2>&1 | tee -a ci.log
 
       - name: 规则层单测
-        run: pnpm test
+        run: |
+          set -o pipefail
+          pnpm test 2>&1 | tee -a ci.log
 
       - name: 类型检查与打包
-        run: pnpm build
+        run: |
+          set -o pipefail
+          pnpm build 2>&1 | tee -a ci.log
 
       - name: 启用并配置 Pages
         uses: actions/configure-pages@v5
@@ -48,6 +55,20 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+      - name: 失败取证（写入 issue）
+        if: failure()
+        run: |
+          {
+            echo "### CI 失败：run=${{ github.run_id }} commit=${{ github.sha }}"
+            echo ""
+            echo "\`\`\`"
+            if [ -s ci.log ]; then tail -150 ci.log; else echo "run 步骤没有产生日志，失败可能发生在 uses 步骤（如 configure-pages）"; fi
+            echo "\`\`\`"
+          } > /tmp/issue-body.md
+          gh issue create --title "[CI] build 失败 run=${{ github.run_id }}" --body-file /tmp/issue-body.md || true
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   deploy:
     needs: build
