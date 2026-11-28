@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:docs": "tsc --noEmit && vite build --outDir docs --emptyOutDir",
     "test": "vitest run",
     "ui-check": "node scripts/ui-check.mjs",
     "preview": "vite preview"

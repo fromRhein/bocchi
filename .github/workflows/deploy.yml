@@ -61,6 +61,10 @@ jobs:
             echo "POST pages -> $code" | tee -a ci.log
           fi
           cat /tmp/pages.json | tee -a ci.log
+          case "$code" in
+            200|201|204|409) echo "Pages 站点就绪（$code）" | tee -a ci.log ;;
+            *) echo "Pages API 异常返回码：$code" | tee -a ci.log; exit 1 ;;
+          esac
 
       - uses: actions/upload-pages-artifact@v3
         with:
