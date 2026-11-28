@@ -52,7 +52,7 @@ D:/bocchi
 │  ├─ mute-check.mjs   钩 Audio 实例验证音量/循环/静音
 │  └─ file-play-check.mjs 验证 file:// 打开 docs/play.html
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
-├─ public/audio/       生产音频：sfx/*.ogg、ambient/rain.ogg、music/theme.ogg
+├─ public/audio/       生产音频：sfx/*.ogg、ambient/open_air.ogg、music/theme.ogg
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配状态与界面
@@ -169,6 +169,7 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **自动播放必须等用户手势（R4）**：浏览器拒绝在无手势时播放，`audio.unlock()` 要挂在首次 `pointerdown`/`keydown`；`play()` 一律 `.catch(() => {})`，否则控制台一片 NotAllowedError。
 - **file:// 下单文件版的音频路径（R4）**：`new URL("audio/…", document.baseURI)` 会按 play.html 所在目录解析，所以 play.html 必须与 `audio/` 同级（现为 `docs/play.html` + `docs/audio/`）。
 - **preview 服务的是 dist 快照（R4）**：改完源码要重新 `pnpm build` 再跑浏览器验证，否则测到的是旧包（曾误判静音无效）。
+- **ffmpeg 合成环境音的参数坑（R4）**：`anoisesrc` 的采样率参数是 `sample_rate` 不是 `rate`；`tremolo` 的频率下界是 0.1 Hz；`aecho` 的 out_gain 会整体衰减（0.5 = -6 dB），调鸟叫音量要把它算进去；`amix` 默认会归一化，叠加多轨必须写 `normalize=0`。
 
 ### 3.9 部署与公网访问
 
@@ -193,9 +194,10 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 
 ### 3.10 音频系统（R4）
 
-- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/rain.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
+- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
 - **引擎**：`src/audio/engine.ts` 导出单例 `audio`。`unlock()` 首次手势后起播两条循环长音轨；`play(id)` 每次 `new Audio(...)` 播一次性音效（允许叠音，播完即弃）；`setMuted()` 同时静音并暂停/恢复长音轨。
-- **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.18 > 配乐 0.12，满足「配乐比音效小声」。
+- **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 90 Hz 高通 + 650 Hz 低通 + `tremolo=f=0.1:d=0.45` 做成缓慢起伏的风声（首尾 2 秒 `acrossfade` 保证循环无缝），再在 8s / 26s / 46s 三处叠入极轻的远处鸟叫（鹦鹉 idle 与鸡鸣经低通 + `aecho` 做距离感）。整段 `mean_volume` 约 -30 dB、底噪段约 -34 dB，比旧版雨声安静约 8 dB。
+- **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.22 > 配乐 0.12，满足「配乐比音效小声」。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
 - **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **静音开关**：`state.muted` 存在游戏状态里，回合框按钮切换（🔊 声音 / 🔇 静音）；静音时 `play()` 直接返回，长音轨 `pause()`。

@@ -65,8 +65,8 @@ const SFX_VOLUME: Partial<Record<SoundId, number>> = {
 
 /** 默认音效音量 */
 const DEFAULT_SFX_VOLUME = 0.6;
-/** 环境音音量（比音效小） */
-const AMBIENT_VOLUME = 0.18;
+/** 环境音音量（比音效小：底噪约 -44 dB，只在背景里若隐若现） */
+const AMBIENT_VOLUME = 0.22;
 /** 配乐音量（按需求比音效小） */
 const MUSIC_VOLUME = 0.12;
 
@@ -92,7 +92,8 @@ class AudioEngine {
     this.music.volume = MUSIC_VOLUME;
     this.music.muted = this.muted;
 
-    this.ambient = new Audio(audioUrl("ambient/rain.ogg"));
+    // 开阔户外氛围：合成风声 + 稀疏远处鸟鸣（60 秒循环，素材在 public/audio/ambient/open_air.ogg）
+    this.ambient = new Audio(audioUrl("ambient/open_air.ogg"));
     this.ambient.loop = true;
     this.ambient.volume = AMBIENT_VOLUME;
     this.ambient.muted = this.muted;

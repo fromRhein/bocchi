@@ -9,6 +9,7 @@
     "build:docs": "tsc --noEmit && vite build --outDir docs --emptyOutDir",
     "test": "vitest run",
     "ui-check": "node scripts/ui-check.mjs",
+    "ambient": "node scripts/make-ambient.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {
