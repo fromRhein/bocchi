@@ -6,5 +6,6 @@ play-check.png
 .tmp/
 .tools/
 /audio/
+/music/
 /docs/
 *.m4a

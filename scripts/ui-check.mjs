@@ -58,6 +58,16 @@ try {
     .locator(".supply-line")
     .first()
     .evaluate((node) => getComputedStyle(node).animationName);
+  // 虚线是否真的在流动：隔 400ms 取两次 stroke-dashoffset，看有没有变化
+  const dashBefore = await page
+    .locator(".supply-line")
+    .first()
+    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
+  await page.waitForTimeout(400);
+  const dashAfter = await page
+    .locator(".supply-line")
+    .first()
+    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
 
   await record("初始状态", {
     棋盘格数: await page.locator(".cell").count(),
@@ -67,6 +77,7 @@ try {
     当前方高亮链路: await page.locator(".supply-line.active").count(),
     旧的补给描边数: await page.locator(".supply-edge").count(),
     补给链路动画: animationName,
+    虚线位移: { 前: dashBefore, 后: dashAfter, 在流动: dashBefore !== dashAfter },
     静音按钮数: await page.locator(".action-button", { hasText: "🔊" }).count(),
     回合点: await page.locator(".turn-dot").getAttribute("class"),
   });
@@ -91,6 +102,9 @@ try {
   await record("蓝方放好炮兵", {
     红色火力斜线格数: await page.locator(".cell.zone-fire").count(),
     蓝色保护荧光格数: await page.locator(".cell.shield-blue").count(),
+    // 炮兵被补给但自己不传导，应该从补给单位拉出一条淡色支线
+    受补给单位支线数: await page.locator(".supply-line.feed").count(),
+    支线类名: await page.locator(".supply-line.feed").first().getAttribute("class"),
   });
 
   // 回到蓝方回合：点炮兵应该出现行动菜单

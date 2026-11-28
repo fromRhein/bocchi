@@ -168,9 +168,9 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
     line.setAttribute("y1", String(from.y + unitY * trim));
     line.setAttribute("x2", String(to.x - unitX * trim));
     line.setAttribute("y2", String(to.y - unitY * trim));
-    // 当前行动方更粗更亮，另一方淡一点
+    // 当前行动方更粗更亮，另一方淡一点；feed 分支比主干更淡更细
     const active = link.player === state.currentPlayer ? " active" : "";
-    line.setAttribute("class", "supply-line " + link.player + active);
+    line.setAttribute("class", "supply-line " + link.player + " " + link.kind + active);
     svg.append(line);
   }
   return svg;

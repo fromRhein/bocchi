@@ -47,6 +47,8 @@ D:/bocchi
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
 │  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑最小交互流程
+│  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
+│  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
 │  ├─ cdn-check.mjs    用无头浏览器打开任意 URL，检查棋盘是否渲染
 │  ├─ make-single-file.mjs  把 docs/ 产物合并成自包含 docs/play.html
 │  ├─ extract-mc-sounds.mjs 按 Minecraft 资产表解出 ogg 音效素材
@@ -170,6 +172,11 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 步兵菜单「升级为工兵」→ 换成 `makePiece("sapper")`，占本回合行动。
 - 拆除：`sapperRailTargets` = 自身 + 8 邻域里的铁路格；`sapperBarrierTargets` = 8 邻域里的屏障；同类最多 2 格、只能二选一。`confirmDemolition`：拆铁路只把 `railway = false`（单位留在原地），拆屏障用 `clearPieceAt`；置 `demolitionUsed = true`，不置 `turnUsed`。可拆敌方的屏障与铁路。
 
+**补给链路**（R8 起，R9 扩展支线）`src/game/supply.ts`
+- 先对双方各算一次 `computeSupplyCells`；再算 `conductorDepths`：从大本营步兵出发、只在「可传导格」里做 8 邻域 BFS，得到每格离补给源的步数。
+- 主干链路 `kind: "supply"`：两个可传导格 8 邻接即一条边，`pairKey` 去重保证同一对只画一次；方向由 `orientLink` 按 `conductorDepths` 决定（近 → 远），同层时按坐标定序，保证每次渲染方向稳定。
+- 分支链路 `kind: "feed"`：遍历补给范围内的己方棋子，凡「自己不传导」的（炮兵、毒气发生器），就与它 8 邻域里的每个可传导格各连一条线，方向固定为「传导格 → 该单位」，用来表示它靠谁补给。
+
 **胜负** `checkVictory`：红方 `(2,1)(3,1)`、蓝方 `(8,16)(9,16)`；某方这两格没有己方步兵系棋子 → 对方获胜（重建的也算存在）。
 
 ### 3.6 渲染约定
@@ -180,6 +187,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 阴影与荧光：`.cell.zone-fire` 红斜线 45°、`.cell.zone-gas` 绿斜线 -45°（方向相反，两种同时命中时两条渐变一起画）；`.cell.shield-red` / `.cell.shield-blue` 是要塞保护范围底色（双方常显）；`.gas` 是绿色迷雾覆盖层，已冒出毒气的格子同时带绿斜线。
 - 补给链路：棋盘内插一层 SVG（`.supply-links`，`viewBox` 用 `0 0 16 10`，一格 = 1 用户单位，随格子缩放），每条链路一个 `<line>`，端点取格中心 `(col-0.5, row-0.5)`，两端各缩进 0.26 格，虚线只落在两枚棋子的空隙里、不戳进图标内部。
 - 链路配色与动效：红 `rgba(192,57,43,.9)`、蓝 `rgba(44,95,208,.9)`；当前行动方 `.active` 更粗（0.075 格）更亮，另一方 0.045 格 + 0.5 透明度。`stroke-dasharray: .16 .12` 配 `keyframes supply-flow`（`stroke-dashoffset` 0 → -0.36）1.2s 线性无限循环，`prefers-reduced-motion` 下关闭。
+- 链路分两级：主干 `.supply-line.supply`（0.045 格 / 0.5 透明，当前方 `.active` 为 0.075 格 / 1.0）；受补给单位的支线 `.supply-line.feed` 更细更淡（0.028 格 / 0.3，当前方 0.042 格 / 0.55），颜色仍跟所属方一致，只靠粗细与透明度区分主次。
 - 层级：`.board { position: relative }` + SVG `z-index: 1` `pointer-events: none`——压在格子底纹之上、棋子图标（`z-index: 2`）之下，不挡点选。
 - 高亮与状态：`.hint` 可放置、`.target` 炮击目标、`.picked` 已点选、`.piece.cutoff` 脱离补给、`.piece.paralyzed` 被毒气瘫痪、`.piece.damaged` 要塞掉血（黑 X 线）、`.icon-serial` 要塞编号。
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
@@ -219,6 +227,8 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **`play()` 的 reject 被吞掉（R8）**：`new Audio(url).play().catch(()=>{})` 在自动播放策略下会静默失败——文件能解码、`currentTime` 也会走，但一点声音都没有。判断"到底有没有出声"不能看 `paused`，要看 `AudioContext.state` 是否为 `running` 且有 `AudioBufferSourceNode.start` 调用。
 - **无头浏览器默认拦自动播放（R8）**：playwright 里要带 `--autoplay-policy=no-user-gesture-required`，否则 `ctx.state` 一直是 `suspended`，测不出真实通路。
 - **SVG 线戳进棋子图标（R8）**：链路端点取格中心会画进空心图标内部，看起来像棋子被穿透；两端各缩进 0.26 格后只留棋子之间的空隙。
+- **配乐整段解码太慢（R9）**：`theme.ogg` 8.7MB / 1000 秒，`decodeAudioData` 在 Edge 上要 **7.5 秒**、展开成 PCM 约 380MB，实测配乐等到 10.1 秒才出声（弱机器上可能直接失败）。长音轨改为 `<audio>` 流式播放 + `createMediaElementSource` 接进音量母线，起播降到 **0.6 秒**；音效仍是几十 KB 小文件，继续走 `decodeAudioData`。
+- **判断"有没有真出声"要在 destination 前插 AnalyserNode（R9）**：只看 `paused` / `currentTime` 会被骗；`AudioNode.prototype.connect` 的目标是 `AudioDestinationNode` 时顺手接一个 analyser，量 RMS/峰值才是证据。
 - **vite preview 有进程锁（R8）**：同项目已有 preview 在跑时新进程直接报 `Found another Vite preview process`；验证前先确认端口上跑的就是最新 `dist`（改完源码必须重新 `pnpm build`）。
 
 ### 3.9 部署与公网访问
@@ -233,7 +243,8 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 2. **cloudflared 临时隧道（立刻可玩）**
    - `./.tools/cloudflared.exe tunnel --url http://127.0.0.1:5173 --no-autoupdate --logfile .tmp/cf.log`
    - 域名形如 `https://xxx.trycloudflare.com`，**每次重启都变**，进程或本机停止即失效。
-   - `vite.config.ts` 的 `server.allowedHosts` 必须含 `.trycloudflare.com`，否则 Vite 的 Host 校验返回 403。
+   - `vite.config.ts` 的 `server.allowedHosts` / `preview.allowedHosts` 必须含 `.trycloudflare.com`，否则 Vite 的 Host 校验返回 403。
+   - 更省事的做法：`node scripts/serve-dist.mjs 4175`（直接跑 dist/，不校验 Host、支持 Range，音频可流式），再 `cloudflared tunnel --url http://127.0.0.1:4175`。
 3. **单文件 docs/play.html（离线兜底）**
    - `pnpm build:docs && node scripts/make-single-file.mjs` 生成自包含 `docs/play.html`：CSS/JS 全部内联、去掉 `type="module"`，双击即可玩，也能直接发给别人。
    - 音频保持独立文件（`docs/audio/`），因此 play.html 必须和 `audio/` 同目录；这也是它从仓库根移到 `docs/` 的原因。
@@ -253,6 +264,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
 - **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
+- **长音轨流式播放（R9）**：`theme.ogg`（8.7MB / 1000 秒）与 `open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `musicGain` / `ambientGain`，元素 `loop = true`、`preload = "auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
 
 ### 3.11 版本记录
 
@@ -269,3 +281,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R5 | 音频调优：环境音去掉鸟鸣并按用户"仍偏突出"的反馈再降 7 dB（低通 520 Hz、起伏 0.25、播放音量 0.16）；配乐加入动态压缩 + 响度归一（LRA 19.7 → 7.3 LU，I -18.9 LUFS，峰值 -3.7 dBFS）；新增 make-ambient / make-music 可复现脚本；27 个单测与浏览器验证通过 |
 | R8 | 删除静音按钮与 `state.muted`；音频引擎由 `HTMLAudioElement` 改为 WebAudio（`AudioContext` + `decodeAudioData` + 三条母线，失败回退旧通路）；补给连线由「格子边界描边」改为棋子之间的 SVG 链路（`computeSupplyLinks`，两端缩进 0.26 格），加 `supply-flow` 流动动画；31 个单测、构建、无头 Edge（含 `AudioContext.state=running` 与 21 次 source.start 断言）通过 |
 | R7 | 规则书 v6；棋盘改横版 16×10 并重排大本营；补给系统（BFS 逐层外传 + 动态红蓝虚线 + 行动门禁）；工兵升级与拆除铁路/屏障；毒气与补给联动（失补给消散、重连立刻蔓延、转向/移除消散）；全部棋子改 SVG 矢量图标（要塞放大带编号、炮兵横竖同形、毒气箭头随开口旋转）；炮兵红色斜线火力区 + 毒气绿色反向斜线；整盘一屏自适应（4 种窗口尺寸无滚动）；28 个单测、构建与浏览器全流程验证通过 |
+| R9 | 补给链路补「受补给单位」支线（炮兵/毒气发生器从补给单位拉出同色更淡更细的 feed 线，主链路按离大本营步数定向）；长音轨由整段解码改为 `<audio>` 流式 + `MediaElementSource`（配乐起播 10.1s → 0.6s）；新增 `scripts/audio-probe.mjs`（AnalyserNode 取 RMS / 大小文件对照 / 虚线位移）与 `scripts/serve-dist.mjs`（免 Host 校验、支持 Range 的静态服务器）；33 个单测、构建、无头 Edge 全流程通过 |

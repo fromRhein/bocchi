@@ -205,6 +205,17 @@ body {
   opacity: 1;
 }
 
+/* 受补给单位（炮兵 / 毒气发生器）的支线：同色、更细更淡，和主干区分开 */
+.supply-line.feed {
+  stroke-width: 0.028;
+  opacity: 0.3;
+}
+
+.supply-line.feed.active {
+  stroke-width: 0.042;
+  opacity: 0.55;
+}
+
 /* 虚线朝「下游」流动，表示补给从大本营传出去 */
 @keyframes supply-flow {
   from {

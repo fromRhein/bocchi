@@ -72,6 +72,12 @@ const MUSIC_VOLUME = 0.12;
 /** 音效总线增益 */
 const SFX_MASTER_VOLUME = 0.9;
 
+/** 一条循环音轨：<audio> 元素 + 它在 WebAudio 里的入口（拿不到时为 null） */
+type LoopPlayer = {
+  element: HTMLAudioElement;
+  source: MediaElementAudioSourceNode | null;
+};
+
 /** 相对站点根目录的音频路径（Vite 的 base 是 "./"，相对解析即可） */
 function audioUrl(relative: string): string {
   return new URL("audio/" + relative, document.baseURI).href;
@@ -98,6 +104,8 @@ class SoundEngine {
   private pending = new Map<string, Promise<AudioBuffer | null>>();
   /** 背景音乐与环境音是否已经起播 */
   private loopsStarted = false;
+  /** 正在播放的两条长音轨（流式播放，不整段解码） */
+  private loops: LoopPlayer[] = [];
   /** WebAudio 不可用时的退化播放器 */
   private fallback: { music: HTMLAudioElement; ambient: HTMLAudioElement } | null = null;
   private visibilityBound = false;
@@ -115,6 +123,10 @@ class SoundEngine {
     }
     this.bindVisibility();
     this.startLoops();
+    // 上一次播放可能被自动播放策略挡掉（元素处于暂停），这里在每次手势里补一次
+    for (const player of this.loops) {
+      if (player.element.paused) void player.element.play().catch(() => {});
+    }
     this.preload();
   }
 
@@ -209,27 +221,38 @@ class SoundEngine {
     }
   }
 
-  /** 起播两条循环长音轨 */
+  /**
+   * 起播两条循环长音轨。
+   *
+   * 这里刻意不用 decodeAudioData：配乐是 8.7MB / 1000 秒，整段解码成 PCM 要占几百 MB 内存、
+   * 在普通机器上要 7~8 秒才出声（弱机器上可能直接失败）。改成 <audio> 流式播放，
+   * 再用 MediaElementAudioSourceNode 接进音量母线，既保留统一音量控制，又不用等解码。
+   */
   private startLoops(): void {
     if (this.ctx === null || this.loopsStarted) return;
     this.loopsStarted = true;
-    void this.startLoop("music/theme.ogg", this.musicGain);
-    void this.startLoop("ambient/open_air.ogg", this.ambientGain);
+    this.startLoopElement("music/theme.ogg", this.musicGain, MUSIC_VOLUME);
+    this.startLoopElement("ambient/open_air.ogg", this.ambientGain, AMBIENT_VOLUME);
   }
 
-  private async startLoop(relative: string, target: GainNode | null): Promise<void> {
-    const buffer = await this.load(relative);
+  private startLoopElement(relative: string, target: GainNode | null, volume: number): void {
     const ctx = this.ctx;
-    if (buffer === null || ctx === null || target === null) {
-      // 解码不出来（浏览器不支持该编码等）→ 退到 HTMLAudioElement 再试一次
-      this.startFallback();
-      return;
+    if (ctx === null || target === null) return;
+    const element = new Audio(audioUrl(relative));
+    element.loop = true;
+    element.preload = "auto";
+    const player: LoopPlayer = { element, source: null };
+    try {
+      // 接进 WebAudio：音量统一由母线控制，元素自身音量保持 100%
+      player.source = ctx.createMediaElementSource(element);
+      player.source.connect(target);
+      element.volume = 1;
+    } catch {
+      // 浏览器不给 MediaElementSource 时，退回让元素自己按音量播放
+      element.volume = volume;
     }
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-    source.connect(target);
-    source.start();
+    this.loops.push(player);
+    void element.play().catch(() => {});
   }
 
   /** 用 WebAudio 播放一次音效 */

@@ -400,4 +400,39 @@ describe("胜负与其它", () => {
     );
     expect(new Set(keys).size).toBe(keys.length);
   });
+
+  it("主干链路从大本营一侧指向外侧（方向用于虚线流动）", () => {
+    const board = createInitialBoard();
+    // 红方步兵 (3,1) 往外铺一格铁路，链路应该由 (3,1) 指向 (4,1)
+    getCell(board, 4, 1).railway = true;
+    const link = computeSupplyLinks(board).find(
+      (item) =>
+        item.kind === "supply" &&
+        item.player === "red" &&
+        ((item.from.row === 3 && item.from.col === 1 && item.to.row === 4 && item.to.col === 1) ||
+          (item.from.row === 4 && item.from.col === 1 && item.to.row === 3 && item.to.col === 1)),
+    );
+    expect(link).toBeDefined();
+    expect([link!.from.row, link!.from.col]).toEqual([3, 1]);
+    expect([link!.to.row, link!.to.col]).toEqual([4, 1]);
+  });
+
+  it("被补给但不传导的单位（炮兵）会有一条淡色支线连到补给单位", () => {
+    const board = createInitialBoard();
+    put(board, 4, 2, "artillery", "red");
+    const feeds = computeSupplyLinks(board).filter(
+      (link) => link.player === "red" && link.kind === "feed",
+    );
+    expect(feeds.length).toBeGreaterThan(0);
+    expect(
+      feeds.some((link) => link.to.row === 4 && link.to.col === 2),
+    ).toBe(true);
+    // 支线的起点一定是能传导的补给单位（红方步兵 (3,1)）
+    expect(
+      feeds.some(
+        (link) =>
+          link.from.row === 3 && link.from.col === 1 && link.to.row === 4 && link.to.col === 2,
+      ),
+    ).toBe(true);
+  });
 });
