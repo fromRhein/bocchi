@@ -40,9 +40,15 @@ D:/bocchi
 ├─ package.json        依赖与脚本
 ├─ tsconfig.json       TS 配置（include: src, vite.config.ts）
 ├─ vite.config.ts      Vite 配置（base "./"，端口 5173）
-├─ .gitignore          node_modules / dist / ui-check.png
+├─ .gitignore          忽略 node_modules / dist / docs 之外的截图 / .tmp / .tools
+├─ .github/workflows/
+│  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  └─ ui-check.mjs     playwright-core 驱动 Edge 跑最小交互流程
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑最小交互流程
+│  ├─ cdn-check.mjs    用无头浏览器打开任意 URL，检查棋盘是否渲染
+│  └─ make-single-file.mjs  把 docs/ 产物合并成自包含 play.html
+├─ docs/               静态构建产物（供 CDN 直链 / 下载）
+├─ play.html           单文件版，双击即可玩（file:// 可用）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配状态与界面
 │  ├─ style.css        全局样式（棋盘、棋子、候选栏、高亮）
@@ -66,6 +72,9 @@ D:/bocchi
 - `pnpm test`：规则层单测
 - `pnpm ui-check`：用真实浏览器跑一遍最小交互流程（需先起 dev server）
 - `pnpm preview`：预览构建产物
+- `pnpm build:docs`：打包到 `docs/`（供 CDN 直链或下载）
+- `node scripts/make-single-file.mjs`：由 `docs/` 生成自包含单文件 `play.html`
+- `node scripts/cdn-check.mjs <URL>`：无头浏览器打开任意地址，报告棋盘格数/候选栏数/报错
 
 ### 3.4 启动链路
 
@@ -122,9 +131,30 @@ GameState { board, currentPlayer, selectedPiece, selectedRailCells }
 - **桌面坐标点击在缩放屏幕下不可靠**：验证界面交互改用 `scripts/ui-check.mjs`（playwright-core 驱动 Edge），不要依赖截图坐标点击。
 - **favicon 404**：`index.html` 里放 `<link rel="icon" href="data:,">` 消掉噪音。
 
-### 3.9 版本记录
+### 3.9 部署与公网访问
+
+本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
+
+1. **GitHub Pages（长期方案，需仓库管理员一次性启用）**
+   - 工作流 `.github/workflows/deploy.yml`：push main → pnpm install/test/build → upload-pages-artifact → deploy-pages。
+   - **前置条件**：仓库 Settings → Pages → Source 选 `GitHub Actions`；没启用前 `actions/deploy-pages` 必失败。
+   - 实测限制：用 `GITHUB_TOKEN` 调 `POST /repos/{owner}/{repo}/pages` 返回 403 `Resource not accessible by integration`，CI 无法自己开启 Pages，必须由有 admin 权限的人点一次。
+   - 启用后地址 `https://fromrhein.github.io/bocchi/`，每次 push main 自动更新。
+2. **cloudflared 临时隧道（立刻可玩）**
+   - `./.tools/cloudflared.exe tunnel --url http://127.0.0.1:5173 --no-autoupdate --logfile .tmp/cf.log`
+   - 域名形如 `https://xxx.trycloudflare.com`，**每次重启都变**，进程或本机停止即失效。
+   - `vite.config.ts` 的 `server.allowedHosts` 必须含 `.trycloudflare.com`，否则 Vite 的 Host 校验返回 403。
+3. **单文件 play.html（离线兜底）**
+   - `pnpm build:docs && node scripts/make-single-file.mjs` 生成自包含 `play.html`：CSS/JS 全部内联、去掉 `type="module"`，双击即可玩，也能直接发给别人。
+
+相关坑：
+- jsDelivr / statically.io 把 `.html` 按 `text/plain` 返回，浏览器只显示源码，不能当网页托管（JS/CSS 正常）。
+- 未登录、无 token 时读不到 Actions 运行日志（`/actions/runs/<id>` 重定向到 commit 页）。因此工作流在失败时用 `gh issue create` 把日志写进 issue（issue 页匿名可读），这是本项目排查 CI 的主要手段。
+
+### 3.10 版本记录
 
 | 轮次 | 内容 |
 | --- | --- |
 | R0 | 初始化 Vite + TS 工程骨架、规则书与工作手册；构建与 dev server 验证通过 |
 | R1 | 规则书 v2（口径确认）；棋盘 10×16、1×4 大本营、候选栏 6 项、己方步兵接壤建造、铁路三格铺设、回合交替；规则层 16 个单测全过，构建通过，浏览器交互验证通过 |
+| R2-infra | 对外可玩三路径：GitHub Pages 工作流（待管理员启用）、cloudflared 临时隧道、单文件 play.html；新增 cdn-check/make-single-file 脚本；CI 失败自动开 issue 取证；清理误提交的 .tmp |
