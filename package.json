@@ -11,6 +11,7 @@
     "ui-check": "node scripts/ui-check.mjs",
     "ambient": "node scripts/make-ambient.mjs",
     "music": "node scripts/make-music.mjs",
+    "sfx": "node scripts/make-sfx.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {

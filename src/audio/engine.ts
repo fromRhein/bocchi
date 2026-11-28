@@ -45,11 +45,11 @@ const SFX_FILE: Record<SoundId, string> = {
 const SFX_VOLUME: Partial<Record<SoundId, number>> = {
   click: 0.35,
   place: 0.6,
-  fortress: 0.6,
-  artillery: 0.6,
+  fortress: 0.5, // 换成石板放置音后略降，避免压过全局
+  artillery: 0.5,
   poison: 0.55,
   rail: 0.45,
-  endturn: 0.5,
+  endturn: 0.45, // 换回合只用一声轻石音，起提示作用即可
   undo: 0.45,
   bomb: 0.85,
   expand: 0.8,

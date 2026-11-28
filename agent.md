@@ -50,7 +50,11 @@ D:/bocchi
 │  ├─ extract-mc-sounds.mjs 按 Minecraft 资产表解出 ogg 音效素材
 │  ├─ audio-check.mjs  钩 play() 验证音效触发
 │  ├─ mute-check.mjs   钩 Audio 实例验证音量/循环/静音
-│  └─ file-play-check.mjs 验证 file:// 打开 docs/play.html
+│  ├─ file-play-check.mjs 验证 file:// 打开 docs/play.html
+│  ├─ sfx-check.mjs    验证建要塞/换回合/建炮兵各自播放哪个音效
+│  ├─ make-ambient.mjs 合成环境音（风声）
+│  ├─ make-music.mjs   配乐动态压缩 + 响度归一
+│  └─ make-sfx.mjs     个别音效重制（换素材 + 增益）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
 ├─ public/audio/       生产音频：sfx/*.ogg、ambient/open_air.ogg、music/theme.ogg
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
@@ -81,6 +85,8 @@ D:/bocchi
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
+- `pnpm sfx`：重制个别音效（目前是要塞/炮兵/换回合三个，换素材后补增益）
+- `node scripts/sfx-check.mjs`：验证这三类动作在浏览器里播放的是哪个音效文件
 - `pnpm build:docs`：打包到 `docs/`（供 CDN 直链或下载）
 - `node scripts/make-single-file.mjs`：由 `docs/` 生成自包含单文件 `docs/play.html`（音频在 `docs/audio/`）
 - `node scripts/cdn-check.mjs <URL>`：无头浏览器打开任意地址，报告棋盘格数/候选栏数/报错
@@ -202,6 +208,7 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
+- **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
 - **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **静音开关**：`state.muted` 存在游戏状态里，回合框按钮切换（🔊 声音 / 🔇 静音）；静音时 `play()` 直接返回，长音轨 `pause()`。
@@ -215,4 +222,5 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 | R2-infra | 对外可玩三路径：GitHub Pages 工作流（待管理员启用）、cloudflared 临时隧道、单文件 play.html；新增 cdn-check/make-single-file 脚本；CI 失败自动开 issue 取证；清理误提交的 .tmp |
 | R3 | 规则书 v4（8.3 裁定表）；实现全部 R3 规则：手动换回合 + 悔棋、爆炸、要塞展开与编号、要塞保护、要塞通行、铁路延伸建造、炮兵 3×3 炮击/转向/沿铁路移动、毒气发生器蔓延与瘫痪、屏障封角、胜负判定；27 个单测全过，浏览器交互验证通过 |
 | R4 | 音频系统：18 种音效 + 雨声环境音 + 循环配乐（音量低于音效）+ 静音开关；单文件版改到 docs/play.html 以带上音频；新增 audio-check / mute-check / file-play-check 验证脚本；类型检查、27 个单测、构建与浏览器验证通过 |
+| R6 | 换掉突兀的金属音：建要塞/建炮兵由铁砧音、换回合由铜钟音改为 deepslate/calcite 方块放置音并补增益，运行音量下调；新增 make-sfx / sfx-check 脚本；27 个单测与浏览器验证通过 |
 | R5 | 音频调优：环境音去掉鸟鸣并按用户"仍偏突出"的反馈再降 7 dB（低通 520 Hz、起伏 0.25、播放音量 0.16）；配乐加入动态压缩 + 响度归一（LRA 19.7 → 7.3 LU，I -18.9 LUFS，峰值 -3.7 dBFS）；新增 make-ambient / make-music 可复现脚本；27 个单测与浏览器验证通过 |
