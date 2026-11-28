@@ -154,6 +154,7 @@ GameState { board, currentPlayer, turnUsed, selectedPiece, railPlan, menu, aimin
 - **移动忘了消耗回合（R3）**：炮兵沿铁路移动的分支漏了 `useAction`，会让一回合动两次；新增动作分支时统一在成功路径调用 `useAction`。
 - **vite preview 只监听 localhost**：`127.0.0.1:4173` 可能拒连（绑定到 `::1`），`ui-check.mjs` 用 `http://localhost:4173/`。
 - **ui-check 的点击顺序要符合回合规则**：本回合已行动时点棋子不会出菜单，脚本必须先「进入下一回合」回到该方再点。
+- **vite 8 dev server 默认只监听 `[::1]`**：cloudflared 用 `127.0.0.1` 回源会 502，必须 `npx vite --port 5173 --strictPort --host 127.0.0.1` 启动（preview 同理，浏览器访问用 `localhost`）。
 - **`.panel` 被回合按钮复用**：`.panel .action-button` 会连带数到「进入下一回合 / 悔棋」，统计朝向按钮数量时要按文字筛选。
 
 ### 3.9 部署与公网访问
