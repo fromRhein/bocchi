@@ -276,6 +276,8 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 
 ### 3.8 已踩过的坑
 
+- **OPS 编辑后 git 看不到改动（R19）**：`ops_edit_file` 在 Windows 上会保留原文件时间戳；若改动不改变文件大小（如 `18`→`60`），git 的 stat 缓存判定未修改，提交会漏掉。提交前用 `git diff --stat` 核对改动清单，必要时 `git update-index --cacheinfo` 强制刷新。
+
 - **TS 7 下 CSS 副作用导入报 TS2882**：必须保留 `src/vite-env.d.ts` 中的 `/// <reference types="vite/client" />`，否则 `import "./style.css"` 无法通过类型检查。
 - **管道会吞掉退出码**：验证构建要加 `set -o pipefail`，否则 `pnpm build | tail` 永远返回 0。
 - **vite 首次启动会 re-optimize 依赖**：首屏可能空白，刷新一次即正常。
