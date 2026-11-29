@@ -6,7 +6,7 @@ import type { Piece, PieceType, Player } from "../game/types";
 import { chooseBotMove } from "./bot";
 import { applyBotMove } from "./moves";
 import { attackPlanScore } from "./plan";
-import { chooseBotMoveWithDepth, searchStats } from "./search";
+import { budgetFor, chooseBotMoveWithDepth, chooseBotTurnPlan, searchStats } from "./search";
 
 function stateWith(
   pieces: { row: number; col: number; type: PieceType; owner: Player; extra?: Partial<Piece> }[],
@@ -77,17 +77,27 @@ describe("搜索深度", () => {
     expect(JSON.stringify(search)).toBe(JSON.stringify(greedy));
   });
 
-  it("depth 2~5 都能返回合法着法，并且不超过时间预算", () => {
+  it("滑块 10~20 都能给出合法的整回合计划，并且不超过时间预算", () => {
     const state = createGame();
-    for (const depth of [2, 3, 4, 5]) {
-      const move = chooseBotMoveWithDepth(state, new Set(), depth);
-      expect(move.kind).toBeTruthy();
-      const next = applyBotMove(state, move);
+    for (const depth of [10, 15, 20]) {
+      const plan = chooseBotTurnPlan(state, new Set(), depth, Math.random);
+      expect(plan.length).toBeGreaterThan(0);
+      let next = state;
+      for (const move of plan) next = applyBotMove(next, move);
+      expect(next.currentPlayer).toBe("blue");
       expect(JSON.stringify(next.board)).not.toBe(JSON.stringify(state.board));
-      expect(searchStats.lastDepth).toBeGreaterThanOrEqual(2);
-      expect(searchStats.lastDepth).toBeLessThanOrEqual(depth);
-      expect(searchStats.elapsedMs).toBeLessThan(2600);
+      expect(searchStats.lastDepth).toBeGreaterThanOrEqual(1);
+      expect(searchStats.elapsedMs).toBeLessThan(budgetFor(depth) + 800);
     }
+  }, 30000);
+
+  it("带随机源时开局不总是同一步", () => {
+    const state = createGame();
+    const seen = new Set<string>();
+    for (let index = 0; index < 6; index += 1) {
+      seen.add(JSON.stringify(chooseBotTurnPlan(state, new Set(), 10, Math.random)));
+    }
+    expect(seen.size).toBeGreaterThan(1);
   }, 30000);
 
   it("同一局面、同样深度下结果确定", () => {

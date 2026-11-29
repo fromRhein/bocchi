@@ -79,7 +79,7 @@ export interface GameHandlers {
   onDraw: () => void;
   /** 再来一局：回到抽签界面 */
   onRestart: () => void;
-  /** 抽签前调节超前搜索步数（2~5） */
+  /** 抽签前调节超前搜索步数（10~20） */
   onDepthChange: (depth: number) => void;
   /** 抽签前切换人机对决 / 本地双人 */
   onModeChange: (mode: "bot" | "local") => void;
@@ -103,7 +103,7 @@ export interface MatchView {
   /** 机器人正在思考 / 操作 */
   botThinking: boolean;
   cursor: BotCursor | null;
-  /** 机器人超前搜索步数（2~5），抽签前用滑块调整 */
+  /** 机器人超前搜索步数（10~20），抽签前用滑块调整 */
   depth: number;
 }
 
@@ -568,8 +568,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         const slider = document.createElement("input");
         slider.type = "range";
         slider.className = "depth-slider";
-        slider.min = "2";
-        slider.max = "5";
+        slider.min = "10";
+        slider.max = "20";
         slider.step = "1";
         slider.value = String(match.depth);
         slider.dataset.depth = "slider";

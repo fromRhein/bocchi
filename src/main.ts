@@ -1,9 +1,9 @@
 import "./style.css";
 import { audio } from "./audio/engine";
 import type { SoundId } from "./audio/engine";
-import { chooseBotMoveWithDepth, searchStats } from "./ai/search";
+import { chooseBotTurnPlan, searchStats } from "./ai/search";
 import { clicksForMove, mechanicOf } from "./ai/moves";
-import type { BotClick, Mechanic } from "./ai/moves";
+import type { BotClick, BotMove, Mechanic } from "./ai/moves";
 import {
   cancelPending,
   chooseAction,
@@ -45,7 +45,7 @@ let match: MatchView = {
   locked: true,
   botThinking: false,
   cursor: null,
-  depth: 3,
+  depth: 12,
 };
 
 /** 机器人本局用过的机制：覆盖奖励与「所有功能都会用」的验证都用它 */
@@ -233,10 +233,19 @@ async function runBotTurn(token: number): Promise<void> {
   match.botThinking = true;
   redraw();
   let steps = 0;
+  // 一回合只思考一次：整回合计划算好后依次执行；局面意外偏离时再重新规划
+  let queue: BotMove[] = [];
   while (token === runToken && state.winner === null && state.currentPlayer === match.botSide) {
     steps += 1;
     if (steps > 80) break;
-    const move = chooseBotMoveWithDepth(state, usedMechanics, match.depth);
+    if (queue.length === 0) {
+      // 先让「思考中」的画面刷出来，再开始占用主线程
+      await delay(0);
+      if (token !== runToken) return;
+      queue = chooseBotTurnPlan(state, usedMechanics, match.depth, Math.random);
+      if (queue.length === 0) queue = [{ kind: "endTurn" }];
+    }
+    const move = queue.shift()!;
     const mechanic = mechanicOf(move);
     if (mechanic !== null) usedMechanics.add(mechanic);
     for (const click of clicksForMove(move)) {
@@ -333,7 +342,7 @@ view = mountGame(app, {
   },
   onDepthChange(value) {
     // 只改数据，不重绘：滑块还在拖动，重建遮罩会打断操作
-    match.depth = Math.max(2, Math.min(5, Math.round(value)));
+    match.depth = Math.max(10, Math.min(20, Math.round(value)));
   },
   onModeChange(mode) {
     if (match.phase !== "draw") return;

@@ -42,15 +42,15 @@ try {
   log("初始抽签按钮", await page.locator('[data-action="draw"]').textContent());
   log("抽签前棋盘格数", await page.locator(".cell").count());
 
-  // 滑块：默认 3 步，拖到 5 后标签实时变化
+  // 滑块：默认 12 步，拖到 15 后标签实时变化
   const slider = page.locator(".depth-slider");
   log("滑块范围", await slider.evaluate((el) => ({ min: el.min, max: el.max, value: el.value })));
   log("滑块默认标签", await page.locator(".depth-label").textContent());
   await slider.evaluate((el) => {
-    el.value = "5";
+    el.value = "15";
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  log("拖到 5 后的标签", await page.locator(".depth-label").textContent());
+  log("拖到 15 后的标签", await page.locator(".depth-label").textContent());
   log("拖动后 match.depth", await page.evaluate(() => window.__bocchi.getMatch().depth));
 
   await page.click('[data-action="draw"]');

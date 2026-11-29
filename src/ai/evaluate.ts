@@ -30,6 +30,9 @@ const THREAT_WEIGHT = {
   tempo: 1.5,
 };
 
+/** 前线每推进一格的分值 */
+const FRONTIER_WEIGHT = 9;
+
 /** 到对方大本营的最短曼哈顿距离（用来给「往前压」加分） */
 function distanceToEnemyBase(player: Player, row: number, col: number): number {
   const enemy: Player = player === "red" ? "blue" : "red";
@@ -48,6 +51,13 @@ export function scoreState(state: GameState, player: Player, ctx?: EvalContext):
   const evalCtx = ctx ?? makeEvalContext(state);
   const supply = { red: evalCtx.redSupply, blue: evalCtx.blueSupply };
   let score = 0;
+  // 前线：每方「有补给的步兵系」离对方大本营胜负格最近的距离（建造范围就由步兵决定）
+  const frontier: Record<Player, number> = { red: 30, blue: 30 };
+  // 同类单位的边际价值递减：堆在家门口的第 3、4 个要塞几乎没有意义
+  const seen: Record<Player, Record<PieceType, number>> = {
+    red: { infantry: 0, sapper: 0, barrier: 0, fortress: 0, artillery: 0, poison: 0 },
+    blue: { infantry: 0, sapper: 0, barrier: 0, fortress: 0, artillery: 0, poison: 0 },
+  };
 
   // 1) 子力、补给、推进、毒气对单位的压制
   for (let row = 1; row <= BOARD_ROWS; row += 1) {
@@ -58,14 +68,23 @@ export function scoreState(state: GameState, player: Player, ctx?: EvalContext):
       const sign = piece.owner === player ? 1 : -1;
       const key = coordKey({ row, col });
       let value = PIECE_VALUE[piece.type];
+      const count = (seen[piece.owner][piece.type] += 1);
+      if ((piece.type === "fortress" || piece.type === "poison") && count > 2) value *= 0.35;
       if (piece.type === "fortress" && piece.hp < 2) value *= 0.6;
       if (isParalyzedByGas(cell)) value *= 0.55;
       score += sign * value;
       if (supply[piece.owner].has(key)) score += sign * 1.2;
-      score += sign * (26 - distanceToEnemyBase(piece.owner, row, col)) * 0.15;
+      const distance = distanceToEnemyBase(piece.owner, row, col);
+      score += sign * (26 - distance) * 0.15;
+      if ((piece.type === "infantry" || piece.type === "sapper") && supply[piece.owner].has(key)) {
+        if (distance < frontier[piece.owner]) frontier[piece.owner] = distance;
+      }
       if (cell.gas) score += piece.owner === player ? -2 : 2;
     }
   }
+
+  // 前线推进：每靠近对方大本营一格 +9；对方逼近我方同理扣分
+  score += FRONTIER_WEIGHT * (frontier[enemy] - frontier[player]);
 
   // 2) 大本营攻防：这是整局的核心。我方有多少手段能清掉对面大本营格，
   //    对面就有多少手段能清掉我的——两边相减，进攻与防守一起算进去了。
