@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { getCell, makePiece } from "../game/board";
+import { createGame } from "../game/game";
+import type { GameState } from "../game/game";
+import type { Piece, PieceType, Player } from "../game/types";
+import { chooseBotMove } from "./bot";
+import { applyBotMove } from "./moves";
+import { attackPlanScore } from "./plan";
+import { chooseBotMoveWithDepth, searchStats } from "./search";
+
+function stateWith(
+  pieces: { row: number; col: number; type: PieceType; owner: Player; extra?: Partial<Piece> }[],
+): GameState {
+  const state = createGame();
+  for (const item of pieces) {
+    const piece = makePiece(item.type, item.owner);
+    if (item.extra) Object.assign(piece, item.extra);
+    getCell(state.board, item.row, item.col).piece = piece;
+  }
+  return state;
+}
+
+function supplyOf(...coords: { row: number; col: number }[]): Set<string> {
+  return new Set(coords.map((coord) => coord.row + "," + coord.col));
+}
+
+describe("进攻计划", () => {
+  it("步兵离敌方大本营越近，计划分越高", () => {
+    const near = stateWith([{ row: 8, col: 15, type: "infantry", owner: "red" }]);
+    const far = stateWith([{ row: 2, col: 2, type: "infantry", owner: "red" }]);
+    const nearScore = attackPlanScore(near, "red", supplyOf({ row: 8, col: 15 }));
+    const farScore = attackPlanScore(far, "red", supplyOf({ row: 2, col: 2 }));
+    expect(nearScore).toBeGreaterThan(farScore);
+  });
+
+  it("炮口对着敌方大本营时计划分更高", () => {
+    const aimed = stateWith([
+      { row: 8, col: 14, type: "artillery", owner: "red", extra: { orientation: "horizontal" } },
+    ]);
+    const away = stateWith([
+      { row: 8, col: 14, type: "artillery", owner: "red", extra: { orientation: "vertical" } },
+    ]);
+    const supply = supplyOf({ row: 8, col: 14 });
+    expect(attackPlanScore(aimed, "red", supply)).toBeGreaterThan(attackPlanScore(away, "red", supply));
+  });
+
+  it("毒气朝敌方大本营蔓延时计划分更高", () => {
+    const toward = stateWith([
+      {
+        row: 8,
+        col: 12,
+        type: "poison",
+        owner: "red",
+        extra: { facing: "right", gasCells: [], gasBlocked: false },
+      },
+    ]);
+    const away = stateWith([
+      {
+        row: 8,
+        col: 12,
+        type: "poison",
+        owner: "red",
+        extra: { facing: "up", gasCells: [], gasBlocked: false },
+      },
+    ]);
+    const supply = supplyOf({ row: 8, col: 12 });
+    expect(attackPlanScore(toward, "red", supply)).toBeGreaterThan(attackPlanScore(away, "red", supply));
+  });
+});
+
+describe("搜索深度", () => {
+  it("depth=1 与一层贪心完全一致", () => {
+    const state = createGame();
+    const used = new Set<string>();
+    const greedy = chooseBotMove(state, used as Set<never>);
+    const search = chooseBotMoveWithDepth(state, used as Set<never>, 1);
+    expect(JSON.stringify(search)).toBe(JSON.stringify(greedy));
+  });
+
+  it("depth 2~5 都能返回合法着法，并且不超过时间预算", () => {
+    const state = createGame();
+    for (const depth of [2, 3, 4, 5]) {
+      const move = chooseBotMoveWithDepth(state, new Set(), depth);
+      expect(move.kind).toBeTruthy();
+      const next = applyBotMove(state, move);
+      expect(JSON.stringify(next.board)).not.toBe(JSON.stringify(state.board));
+      expect(searchStats.lastDepth).toBeGreaterThanOrEqual(2);
+      expect(searchStats.lastDepth).toBeLessThanOrEqual(depth);
+      expect(searchStats.elapsedMs).toBeLessThan(2600);
+    }
+  }, 30000);
+
+  it("同一局面、同样深度下结果确定", () => {
+    const state = createGame();
+    const first = chooseBotMoveWithDepth(state, new Set(), 2);
+    const second = chooseBotMoveWithDepth(state, new Set(), 2);
+    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+  }, 15000);
+});

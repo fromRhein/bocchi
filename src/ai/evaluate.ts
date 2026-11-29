@@ -3,6 +3,7 @@ import { artilleryZoneCells, isParalyzedByGas } from "../game/effects";
 import type { GameState } from "../game/game";
 import { computeSupplyCells } from "../game/supply";
 import type { Player, PieceType } from "../game/types";
+import { attackPlanScore } from "./plan";
 
 /** 子力价值：越核心的单位越不能随便送 */
 const PIECE_VALUE: Record<PieceType, number> = {
@@ -78,6 +79,10 @@ export function scoreState(state: GameState, player: Player): number {
       }
     }
   }
+
+  // 4) 进攻计划：双方都在朝对方大本营施压，取差值避免只顾进攻忘了防守
+  score += attackPlanScore(state, player, supply[player]);
+  score -= attackPlanScore(state, enemy, supply[enemy]);
 
   return score;
 }

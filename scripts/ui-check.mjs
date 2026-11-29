@@ -41,7 +41,20 @@ try {
   log("初始遮罩标题", await page.locator(".match-title").textContent());
   log("初始抽签按钮", await page.locator('[data-action="draw"]').textContent());
   log("抽签前棋盘格数", await page.locator(".cell").count());
+
+  // 滑块：默认 3 步，拖到 5 后标签实时变化
+  const slider = page.locator(".depth-slider");
+  log("滑块范围", await slider.evaluate((el) => ({ min: el.min, max: el.max, value: el.value })));
+  log("滑块默认标签", await page.locator(".depth-label").textContent());
+  await slider.evaluate((el) => {
+    el.value = "5";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  log("拖到 5 后的标签", await page.locator(".depth-label").textContent());
+  log("拖动后 match.depth", await page.evaluate(() => window.__bocchi.getMatch().depth));
+
   await page.click('[data-action="draw"]');
+  log("开局后的深度", await page.evaluate(() => window.__bocchi.getMatch().depth));
   await page.waitForTimeout(200);
   log("机器人回合锁定类", await page.locator(".app.bot-turn").count());
   log("机器人红点", await page.locator(".bot-cursor").count());
@@ -80,6 +93,14 @@ try {
   log("红点已收起", await page.locator(".bot-cursor").count());
   log("机器人摆下的棋子数", botResult.pieces);
   log("机器人用过的机制", botResult.used);
+  log("机器人搜索统计", await page.evaluate(() => window.__bocchi.getSearchStats()));
+  log(
+    "搜索真的跑了多层",
+    await page.evaluate(() => {
+      const stats = window.__bocchi.getSearchStats();
+      return stats.lastDepth >= 2 && stats.elapsedMs < 2500;
+    }),
+  );
 
   // ---------- 场景 B：人先手，跑一遍人类操作与基础回归 ----------
   await page.goto(withParams({ first: "human", botms: "0" }), { waitUntil: "load" });

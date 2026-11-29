@@ -79,6 +79,8 @@ export interface GameHandlers {
   onDraw: () => void;
   /** 再来一局：回到抽签界面 */
   onRestart: () => void;
+  /** 抽签前调节超前搜索步数（2~5） */
+  onDepthChange: (depth: number) => void;
 }
 
 /** 对局阶段：抽签 / 对弈中 / 已结束 */
@@ -97,6 +99,8 @@ export interface MatchView {
   /** 机器人正在思考 / 操作 */
   botThinking: boolean;
   cursor: BotCursor | null;
+  /** 机器人超前搜索步数（2~5），抽签前用滑块调整 */
+  depth: number;
 }
 
 export type GameView = { render: (state: GameState, match: MatchView) => void };
@@ -501,6 +505,27 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         element("div", "match-title", "人机对决"),
         element("p", "match-text", "抽签决定先后手：先手执红方。"),
       );
+
+      // 超前搜索步数：拖动时只更新标签和 match.depth，不整页重绘，
+      // 否则滑块会被重建、拖到一半就丢失焦点。
+      const depthRow = element("div", "depth-row");
+      const depthLabel = element("span", "depth-label", "超前搜索：" + match.depth + " 步");
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.className = "depth-slider";
+      slider.min = "2";
+      slider.max = "5";
+      slider.step = "1";
+      slider.value = String(match.depth);
+      slider.dataset.depth = "slider";
+      slider.addEventListener("input", () => {
+        const value = Number(slider.value);
+        handlers.onDepthChange(value);
+        depthLabel.textContent = "超前搜索：" + value + " 步";
+      });
+      depthRow.append(slider, depthLabel);
+      card.append(depthRow, element("p", "match-hint", "步数越大越强，思考也越久。"));
+
       const draw = element("button", "action-button primary", "抽签");
       draw.dataset.action = "draw";
       draw.addEventListener("click", () => handlers.onDraw());

@@ -81,7 +81,10 @@ D:/bocchi
 │  │  ├─ moves.ts      机器人候选枚举 / 推演执行 / 点击序列展开（15 种机制）
 │  │  ├─ evaluate.ts   局面打分（子力、补给、推进、毒气、火力区、大本营）
 │  │  ├─ bot.ts        1 层贪心选择 + 未用机制覆盖奖励
-│  │  └─ bot.test.ts   机制覆盖 / 点击等价 / 自战冒烟单测
+│  │  ├─ plan.ts       进攻计划评分（向敌方大本营施压的进度）
+│  │  ├─ search.ts     alpha-beta 束宽搜索 + 时间预算（2~5 层）
+│  │  ├─ bot.test.ts   机制覆盖 / 点击等价 / 自战冒烟单测
+│  │  └─ search.test.ts 进攻计划 / 搜索确定性与耗时单测
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ markdown.ts   极简 Markdown → DOM（规则弹窗用，全走 textContent）
@@ -96,6 +99,7 @@ D:/bocchi
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
 - `pnpm test`：规则层单测
 - `pnpm ui-check`：用真实浏览器跑一遍全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
+- 抽签卡的「超前搜索」滑块范围 2~5 步（默认 3），值存在 `match.depth`，不走 URL 参数；`?botms` 只控制机器人点击延迟。
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
@@ -213,6 +217,15 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 回合执行 `runBotTurn`：每轮只走一个候选；把 `BotMove` 展开成 `clicksForMove`（palette / cell / action / orientation / demolishConfirm / endTurn），每步先把红点移到目标元素，按 `BOT_CLICK_DELAY`（默认 3000ms，`?botms=0` 关闭）等待，再调用引擎并重绘；单回合最多 80 步。`usedMechanics` 供覆盖奖励与脚本断言；回合结束时更新 `humanUndoFloor`，人类不能悔掉机器人的操作。
 - 验证：`src/ai/bot.test.ts` 19 个用例——15 种机制逐个断言「能枚举 + 在其余机制都已用过时一定会被选中」、`applyBotMove` 与 `clicksForMove` 重放结果逐字段相等、连续 20 步自战不抛错；`scripts/ui-check.mjs` 四个场景覆盖抽签、机器人回合灰化/红点/3 秒节奏、人类操作回归、结束遮罩与再来一局。
 
+**搜索深度与进攻计划**（R15，`src/ai/plan.ts` + `src/ai/search.ts`）
+- 抽签卡上的「超前搜索」滑块给出 2~5 步（默认 3），存 `match.depth`；`runBotTurn` 改用 `chooseBotMoveWithDepth(state, usedMechanics, match.depth)`，`depth <= 1` 仍回退 1 层贪心。
+- 搜索是近似极小极大：先跑第 2 层拿保底结果，再直接搜目标层（中间层没有排序收益，跳过省预算）；alpha-beta 剪枝，深度按「换手」递减，同方连续免费行动不降深度但最多 `MAX_CHAIN = 3` 步，`MAX_NODES = 60000` 兜底。
+- 束宽：根节点枚举全部候选、按 `scoreState + 未用机制 18` 排序后只展开前 `ROOT_BEAM = 5` 个（目标层为 5 时取 4）；更深层先用 `searchCandidates` 裁剪（每类建造最多 2 个落点、行动最多 16 个、保留 `endTurn`），再排序展开前 `INNER_BEAM = 2` 个。
+- 时间预算 `SEARCH_BUDGET_MS = 1800`：目标层跑完才提交结果，超时抛唯一 `TIMEOUT` 对象被捕获，保留第 2 层保底；`searchStats` 记录 `lastDepth / nodes / elapsedMs`，`clampDepth` 把滑块值夹在 2~5。
+- 进攻计划 `attackPlanScore(state, player, knownSupply?)`：目标为 `baseInfantryCells(敌方)` 两格（曼哈顿距离），权重 `infantryNear 0.5`、`infantryContact 8`、`fortressNear 0.2`、`fortressContact 5`、`artilleryCover 6`、`poisonPath 4`、`gasNearBase 3`、`railwayPush 0.1`；只算在补给内的己方单位，毒气按 `facing` 推演 5 格（遇要塞停）。`scoreState` 末尾按「我方计划分 − 敌方计划分」计入，所有深度都会经过，因此全难度启用。
+- 验证：`src/ai/search.test.ts` 6 个用例（三种局面下进攻计划单调、`depth=1` 与 `chooseBotMove` 完全一致、2~5 层均返回合法着法且 `< 2.6s`、同局面重复调用结果确定）；`scripts/ui-check.mjs` 断言滑块 min/max/默认值、拖动后标签、抽签后 `match.depth` 与 `searchStats.lastDepth`。
+- 本机性能（目标层一次决策）：开局 2/3/4/5 层约 350/777/1038/1180ms，中局约 155/420/619/1212ms；并行跑全部单测时开局 5 层约 1790ms，仍在 1800ms 预算内。
+
 ### 3.6 渲染约定
 
 - 棋盘 CSS Grid：16 列 × 10 行；`--cell = min(calc((100dvh - 40px)/10), calc((100vw - 360px)/16), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。实测 1440×900 / 1280×720 / 1024×640 / 800×600 均无滚动条。
@@ -238,6 +251,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
 - 人机对局层（R14）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」）与 `.match-overlay`（`draw` 阶段「人机对决」+ 抽签按钮，`over` 阶段「你赢了！/机器人获胜」+「再来一局」）。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。
+- 抽签卡滑块（R15）：`renderMatchOverlay` 在标题与说明后插入 `.depth-row`（`input.depth-slider`，`type=range`、`min=2`、`max=5`、`step=1`、`value=match.depth`、`data-depth="slider"`，加 `.depth-label`「超前搜索：N 步」），下面一行 `.match-hint`「步数越大越强，思考也越久。」。`input` 事件只调 `handlers.onDepthChange` 改 `match.depth` 与标签文本、不整页重绘（否则拖动会掉焦点）；`startMatch` / `backToDraw` 都先取旧 `match.depth` 再建新对象，所以再来一局保留上次选择。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（160 格无性能问题）。
 
 
@@ -291,6 +305,11 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **`Number(null) === 0` 让默认值失效（R14）**：`Number(params.get("botms"))` 在没有参数时得到 0，`Number.isFinite` 判定通过，结果「默认 3 秒」变成 0，机器人整回合瞬移、UI 里根本看不到红点过程。默认值必须先判断参数是否存在（`raw === null ? NaN : Number(raw)`）再决定 fallback。
 - **`finishIfWon` 只改状态不重绘（R14）**：正常交互里都是「改状态 → `finishIfWon()` → `redraw()`」三连，但测试钩子直接调 `finishIfWon()` 时结束遮罩不会出现（曾让 ui-check 超时 30s）。用 `window.__bocchi` 操纵完局面后必须显式 `redraw()`。
 - **Vite 有 dev server 进程锁（R14）**：同项目已有 dev server 在跑时，新进程直接报 `Found another Vite dev process … (PID xxx)` 并退出；旧进程会继续服务磁盘上的新代码，所以 ui-check 照样能测到新实现。清理要用 `cmd /c "taskkill /F /PID xxx"`（MSYS 下 `taskkill //PID` 不生效）。
+- **全宽搜索会指数爆炸（R15）**：开局 117 个候选，5 层全宽是 117^5；必须用「根束宽 5 / 深层 2 + 时间上限 1800ms」，否则页面直接卡死。
+- **迭代加深每层都跑会浪费预算（R15）**：中间层对排序几乎没有收益，逐层加深会把时间耗在 2~4 层；改为「先跑第 2 层保底，再直接搜目标层」。
+- **免费行动链会让搜索深度不下降（R15）**：开炮、拆除、结束回合都不换手，若按「行动」计深度，同一方可以无限延伸；深度按换手递减，并用 `MAX_CHAIN = 3`、`MAX_NODES = 60000` 封顶。
+- **超时不能丢结果（R15）**：搜索中途超时若直接抛普通异常，会把已经算出的最佳着法一起丢掉；用唯一 `TIMEOUT` 对象标记，捕获后保留上一层 / 第 2 层结果。
+- **展开用例被造炮兵压过（R15）**：展开会清掉己方接壤单位、连带失去补给（−6.6），+18 覆盖奖励后仍低于造炮兵的 12.1 分；修法是给用例补敌方单位让展开有收益，而不是调高覆盖奖励——奖励一旦高到能压过子力，机器人就会为了刷「会用机制」乱展开。
 
 ### 3.9 部署与公网访问
 
@@ -349,3 +368,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R13 | 炮兵开口方向的正前方一格有屏障时该方向整块 3×3 火力区关闭（屏障移除即恢复）：判定放进 `artilleryZoneCells`，`artilleryTargets` / 火力区渲染 / 黄点自动一致；44 个单测、构建与无头 Edge 全流程通过 |
 | R10 | 毒气改为纯绿色斜线阴影（去掉绿底）；补给链路只在开局未落子时流动、周期修正为 0.28 消除回跳，明暗只区分主干/支线，feed 支线只连最近补给单位；炮兵火力区按阵营红/蓝斜线并与要塞保护淡底色区分；毒气转向先 dissolveGasOf 清盘面；失补给单位分阵营灰显（灰红/灰蓝）；大本营步兵加同色外框；可行动炮兵/毒气加黄点；悔棋旁「查看规则」弹窗（rules.md?raw 内联 + 极简 Markdown 渲染）；rules.md 重写为只含实质规则的 13 节；iOS Safari 音频兜底（webkitAudioContext / kickOutput / touchend / pageshow / playsinline）；36 个单测、构建与无头 Edge 全流程通过 |
 | R14 | 人机对决：开局抽签随机先后手、结束后「再来一局」；机器人回合人类输入灰化锁定、红点表示鼠标、每次点击前 3 秒；新增 `src/ai/`（15 种机制枚举、1 层贪心 + 未用机制 +18 覆盖奖励、推演与点击序列等价）、19 个机器人单测；修复 `selectPiece` 在拆除后拒绝选子的旧限制；63 个单测、构建、无头 Edge 四场景（含默认首步延迟 3243ms）通过 |
+| R15 | 抽签前「超前搜索」滑块（2~5 步，默认 3）；新增 `src/ai/plan.ts` 进攻计划（向敌方大本营推进 / 炮口覆盖 / 毒气路径 / 铁路推进，按敌我差值计入所有深度）与 `src/ai/search.ts`（先 2 层保底再直搜目标层、alpha-beta、根束宽 5/深层 2、1800ms 预算、`searchStats`）；`__bocchi.getSearchStats()` 暴露完成深度；69 个单测（含 6 个搜索/计划用例）、构建、本地与公网无头 Edge 通过（默认首步延迟 3627ms、5 层搜索 169ms/40 节点） |

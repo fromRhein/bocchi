@@ -1,7 +1,7 @@
 import "./style.css";
 import { audio } from "./audio/engine";
 import type { SoundId } from "./audio/engine";
-import { chooseBotMove } from "./ai/bot";
+import { chooseBotMoveWithDepth, searchStats } from "./ai/search";
 import { clicksForMove, mechanicOf } from "./ai/moves";
 import type { BotClick, Mechanic } from "./ai/moves";
 import {
@@ -44,6 +44,7 @@ let match: MatchView = {
   locked: true,
   botThinking: false,
   cursor: null,
+  depth: 3,
 };
 
 /** 机器人本局用过的机制：覆盖奖励与「所有功能都会用」的验证都用它 */
@@ -113,6 +114,8 @@ function startMatch(): void {
   runToken += 1;
   state = createGame();
   usedMechanics.clear();
+  // 滑块选好的搜索深度带进本局，再来一局也沿用
+  const depth = match.depth;
   const botFirst =
     FORCED_FIRST === "bot" ? true : FORCED_FIRST === "human" ? false : Math.random() < 0.5;
   match = {
@@ -122,6 +125,7 @@ function startMatch(): void {
     locked: false,
     botThinking: false,
     cursor: null,
+    depth,
   };
   humanUndoFloor = 0;
   redraw();
@@ -136,6 +140,7 @@ function backToDraw(): void {
   runToken += 1;
   state = createGame();
   usedMechanics.clear();
+  const depth = match.depth;
   match = {
     phase: "draw",
     humanSide: null,
@@ -143,6 +148,7 @@ function backToDraw(): void {
     locked: true,
     botThinking: false,
     cursor: null,
+    depth,
   };
   humanUndoFloor = 0;
   redraw();
@@ -211,7 +217,7 @@ async function runBotTurn(token: number): Promise<void> {
   while (token === runToken && state.winner === null && state.currentPlayer === match.botSide) {
     steps += 1;
     if (steps > 80) break;
-    const move = chooseBotMove(state, usedMechanics);
+    const move = chooseBotMoveWithDepth(state, usedMechanics, match.depth);
     const mechanic = mechanicOf(move);
     if (mechanic !== null) usedMechanics.add(mechanic);
     for (const click of clicksForMove(move)) {
@@ -306,6 +312,10 @@ view = mountGame(app, {
   onRestart() {
     backToDraw();
   },
+  onDepthChange(value) {
+    // 只改数据，不重绘：滑块还在拖动，重建遮罩会打断操作
+    match.depth = Math.max(2, Math.min(5, Math.round(value)));
+  },
 });
 
 // 给自动化脚本留一个只读-ish 的观测口（不含任何作弊入口）
@@ -318,6 +328,7 @@ declare global {
       startMatch: () => void;
       finishIfWon: () => void;
       usedMechanics: Set<Mechanic>;
+      getSearchStats: () => { lastDepth: number; nodes: number; elapsedMs: number };
     };
   }
 }
@@ -329,6 +340,7 @@ window.__bocchi = {
   startMatch,
   finishIfWon,
   usedMechanics,
+  getSearchStats: () => ({ ...searchStats }),
 };
 
 redraw();
