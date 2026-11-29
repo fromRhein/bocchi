@@ -1,11 +1,10 @@
-import { coordKey, createInitialBoard, getCell, inBounds, makePiece, sameCoord } from "./board";
+import { coordKey, createInitialBoard, getCell, inBounds, isOwnRailway, makePiece, neighbors4, sameCoord } from "./board";
 import {
   applyAllGasEffects,
   artilleryTargets,
   bombAt,
   checkVictory,
   clearPieceAt,
-  dissolveGasOf,
   expandFortressAt,
   fireAt,
   isParalyzedByGas,
@@ -66,6 +65,8 @@ export interface GameState {
   firedArtillery: string[];
   /** 本回合已经沿铁路移动过的炮兵落点（移动当回合不能开炮） */
   movedArtillery: string[];
+  /** 本回合刚刚部署的炮兵格（部署当回合不能开炮） */
+  deployedArtillery: string[];
   /** 候选栏选中的项目（建造模式，铁路也在其中） */
   selectedPiece: BuildChoice | null;
   /** 本回合已点选的铁路格（1..3，进入下一回合时结算） */
@@ -138,6 +139,7 @@ export function createGame(): GameState {
     demolitionUsed: false,
     firedArtillery: [],
     movedArtillery: [],
+    deployedArtillery: [],
     selectedPiece: null,
     railPlan: [],
     menu: null,
@@ -219,6 +221,8 @@ function startTurn(state: GameState, player: Player): void {
   // R12：开炮是每回合一次的免费行动，换手即复位
   state.firedArtillery = [];
   state.movedArtillery = [];
+  // 新部署的炮兵只在这一回合内被限制开炮，换手即失效
+  state.deployedArtillery = [];
   state.selectedPiece = null;
   state.railPlan = [];
   clearSelection(state);
@@ -273,6 +277,14 @@ export function endTurn(state: GameState): void {
 /** 候选栏选择棋子 */
 export function selectPiece(state: GameState, choice: BuildChoice | null): void {
   if (state.winner) return;
+  // 再次点击同一个候选栏：退出部署模式（R16）
+  if (choice !== null && state.selectedPiece === choice) {
+    clearSelection(state);
+    state.railPlan = [];
+    state.selectedPiece = null;
+    state.message = "已取消选择";
+    return;
+  }
   if (state.turnUsed) {
     state.message = "本回合已经行动过了，请点「进入下一回合」";
     return;
@@ -300,9 +312,12 @@ function placePiece(state: GameState, type: PieceType, coord: Coord): void {
   }
   if (type === "poison") {
     piece.gasCells = [];
+    piece.gasPath = [];
     piece.gasBlocked = false;
   }
   cell.piece = piece;
+  // 刚部署的炮兵当回合不能开炮（R16）
+  if (type === "artillery") state.deployedArtillery.push(coordKey(coord));
 }
 
 /** 点「进入下一回合」之外的所有棋盘点击 */
@@ -310,6 +325,17 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   if (state.winner) return;
   if (!inBounds(coord.row, coord.col)) return;
   if (state.placingType || state.turning) return; // 等待选朝向，忽略格子点击
+
+  // 建造模式下点己方已部署的单位：先退出建造模式，再走下面的「点击棋子」逻辑，
+  // 这样可以直接对该单位执行转向/展开等指令（R16）。
+  if (state.selectedPiece && state.selectedPiece !== "railway") {
+    const target = pieceAt(state.board, coord);
+    if (target && target.owner === state.currentPlayer) {
+      state.selectedPiece = null;
+      state.railPlan = [];
+      state.message = "已退出建造模式";
+    }
+  }
 
   // 0) 工兵拆除模式：点选要拆的格子
   if (state.demolish) {
@@ -516,12 +542,20 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
     if (isParalyzedByGas(cell)) return [];
     const key = coordKey(coord);
     // R12：开炮不占行动，但每门炮兵每回合只能开一炮；移动过的炮兵当回合不能开炮
-    if (!state.firedArtillery.includes(key) && !state.movedArtillery.includes(key)) {
+    // R16：刚部署的炮兵当回合也不能开炮
+    if (
+      !state.firedArtillery.includes(key) &&
+      !state.movedArtillery.includes(key) &&
+      !state.deployedArtillery.includes(key)
+    ) {
       options.push("fire");
     }
     if (!state.turnUsed) {
       options.push("turn");
-      if (cell.railway) options.push("move");
+      // R16：铁路上或紧邻己方铁路的炮兵可以沿铁路移动；开过炮的当回合不能移动
+      if (!state.firedArtillery.includes(key) && artilleryMoveTargets(state, coord).length > 0) {
+        options.push("move");
+      }
     } else if (state.menu && state.menu.coord.row === coord.row && state.menu.coord.col === coord.col) {
       // 刚移动完的炮兵可以免费调整炮口
       options.push("turn");
@@ -646,12 +680,28 @@ export function confirmDemolition(state: GameState): void {
 /** 炮兵沿己方铁路能移动到的空格 */
 export function artilleryMoveTargets(state: GameState, from: Coord): Coord[] {
   const cell = getCell(state.board, from.row, from.col);
-  if (!cell.railway || !cell.piece || cell.piece.type !== "artillery") return [];
-  const network = collectRailNetwork(state.board, state.currentPlayer, from);
-  return network.filter((coord) => {
-    if (sameCoord(coord, from)) return false;
-    return getCell(state.board, coord.row, coord.col).piece === null;
-  });
+  if (!cell.piece || cell.piece.type !== "artillery" || cell.piece.owner !== state.currentPlayer) {
+    return [];
+  }
+  // R16：炮兵可以在铁路上，也可以在铁路旁边（上下左右紧邻己方铁路）。
+  // 从这些铁路格出发，各自取一次连通网络，再合并去重。
+  const starts: Coord[] = [];
+  if (isOwnRailway(cell, state.currentPlayer)) starts.push(from);
+  for (const near of neighbors4(from)) {
+    if (isOwnRailway(getCell(state.board, near.row, near.col), state.currentPlayer)) starts.push(near);
+  }
+  const seen = new Set<string>();
+  const targets: Coord[] = [];
+  for (const start of starts) {
+    for (const candidate of collectRailNetwork(state.board, state.currentPlayer, start)) {
+      const key = coordKey(candidate);
+      if (seen.has(key) || sameCoord(candidate, from)) continue;
+      seen.add(key);
+      const target = getCell(state.board, candidate.row, candidate.col);
+      if (target.railway && target.piece === null) targets.push(candidate);
+    }
+  }
+  return targets;
 }
 
 /** 选择朝向：建造炮兵/毒气发生器时用，也用于转向 */
@@ -717,9 +767,9 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     pushHistory(state);
     const wasUsed = state.turnUsed;
     piece.facing = value;
-    // 规则：发生器转向后，先前生成的毒气全部消散。
-    // 必须先按 gasCells 逐格清掉盘面上的 gas，再清空数组，否则旧毒气会留在棋盘上。
-    dissolveGasOf(state.board, piece);
+    // R16：转向只重置「当前方向的蔓延路径」，之前已经冒出来的毒气格保留。
+    // gasCells 仍记着全部旧格，失去补给/被移除时统一清掉。
+    piece.gasPath = [];
     piece.gasBlocked = false;
     // 转向之后要重新从「还没蔓延」开始算，下一次停住才会再次放开转向
     piece.gasTurnReady = false;
@@ -729,7 +779,7 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     if (!wasUsed) useAction(state);
     settle(state);
     emit(state, "gas");
-    if (!state.winner) state.message = "毒气方向已改变（旧毒气消散），请点「进入下一回合」";
+    if (!state.winner) state.message = "毒气方向已改变（旧毒气保留），请点「进入下一回合」";
   }
 }
 

@@ -38,19 +38,24 @@ function drawInfantry(svg: SVGSVGElement): void {
   svg.append(shape("circle", { cx: 50, cy: 50, r: 30, class: "icon-stroke" }));
 }
 
-/** 工兵：圆圈 + 一把铲子 */
+/** 工兵：圆圈 + 一把斜放的铲子（T 形握把 + 直柄 + 圆肩尖头铲刃） */
 function drawSapper(svg: SVGSVGElement): void {
   svg.append(shape("circle", { cx: 50, cy: 50, r: 30, class: "icon-stroke" }));
-  // 铲柄（从右上斜向左下）
-  svg.append(shape("line", { x1: 66, y1: 34, x2: 48, y2: 52, class: "icon-stroke thin" }));
-  // 铲头
-  svg.append(
+  // 整把铲子绕中心斜放 45°，让图标看起来像工具而不是一个字符
+  const shovel = shape("g", { transform: "rotate(45 50 50)" });
+  // T 形握把
+  shovel.append(shape("line", { x1: 43, y1: 21, x2: 57, y2: 21, class: "icon-stroke thin" }));
+  // 直柄
+  shovel.append(shape("line", { x1: 50, y1: 21, x2: 50, y2: 48, class: "icon-stroke thin" }));
+  // 铲刃：顶边平、两肩圆、底部收成尖头
+  shovel.append(
     shape("path", {
-      d: "M 40 60 L 52 48 L 60 56 L 48 68 Z",
-      class: "icon-stroke thin",
+      d: "M 38 46 H 62 L 57 60 Q 50 71 50 75 Q 50 71 43 60 Z",
+      class: "icon-fill",
       "stroke-linejoin": "round",
     }),
   );
+  svg.append(shovel);
 }
 
 /** 屏障：X */

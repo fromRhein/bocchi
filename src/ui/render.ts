@@ -81,6 +81,8 @@ export interface GameHandlers {
   onRestart: () => void;
   /** 抽签前调节超前搜索步数（2~5） */
   onDepthChange: (depth: number) => void;
+  /** 抽签前切换人机对决 / 本地双人 */
+  onModeChange: (mode: "bot" | "local") => void;
 }
 
 /** 对局阶段：抽签 / 对弈中 / 已结束 */
@@ -92,6 +94,8 @@ export type BotCursor = { kind: "cell"; coord: Coord } | { kind: "element"; sele
 /** 主程序交给渲染层的人机对局信息 */
 export interface MatchView {
   phase: MatchPhase;
+  /** bot = 人机对决；local = 本地双人轮流操作 */
+  mode: "bot" | "local";
   humanSide: Player | null;
   botSide: Player | null;
   /** 人类输入被锁住（机器人正在操作，或还没抽签） */
@@ -122,11 +126,12 @@ function gasPathCells(board: GameState["board"], coord: Coord, piece: Piece): Co
   const result: Coord[] = [];
   if (piece.gasBlocked) return result;
   const delta = DIRECTION_DELTA[piece.facing ?? "up"];
-  const gasCells = piece.gasCells ?? [];
-  const used = gasCells.length;
-  // 从「最后一格已经有毒气的位置」继续往外推，而不是从发生器本身重算：
-  // 否则中途在旧毒气格上建了要塞时，会把预订路径整段截断。
-  const start = used > 0 ? gasCells[used - 1] : coord;
+  // R16：只预览当前方向还没冒出来的格子；旧方向的毒气由 cell.gas 正常显示
+  const gasPath = piece.gasPath ?? [];
+  const used = gasPath.length;
+  // 从「当前方向最后一格」继续往外推，而不是从发生器本身重算：
+  // 否则中途在毒气格上建了要塞时，会把预订路径整段截断。
+  const start = used > 0 ? gasPath[used - 1] : coord;
   let row = start.row;
   let col = start.col;
   for (let step = used; step < 5; step++) {
@@ -204,7 +209,14 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
       if (!lit.has(key) || isParalyzedByGas(cell)) continue;
       if (piece.type === "artillery") {
         // R12：开炮不占行动，所以即使本回合已经建造/行动过，只要这门炮还没开过炮就提醒
-        if (state.firedArtillery.includes(key) || state.movedArtillery.includes(key)) continue;
+        // R16：刚部署的炮兵当回合不能开炮，不亮黄点
+        if (
+          state.firedArtillery.includes(key) ||
+          state.movedArtillery.includes(key) ||
+          state.deployedArtillery.includes(key)
+        ) {
+          continue;
+        }
         if (artilleryTargets(state.board, coord, piece.orientation, lit).length > 0) result.add(key);
         continue;
       }
@@ -234,6 +246,7 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
   svg.setAttribute("viewBox", "0 0 " + BOARD_COLS + " " + BOARD_ROWS);
   // 线的两端各缩进一点，让虚线只出现在两枚棋子的空隙里，不会戳进图标内部
   const trim = 0.26;
+  const lines: SVGLineElement[] = [];
   for (const link of computeSupplyLinks(state.board)) {
     const from = cellCenter(link.from);
     const to = cellCenter(link.to);
@@ -250,7 +263,22 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
     // 明暗只区分「主干 / 支线」，不再区分敌我；敌我靠红蓝本身的颜色区分
     line.setAttribute("class", "supply-line " + link.player + " " + link.kind);
     svg.append(line);
+    lines.push(line);
   }
+  // R16：用 requestAnimationFrame 自己推进虚线偏移。
+  // 不再依赖 CSS animation / prefers-reduced-motion，系统关掉动画时也会流动。
+  const cycle = 0.28;
+  const speed = 0.42;
+  let offset = 0;
+  let lastTime = performance.now();
+  const tick = (now: number): void => {
+    if (!svg.isConnected) return;
+    offset = (offset + ((now - lastTime) / 1000) * speed) % cycle;
+    lastTime = now;
+    for (const line of lines) line.style.strokeDashoffset = String(-offset);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
   return svg;
 }
 
@@ -476,17 +504,28 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   /** 抽签 / 结束遮罩（每次渲染重建，避免叠层） */
   let matchOverlay: HTMLElement | null = null;
 
-  /** 顶部对局信息：谁执哪一方、机器人是否正在操作 */
-  function renderMatchInfo(match: MatchView): HTMLElement {
+  /** 顶部对局信息：谁执哪一方、机器人是否正在操作 / 本地模式当前轮到谁 */
+  function renderMatchInfo(match: MatchView, state: GameState): HTMLElement {
     const box = element("div", "match-info");
-    if (match.phase === "draw" || match.humanSide === null || match.botSide === null) {
-      box.append(element("div", "match-line", "还没有抽签"));
-      return box;
-    }
     const sideName = (player: Player): string => {
       const color = player === "red" ? "红方" : "蓝方";
       return color + (player === "red" ? "（先手）" : "（后手）");
     };
+    if (match.mode === "local") {
+      if (match.phase === "draw") {
+        box.append(element("div", "match-line", "本地双人：等待开始"));
+        return box;
+      }
+      box.append(
+        element("div", "match-line", "本地双人"),
+        element("div", "match-line", "当前：" + sideName(state.currentPlayer)),
+      );
+      return box;
+    }
+    if (match.phase === "draw" || match.humanSide === null || match.botSide === null) {
+      box.append(element("div", "match-line", "还没有抽签"));
+      return box;
+    }
     box.append(
       element("div", "match-line", "你：" + sideName(match.humanSide)),
       element("div", "match-line", "机器人：" + sideName(match.botSide)),
@@ -500,40 +539,59 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (match.phase === "playing") return null;
     const overlay = element("div", "match-overlay");
     const card = element("div", "match-card");
+    const isLocal = match.mode === "local";
     if (match.phase === "draw") {
+      // 模式切换放在卡片顶部：人机对决 / 本地双人
+      const modeRow = element("div", "mode-row");
+      const modeButton = (mode: "bot" | "local", label: string) => {
+        const button = element("button", "mode-button" + (match.mode === mode ? " active" : ""), label);
+        button.dataset.mode = mode;
+        button.addEventListener("click", () => handlers.onModeChange(mode));
+        return button;
+      };
+      modeRow.append(modeButton("bot", "人机对决"), modeButton("local", "本地双人"));
       card.append(
-        element("div", "match-title", "人机对决"),
-        element("p", "match-text", "抽签决定先后手：先手执红方。"),
+        modeRow,
+        element("div", "match-title", isLocal ? "本地双人" : "人机对决"),
+        element(
+          "p",
+          "match-text",
+          isLocal ? "红方先手，双方轮流操作。" : "抽签决定先后手：先手执红方。",
+        ),
       );
 
-      // 超前搜索步数：拖动时只更新标签和 match.depth，不整页重绘，
-      // 否则滑块会被重建、拖到一半就丢失焦点。
-      const depthRow = element("div", "depth-row");
-      const depthLabel = element("span", "depth-label", "超前搜索：" + match.depth + " 步");
-      const slider = document.createElement("input");
-      slider.type = "range";
-      slider.className = "depth-slider";
-      slider.min = "2";
-      slider.max = "5";
-      slider.step = "1";
-      slider.value = String(match.depth);
-      slider.dataset.depth = "slider";
-      slider.addEventListener("input", () => {
-        const value = Number(slider.value);
-        handlers.onDepthChange(value);
-        depthLabel.textContent = "超前搜索：" + value + " 步";
-      });
-      depthRow.append(slider, depthLabel);
-      card.append(depthRow, element("p", "match-hint", "步数越大越强，思考也越久。"));
+      if (!isLocal) {
+        // 超前搜索步数：拖动时只更新标签和 match.depth，不整页重绘，
+        // 否则滑块会被重建、拖到一半就丢失焦点。
+        const depthRow = element("div", "depth-row");
+        const depthLabel = element("span", "depth-label", "超前搜索：" + match.depth + " 步");
+        const slider = document.createElement("input");
+        slider.type = "range";
+        slider.className = "depth-slider";
+        slider.min = "2";
+        slider.max = "5";
+        slider.step = "1";
+        slider.value = String(match.depth);
+        slider.dataset.depth = "slider";
+        slider.addEventListener("input", () => {
+          const value = Number(slider.value);
+          handlers.onDepthChange(value);
+          depthLabel.textContent = "超前搜索：" + value + " 步";
+        });
+        depthRow.append(slider, depthLabel);
+        card.append(depthRow, element("p", "match-hint", "步数越大越强，思考也越久。"));
+      } else {
+        card.append(element("p", "match-hint", "同一台设备上轮流操作，不需要机器人。"));
+      }
 
-      const draw = element("button", "action-button primary", "抽签");
+      const draw = element("button", "action-button primary", isLocal ? "开始对局" : "抽签");
       draw.dataset.action = "draw";
       draw.addEventListener("click", () => handlers.onDraw());
       card.append(draw);
     } else {
       const humanWon = state.winner !== null && state.winner === match.humanSide;
       card.append(
-        element("div", "match-title", humanWon ? "你赢了！" : "机器人获胜"),
+        element("div", "match-title", isLocal ? "对局结束" : humanWon ? "你赢了！" : "机器人获胜"),
         element("p", "match-text", (state.winner === "red" ? "红方" : "蓝方") + "获胜。"),
       );
       const restart = element("button", "action-button primary", "再来一局");
@@ -656,7 +714,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
 
     side.innerHTML = "";
-    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match));
+    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match, state));
     const menu = renderMenu(state);
     if (menu) side.append(menu);
     const orientation = renderOrientation(state);

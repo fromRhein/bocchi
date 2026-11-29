@@ -35,7 +35,13 @@ export function dissolveGasOf(board: Board, piece: Piece): void {
     const target = getCell(board, cell.row, cell.col);
     if (target.gas === piece.owner) target.gas = null;
   }
+  // 旧方向的毒气已经全部清掉，当前方向的蔓延进度也一并归零；
+  // 之后如果重新接上补给，会从发生器重新开始。
   piece.gasCells = [];
+  piece.gasPath = [];
+  piece.gasBlocked = false;
+  piece.gasTurnReady = false;
+  piece.gasActive = false;
 }
 
 /** 移除某格棋子（若是毒气发生器，先让它的毒气消散） */
@@ -189,13 +195,15 @@ export function applyAllGasEffects(board: Board): void {
 /** 让某个发生器沿开口方向前进 1 格；返回提示文案（没有则是 null） */
 export function spreadGasOnce(board: Board, coord: Coord, piece: Piece, player: Player): string | null {
   const gasCells = piece.gasCells ?? [];
+  const gasPath = piece.gasPath ?? [];
   if (piece.gasBlocked) return null;
-  if (gasCells.length >= MAX_GAS_CELLS) {
+  // 每个方向独立 5 格预算：只看当前方向的 gasPath，不数旧方向的 gasCells
+  if (gasPath.length >= MAX_GAS_CELLS) {
     piece.gasBlocked = true;
     return null;
   }
   const delta = DIRECTION_DELTA[piece.facing ?? "up"];
-  const last = gasCells.length > 0 ? gasCells[gasCells.length - 1] : coord;
+  const last = gasPath.length > 0 ? gasPath[gasPath.length - 1] : coord;
   const next = { row: last.row + delta.dr, col: last.col + delta.dc };
   if (!inBounds(next.row, next.col)) {
     piece.gasBlocked = true;
@@ -208,8 +216,12 @@ export function spreadGasOnce(board: Board, coord: Coord, piece: Piece, player: 
   }
   nextCell.gas = player;
   gasCells.push(next);
+  gasPath.push(next);
   piece.gasCells = gasCells;
+  piece.gasPath = gasPath;
   applyGasOnCell(board, next);
+  // 第 5 格写入后立刻标记停住，这样下一个己方回合的 startTurn 才能放开转向
+  if (gasPath.length >= MAX_GAS_CELLS) piece.gasBlocked = true;
   return null;
 }
 

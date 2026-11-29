@@ -30,6 +30,7 @@ import {
 } from "./effects";
 import { computeSupplyCells, computeSupplyLinks } from "./supply";
 import {
+  artilleryMoveTargets,
   availableOptions,
   chooseAction,
   chooseOrientation,
@@ -50,6 +51,7 @@ function put(board: Board, row: number, col: number, type: PieceType, owner: Pla
   const piece = makePiece(type, owner);
   if (type === "poison") {
     piece.gasCells = [];
+    piece.gasPath = [];
     piece.gasBlocked = false;
   }
   cell.piece = piece;
@@ -403,6 +405,70 @@ describe("炮兵开炮不占行动（R12）", () => {
     expect(getCell(state.board, 3, 2).piece?.type).toBe("artillery");
     expect(availableOptions(state, { row: 3, col: 2 })).not.toContain("fire");
   });
+
+  it("刚部署的炮兵当回合不能开炮，下一己方回合才解锁（R16）", () => {
+    const state = createGame();
+    selectPiece(state, "artillery");
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseOrientation(state, "horizontal");
+    expect(getCell(state.board, 2, 2).piece?.type).toBe("artillery");
+    // 部署当回合没有开炮选项
+    expect(availableOptions(state, { row: 2, col: 2 })).not.toContain("fire");
+    // 换到蓝方再换回来，限制解除
+    endTurn(state);
+    endTurn(state);
+    expect(availableOptions(state, { row: 2, col: 2 })).toContain("fire");
+  });
+
+  it("铁路旁的炮兵可以沿连通铁路移动，并能跨过己方步兵（R16）", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red").orientation = "horizontal";
+    getCell(state.board, 2, 3).railway = true;
+    getCell(state.board, 2, 4).railway = true;
+    // 己方步兵站在铁路中间，炮兵应能跨过它落到更远的 (2,4)
+    put(state.board, 2, 3, "infantry", "red");
+    const targets = artilleryMoveTargets(state, { row: 2, col: 2 });
+    expect(targets.some((cell) => cell.row === 2 && cell.col === 4)).toBe(true);
+    expect(targets.some((cell) => cell.row === 2 && cell.col === 3)).toBe(false);
+
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "move");
+    handleCellClick(state, { row: 2, col: 4 });
+    expect(getCell(state.board, 2, 4).piece?.type).toBe("artillery");
+    expect(state.turnUsed).toBe(true);
+  });
+
+  it("开过炮的炮兵当回合不能移动（R16）", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red").orientation = "horizontal";
+    put(state.board, 2, 3, "infantry", "blue");
+    getCell(state.board, 2, 2).railway = true;
+    getCell(state.board, 3, 2).railway = true;
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "fire");
+    handleCellClick(state, { row: 2, col: 3 });
+    expect(getCell(state.board, 2, 3).piece).toBeNull();
+    expect(availableOptions(state, { row: 2, col: 2 })).not.toContain("move");
+  });
+
+  it("再次点击同一个候选栏会退出部署模式（R16）", () => {
+    const state = createGame();
+    selectPiece(state, "infantry");
+    expect(state.selectedPiece).toBe("infantry");
+    selectPiece(state, "infantry");
+    expect(state.selectedPiece).toBeNull();
+    expect(getHighlightCells(state)).toEqual([]);
+  });
+
+  it("部署模式下点击己方已有单位会退出部署并打开它的行动菜单（R16）", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "fortress", "red").serial = 1;
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.selectedPiece).toBeNull();
+    expect(state.menu?.coord).toEqual({ row: 2, col: 2 });
+    expect(state.menu?.options).toContain("expand");
+  });
 });
 
 describe("胜负与其它", () => {
@@ -534,7 +600,7 @@ describe("胜负与其它", () => {
     expect([feeds[0].from.row, feeds[0].from.col]).toEqual([2, 1]);
   });
 
-  it("毒气发生器转向后，旧方向上的毒气全部消散", () => {
+  it("毒气发生器转向后保留旧毒气，新方向重新开始蔓延（R16）", () => {
     const state = createGame();
     const gen = put(state.board, 2, 2, "poison", "red");
     gen.facing = "down";
@@ -546,18 +612,29 @@ describe("胜负与其它", () => {
     chooseAction(state, "turnGas");
     chooseOrientation(state, "right");
 
-    // 盘面上不能再有任何红方毒气残留
-    let leftover = 0;
-    for (let row = 1; row <= BOARD_ROWS; row++) {
-      for (let col = 1; col <= BOARD_COLS; col++) {
-        if (getCell(state.board, row, col).gas === "red") leftover += 1;
-      }
-    }
-    expect(leftover).toBe(0);
-    expect(gen.gasCells).toEqual([]);
+    // 旧方向的毒气保留，只把当前方向的蔓延路径清空
+    expect(getCell(state.board, 3, 2).gas).toBe("red");
+    expect(gen.gasCells).toEqual([{ row: 3, col: 2 }]);
+    expect(gen.gasPath).toEqual([]);
     // 转向本身用掉了本回合行动，且不会白送一格新毒气
     expect(state.turnUsed).toBe(true);
     expect(gen.gasActive).toBe(true);
+
+    // 下一个己方回合开始沿新方向（右）蔓延，旧格仍在
+    endTurn(state);
+    endTurn(state);
+    expect(getCell(state.board, 2, 3).gas).toBe("red");
+    expect(getCell(state.board, 3, 2).gas).toBe("red");
+    expect(gen.gasPath).toEqual([{ row: 2, col: 3 }]);
+
+    // 新方向有自己的 5 格预算，走满后停住；旧方向的毒气不参与计数
+    for (let round = 0; round < 4; round++) {
+      endTurn(state);
+      endTurn(state);
+    }
+    expect(gen.gasPath?.length).toBe(5);
+    expect(gen.gasBlocked).toBe(true);
+    expect(getCell(state.board, 3, 2).gas).toBe("red");
   });
 
 it("毒气发生器建成当回合不蔓延，下一己方回合才冒出第一格", () => {

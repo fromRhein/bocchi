@@ -111,10 +111,12 @@ try {
   log("矢量图标数量", await page.locator(".cell .piece svg").count());
   log("大本营外框", await page.locator(".piece.base").count());
   log("补给链路", await page.locator(".supply-line").count());
-  log(
-    "补给链动画",
-    await page.locator(".supply-line").first().evaluate((el) => getComputedStyle(el).animationName),
-  );
+  const line = page.locator(".supply-line").first();
+  const offsetBefore = await line.evaluate((el) => el.style.strokeDashoffset);
+  await page.waitForTimeout(300);
+  const offsetAfter = await line.evaluate((el) => el.style.strokeDashoffset);
+  log("补给线偏移", { before: offsetBefore, after: offsetAfter });
+  log("补给线在流动", offsetBefore !== offsetAfter);
 
   // 查看规则弹窗
   await page.getByRole("button", { name: "查看规则" }).click();
@@ -173,9 +175,38 @@ try {
   await page.waitForSelector('[data-action="draw"]', { state: "detached" });
   log("再次开局成功", await page.evaluate(() => window.__bocchi.getMatch().phase));
 
+  // ---------- 场景 E：本地双人（无机器人）+ 工兵图标 ----------
+  await page.goto(base, { waitUntil: "load" });
+  await page.waitForSelector('[data-mode="local"]');
+  log("模式按钮数", await page.locator(".mode-button").count());
+  await page.click('[data-mode="local"]');
+  await page.waitForTimeout(100);
+  log("本地模式标题", await page.locator(".match-title").textContent());
+  log("本地模式隐藏滑块", await page.locator(".depth-slider").count());
+  log("本地开始按钮", await page.locator('[data-action="draw"]').textContent());
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  log("本地开局状态", await page.evaluate(() => {
+    const match = window.__bocchi.getMatch();
+    const state = window.__bocchi.getState();
+    return { phase: match.phase, mode: match.mode, humanSide: match.humanSide, current: state.currentPlayer };
+  }));
+  log("本地模式没有机器人锁定", await page.locator(".app.bot-turn").count());
+
+  await page.locator(".palette-item").first().click();
+  await cellAt(2, 2).click();
+  log("本地红方落子", await page.evaluate(() => window.__bocchi.getState().board[1][1].piece?.type));
+  await page.locator(".end-turn").click();
+  log("本地换手后当前方", await page.evaluate(() => window.__bocchi.getState().currentPlayer));
+  await page.locator(".end-turn").click();
+  await page.locator(".cell").nth(1 * 16 + 1).click();
+  await page.locator('[data-action="upgrade"]').click();
+  log("升级后的单位", await page.evaluate(() => window.__bocchi.getState().board[1][1].piece?.type));
+  await page.screenshot({ path: ".tmp/sapper.png" });
+
   await page.screenshot({ path: "ui-check.png" });
 
-  // ---------- 场景 D：默认 3 秒点击延迟（不加 botms 参数） ----------
+  // ---------- 场景 D：默认 1 秒点击延迟（不加 botms 参数） ----------
   await page.goto(withParams({ first: "bot" }), { waitUntil: "load" });
   await page.waitForSelector('[data-action="draw"]');
   await page.screenshot({ path: ".tmp/match-draw.png" });
@@ -187,7 +218,7 @@ try {
     { timeout: 15000 },
   );
   log("默认首步延迟毫秒", Date.now() - startedAt);
-  log("延迟至少 2.5 秒", Date.now() - startedAt >= 2500);
+  log("延迟至少 0.9 秒", Date.now() - startedAt >= 900);
 } catch (error) {
   log("failed", String(error));
   try {

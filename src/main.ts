@@ -25,12 +25,12 @@ if (app === null) {
 }
 
 const params = new URLSearchParams(window.location.search);
-// 机器人每次点击前的停顿（毫秒）：按规则默认 3 秒，自动化脚本可用 ?botms=0 关掉
+// 机器人每次点击前的停顿（毫秒）：按规则默认 1 秒，自动化脚本可用 ?botms=0 关掉
 // 注意不能直接 Number(params.get("botms"))：没有参数时 Number(null) === 0，
 // 会让默认值失效、机器人瞬移。先判断参数是否存在。
 const rawDelay = params.get("botms");
 const parsedDelay = rawDelay === null ? Number.NaN : Number(rawDelay);
-const BOT_CLICK_DELAY = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 3000;
+const BOT_CLICK_DELAY = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 1000;
 // 抽签本来是随机的，自动化测试用 ?first=bot / ?first=human 固定先后手
 const FORCED_FIRST = params.get("first");
 
@@ -39,6 +39,7 @@ let view: GameView;
 
 let match: MatchView = {
   phase: "draw",
+  mode: "bot",
   humanSide: null,
   botSide: null,
   locked: true,
@@ -92,12 +93,10 @@ for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
 /** 人类现在能否操作：必须是自己的回合、没被锁、棋局没结束 */
 function humanCanAct(): boolean {
-  return (
-    match.phase === "playing" &&
-    !match.locked &&
-    state.winner === null &&
-    state.currentPlayer === match.humanSide
-  );
+  if (match.phase !== "playing" || match.locked || state.winner !== null) return false;
+  // 本地双人：轮到谁谁就能操作；人机对决：只有人类自己的回合能操作
+  if (match.mode === "local") return true;
+  return state.currentPlayer === match.humanSide;
 }
 
 /** 棋局刚结束时切到结束界面 */
@@ -116,10 +115,28 @@ function startMatch(): void {
   usedMechanics.clear();
   // 滑块选好的搜索深度带进本局，再来一局也沿用
   const depth = match.depth;
+  const mode = match.mode;
+  humanUndoFloor = 0;
+  // 本地双人：不抽签、不跑机器人，红方先手直接开始
+  if (mode === "local") {
+    match = {
+      phase: "playing",
+      mode,
+      humanSide: null,
+      botSide: null,
+      locked: false,
+      botThinking: false,
+      cursor: null,
+      depth,
+    };
+    redraw();
+    return;
+  }
   const botFirst =
     FORCED_FIRST === "bot" ? true : FORCED_FIRST === "human" ? false : Math.random() < 0.5;
   match = {
     phase: "playing",
+    mode,
     humanSide: botFirst ? "blue" : "red",
     botSide: botFirst ? "red" : "blue",
     locked: false,
@@ -127,7 +144,6 @@ function startMatch(): void {
     cursor: null,
     depth,
   };
-  humanUndoFloor = 0;
   redraw();
   if (botFirst) {
     runToken += 1;
@@ -141,8 +157,10 @@ function backToDraw(): void {
   state = createGame();
   usedMechanics.clear();
   const depth = match.depth;
+  const mode = match.mode;
   match = {
     phase: "draw",
+    mode,
     humanSide: null,
     botSide: null,
     locked: true,
@@ -156,6 +174,7 @@ function backToDraw(): void {
 
 /** 如果现在轮到机器人，就让机器人开始操作 */
 function maybeBotTurn(): void {
+  if (match.mode !== "bot") return;
   if (match.phase !== "playing" || state.winner !== null) return;
   if (state.currentPlayer !== match.botSide) return;
   runToken += 1;
@@ -209,7 +228,7 @@ function cursorFor(click: BotClick): BotCursor {
  * 直到把回合交还给人类或分出胜负。
  */
 async function runBotTurn(token: number): Promise<void> {
-  if (match.phase !== "playing" || state.winner !== null) return;
+  if (match.mode !== "bot" || match.phase !== "playing" || state.winner !== null) return;
   match.locked = true;
   match.botThinking = true;
   redraw();
@@ -267,8 +286,8 @@ view = mountGame(app, {
   },
   onUndo() {
     if (!humanCanAct()) return;
-    // 只能悔自己的操作：不能把机器人的棋悔掉
-    if (state.history.length <= humanUndoFloor) {
+    // 人机对决：只能悔自己的操作，不能把机器人的棋悔掉；本地双人没有这个限制
+    if (match.mode === "bot" && state.history.length <= humanUndoFloor) {
       state.message = "没有可以悔棋的己方操作";
       redraw();
       return;
@@ -315,6 +334,11 @@ view = mountGame(app, {
   onDepthChange(value) {
     // 只改数据，不重绘：滑块还在拖动，重建遮罩会打断操作
     match.depth = Math.max(2, Math.min(5, Math.round(value)));
+  },
+  onModeChange(mode) {
+    if (match.phase !== "draw") return;
+    match.mode = mode;
+    redraw();
   },
 });
 

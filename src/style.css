@@ -221,28 +221,12 @@ body {
 }
 
 /*
- * 补给链路始终流动（容器恒带 .animated）。
- * 虚线周期 = 0.16 + 0.12 = 0.28，位移也必须正好走 0.28，
- * 否则每轮循环会回跳一下（之前 -0.36 与 0.28 不整除，看起来就是「卡顿」）。
+ * R16：补给链路的流动改由 render.ts 的 requestAnimationFrame 逐帧推进
+ * stroke-dashoffset。周期仍为 0.28，但不再依赖 CSS 动画，
+ * 因此系统开启「减少动画」时也不会静止。
  */
-.supply-links.animated .supply-line {
-  animation: supply-flow 0.9s linear infinite;
-}
-
-@keyframes supply-flow {
-  from {
-    stroke-dashoffset: 0;
-  }
-
-  to {
-    stroke-dashoffset: -0.28;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .supply-links.animated .supply-line {
-    animation: none;
-  }
+.supply-line {
+  will-change: stroke-dashoffset;
 }
 
 /* ---------- 棋子（矢量图标） ---------- */
@@ -706,6 +690,31 @@ body {
   margin: 0;
   color: #5a5145;
   font-size: 14px;
+}
+
+/* R16：抽签卡顶部的模式切换 */
+.mode-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.mode-button {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid #c9bfa8;
+  border-radius: 6px;
+  background: #f4eedf;
+  color: #5a5145;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mode-button.active {
+  border-color: #b5483c;
+  background: #f6ded8;
+  color: #8f2f22;
+  font-weight: 600;
 }
 
 
