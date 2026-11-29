@@ -91,7 +91,7 @@ try {
     补给链路条数: await page.locator(".supply-line").count(),
     落子后流动容器类名: await page.locator(".supply-links").getAttribute("class"),
   });
-  // 落子之后虚线必须停住：再隔 400ms 采样两次，位移应完全一致
+  // R11：补给链路任何时候都在流动，落子之后也不能停
   const stillBefore = await page
     .locator(".supply-line")
     .first()
@@ -101,7 +101,15 @@ try {
     .locator(".supply-line")
     .first()
     .evaluate((node) => getComputedStyle(node).strokeDashoffset);
-  steps.push(["落子后补给线已静止", { 前: stillBefore, 后: stillAfter, 静止: stillBefore === stillAfter }]);
+  steps.push([
+    "落子后补给线仍在流动",
+    {
+      容器类名: await page.locator(".supply-links").getAttribute("class"),
+      前: stillBefore,
+      后: stillAfter,
+      在流动: stillBefore !== stillAfter,
+    },
+  ]);
 
   await endTurn();
   await record("换手后");
@@ -111,7 +119,7 @@ try {
   await cellAt(8, 15).click();
   steps.push(["朝向面板", await page.locator(".panel .action-button").allTextContents()]);
   await page.locator(".action-button", { hasText: "横" }).click();
-  await record("蓝方放好炮兵", {
+  await record("蓝方放好炮兵（未选中，范围应隐藏）", {
     蓝色火力斜线格数: await page.locator(".cell.fire-blue").count(),
     红色火力斜线格数: await page.locator(".cell.fire-red").count(),
     蓝色保护荧光格数: await page.locator(".cell.shield-blue").count(),
@@ -124,7 +132,13 @@ try {
   await endTurn();
   await endTurn();
   await cellAt(8, 15).click();
-  steps.push(["炮兵行动菜单", await page.locator(".panel .action-button").allTextContents()]);
+  steps.push([
+    "炮兵行动菜单（选中后显示火力区）",
+    {
+      按钮: await page.locator(".panel .action-button").allTextContents(),
+      蓝色火力斜线格数: await page.locator(".cell.fire-blue").count(),
+    },
+  ]);
   await page.locator(".action-button", { hasText: "转向" }).click();
   await page.locator(".action-button", { hasText: "竖" }).click();
   await record("炮兵转向后");
@@ -182,28 +196,46 @@ try {
   await page.locator(".rules-close").click();
   steps.push(["关闭规则弹窗后", { 弹窗数: await page.locator(".rules-overlay").count() }]);
 
-  // 回合开始的黄点：新开一局，红方放一个毒气发生器，回到红方回合时应该有点
+  // R11：范围只在选中时显示；毒气建成当回合不蔓延，且未停住时不能转向
   await page.reload({ waitUntil: "networkidle" });
+  steps.push([
+    "新局未选中任何单位",
+    {
+      火力斜线格数: await page.locator(".cell.fire-red, .cell.fire-blue").count(),
+      预定毒气路径格数: await page.locator(".cell.zone-gas").count(),
+    },
+  ]);
   await page.locator(".palette-item", { hasText: "毒气" }).click();
   await cellAt(2, 2).click();
   await page.locator(".action-button.direction", { hasText: "↓" }).click();
-  steps.push(["放好毒气后（本回合已行动）", { 黄点数: await page.locator(".ready-dot").count() }]);
+  steps.push([
+    "放好毒气当回合",
+    {
+      毒气格数: await page.locator(".cell.gas-filled").count(),
+      预定路径格数: await page.locator(".cell.zone-gas").count(),
+      黄点数: await page.locator(".ready-dot").count(),
+    },
+  ]);
   await endTurn();
   await endTurn();
   steps.push([
-    "红方新回合开始",
+    "红方新回合（毒气开始蔓延）",
     {
+      毒气格数: await page.locator(".cell.gas-filled").count(),
       黄点数: await page.locator(".ready-dot").count(),
-      黄点所在格: await page
-        .locator(".cell:has(.ready-dot)")
-        .first()
-        .evaluate((node) => node.dataset.row + "," + node.dataset.col),
     },
   ]);
   await cellAt(2, 2).click();
-  await page.locator(".action-button", { hasText: "毒气转向" }).click();
-  await page.locator(".action-button.direction", { hasText: "→" }).click();
-  steps.push(["毒气转向后", { 黄点数: await page.locator(".ready-dot").count() }]);
+  const generatorPanel = await page.locator(".panel .action-button").allTextContents();
+  steps.push([
+    "选中毒气发生器（未停住不能转向，但显示预定路径）",
+    {
+      面板按钮: generatorPanel,
+      有转向项: generatorPanel.includes("毒气转向"),
+      预定毒气路径格数: await page.locator(".cell.zone-gas").count(),
+    },
+  ]);
+  await page.locator(".action-button", { hasText: "取消" }).click();
 } catch (error) {
   failed = String(error).slice(0, 400);
 }

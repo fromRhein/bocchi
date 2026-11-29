@@ -42,6 +42,8 @@ export interface Piece {
   gasBlocked?: boolean;
   /** 上一时刻是否处于「能蔓延」状态（用于识别「重新获得补给」的瞬间） */
   gasActive?: boolean;
+  /** 蔓延已经停住（满格 / 撞要塞 / 出界）后的下一个己方回合才为真：此时才允许转向 */
+  gasTurnReady?: boolean;
 }
 
 /** 棋盘格：铁路是地形，可与棋子共存；毒气也是地形层 */

@@ -114,40 +114,50 @@ function gasPathCells(board: GameState["board"], coord: Coord, piece: Piece): Co
   return result;
 }
 
-/** 一方所有炮兵的火力区（只算接了补给、没被毒气瘫痪的炮兵）；红蓝各一套，配色不同 */
-function fireZoneCells(state: GameState, player: Player): Set<string> {
-  const supply = computeSupplyCells(state.board, player);
-  const result = new Set<string>();
-  for (let row = 1; row <= BOARD_ROWS; row++) {
-    for (let col = 1; col <= BOARD_COLS; col++) {
-      const cell = getCell(state.board, row, col);
-      const piece = cell.piece;
-      if (!piece || piece.owner !== player || piece.type !== "artillery") continue;
-      if (isParalyzedByGas(cell)) continue;
-      if (!supply.has(coordKey({ row, col }))) continue;
-      for (const zone of artilleryZoneCells(state.board, { row, col }, piece.orientation)) {
-        result.add(coordKey(zone));
-      }
-    }
-  }
-  return result;
+type ZoneView = { cells: Set<string>; player: Player | null };
+
+const EMPTY_ZONE: ZoneView = { cells: new Set<string>(), player: null };
+
+/**
+ * 当前被「选中」的单位：点棋子打开行动菜单、开炮瞄准、选新朝向都算。
+ * 火力区与毒气预定路径只在选中时显示（R11）。
+ */
+function selectedUnit(state: GameState): { coord: Coord; piece: Piece } | null {
+  const coord = state.menu
+    ? state.menu.coord
+    : state.aiming
+      ? state.aiming
+      : state.turning
+        ? state.turning.coord
+        : null;
+  if (!coord) return null;
+  const piece = getCell(state.board, coord.row, coord.col).piece;
+  if (!piece || piece.owner !== state.currentPlayer) return null;
+  return { coord, piece };
 }
 
-/** 一方所有毒气发生器「还没冒出来」的预定路径（浅绿斜线阴影） */
-function gasZoneCells(state: GameState, player: Player): Set<string> {
-  const supply = computeSupplyCells(state.board, player);
-  const result = new Set<string>();
-  for (let row = 1; row <= BOARD_ROWS; row++) {
-    for (let col = 1; col <= BOARD_COLS; col++) {
-      const cell = getCell(state.board, row, col);
-      const piece = cell.piece;
-      if (!piece || piece.owner !== player || piece.type !== "poison") continue;
-      if (isParalyzedByGas(cell)) continue;
-      if (!supply.has(coordKey({ row, col }))) continue;
-      for (const path of gasPathCells(state.board, { row, col }, piece)) result.add(coordKey(path));
-    }
+/** 选中炮兵的火力区；没选中炮兵时为空（平时不显示） */
+function fireZoneCells(state: GameState): ZoneView {
+  const unit = selectedUnit(state);
+  if (!unit || unit.piece.type !== "artillery") return EMPTY_ZONE;
+  if (isParalyzedByGas(getCell(state.board, unit.coord.row, unit.coord.col))) return EMPTY_ZONE;
+  if (!computeSupplyCells(state.board, unit.piece.owner!).has(coordKey(unit.coord))) return EMPTY_ZONE;
+  const cells = new Set<string>();
+  for (const zone of artilleryZoneCells(state.board, unit.coord, unit.piece.orientation)) {
+    cells.add(coordKey(zone));
   }
-  return result;
+  return { cells, player: unit.piece.owner };
+}
+
+/** 选中毒气发生器「还没冒出来」的预定路径；没选中发生器时为空 */
+function gasZoneCells(state: GameState): ZoneView {
+  const unit = selectedUnit(state);
+  if (!unit || unit.piece.type !== "poison") return EMPTY_ZONE;
+  if (isParalyzedByGas(getCell(state.board, unit.coord.row, unit.coord.col))) return EMPTY_ZONE;
+  if (!computeSupplyCells(state.board, unit.piece.owner!).has(coordKey(unit.coord))) return EMPTY_ZONE;
+  const cells = new Set<string>();
+  for (const path of gasPathCells(state.board, unit.coord, unit.piece)) cells.add(coordKey(path));
+  return { cells, player: unit.piece.owner };
 }
 
 /**
@@ -170,7 +180,8 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
         if (artilleryTargets(state.board, coord, piece.orientation, lit).length > 0) result.add(key);
         continue;
       }
-      if (piece.type === "poison") result.add(key);
+      // 毒气只有「已经停住、本回合可转向」时才值得提醒
+      if (piece.type === "poison" && piece.gasTurnReady) result.add(key);
     }
   }
   return result;
@@ -188,8 +199,8 @@ function cellCenter(coord: Coord): { x: number; y: number } {
  */
 function createSupplyLinks(state: GameState): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
-  // 只有开局双方都没落子时才让虚线流动，之后保持静态
-  svg.setAttribute("class", state.hasPlaced ? "supply-links" : "supply-links animated");
+  // 补给链路始终流动（R11：用户要求任何时候都能看出补给在传导）
+  svg.setAttribute("class", "supply-links animated");
   svg.setAttribute("viewBox", "0 0 " + BOARD_COLS + " " + BOARD_ROWS);
   // 线的两端各缩进一点，让虚线只出现在两枚棋子的空隙里，不会戳进图标内部
   const trim = 0.26;
@@ -230,8 +241,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     coord: Coord,
     highlights: Coord[],
     protection: { red: Set<string>; blue: Set<string> },
-    fire: { red: Set<string>; blue: Set<string> },
-    gas: { red: Set<string>; blue: Set<string> },
+    fire: ZoneView,
+    gas: ZoneView,
     supply: Record<Player, Set<string>>,
     ready: Set<string>,
   ): HTMLElement {
@@ -242,11 +253,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     node.dataset.col = String(coord.col);
 
     // 毒气：预定路径是浅绿斜线，已经冒出来的毒气格是更深的绿斜线（都不铺底色）
-    if (gas.red.has(key) || gas.blue.has(key)) node.classList.add("zone-gas");
+    if (gas.player !== null && gas.cells.has(key)) node.classList.add("zone-gas");
     if (cell.gas) node.classList.add("gas-filled");
     // 炮兵火力区：红方红斜线、蓝方蓝斜线，与要塞保护的淡底色区分开
-    if (fire.red.has(key)) node.classList.add("fire-red");
-    if (fire.blue.has(key)) node.classList.add("fire-blue");
+    if (fire.player !== null && fire.cells.has(key)) node.classList.add("fire-" + fire.player);
     // 要塞保护范围（红蓝各自显示，淡底色）
     if (protection.red.has(key)) node.classList.add("shield-red");
     if (protection.blue.has(key)) node.classList.add("shield-blue");
@@ -491,8 +501,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       red: fortressProtectionCells(state.board, "red", supply.red),
       blue: fortressProtectionCells(state.board, "blue", supply.blue),
     };
-    const fire = { red: fireZoneCells(state, "red"), blue: fireZoneCells(state, "blue") };
-    const gas = { red: gasZoneCells(state, "red"), blue: gasZoneCells(state, "blue") };
+    // R11：只有选中某个单位时才显示它自己的火力区 / 毒气预定路径
+    const fire = fireZoneCells(state);
+    const gas = gasZoneCells(state);
     const ready = readyActionCells(state, supply);
 
     boardEl.innerHTML = "";

@@ -213,6 +213,16 @@ function startTurn(state: GameState, player: Player): void {
   state.selectedPiece = null;
   state.railPlan = [];
   clearSelection(state);
+  // R11：上一回合就已经停住（满 5 格 / 撞要塞 / 出界）的发生器，
+  // 本回合才放开转向；本回合刚停住的要等到下一个己方回合。
+  for (const row of state.board) {
+    for (const cell of row) {
+      const piece = cell.piece;
+      if (piece && piece.owner === player && piece.type === "poison" && piece.gasBlocked) {
+        piece.gasTurnReady = true;
+      }
+    }
+  }
   const logs = spreadGasForPlayer(state.board, player);
   applyAllGasEffects(state.board);
   if (logs.length > 0) emit(state, "gas");
@@ -434,6 +444,12 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   }
   const options = availableOptions(state, coord);
   if (options.length === 0) {
+    // 炮兵 / 毒气发生器即使本回合不能行动也允许「选中」，用来查看它的火力区或预定路径
+    if (piece.type === "artillery" || piece.type === "poison") {
+      state.menu = { coord, options: [] };
+      state.message = "该单位本回合没有可用行动（已显示它的范围）";
+      return;
+    }
     emit(state, "invalid");
     state.message = "这个棋子现在没有可用行动";
     return;
@@ -498,7 +514,8 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
   }
   if (piece.type === "poison") {
     if (isParalyzedByGas(cell)) return [];
-    if (!state.turnUsed) options.push("turnGas");
+    // R11：只有蔓延停住后的下一个己方回合才能转向
+    if (!state.turnUsed && piece.gasTurnReady) options.push("turnGas");
   }
   return options;
 }
@@ -645,7 +662,11 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     if (type === "poison" && value !== "horizontal" && value !== "vertical") {
       pushHistory(state);
       placePiece(state, "poison", coord);
-      getCell(state.board, coord.row, coord.col).piece!.facing = value;
+      const placedGas = getCell(state.board, coord.row, coord.col).piece!;
+      placedGas.facing = value;
+      // R11：建成当回合不蔓延——标记为「已激活」，让 settle 里的 syncGasSupply
+      // 不再触发「首次激活立刻冒一格」，第一格要等下一个己方回合开始。
+      placedGas.gasActive = true;
       useAction(state);
       clearSelection(state);
       state.selectedPiece = null;
@@ -685,6 +706,8 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     // 必须先按 gasCells 逐格清掉盘面上的 gas，再清空数组，否则旧毒气会留在棋盘上。
     dissolveGasOf(state.board, piece);
     piece.gasBlocked = false;
+    // 转向之后要重新从「还没蔓延」开始算，下一次停住才会再次放开转向
+    piece.gasTurnReady = false;
     // 保持「已经激活」状态，避免 settle 里的 syncGasSupply 立刻按新方向补一格
     piece.gasActive = true;
     clearSelection(state);

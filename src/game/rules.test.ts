@@ -475,6 +475,42 @@ describe("胜负与其它", () => {
     expect(gen.gasActive).toBe(true);
   });
 
+it("毒气发生器建成当回合不蔓延，下一己方回合才冒出第一格", () => {
+    const state = createGame();
+    selectPiece(state, "poison");
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseOrientation(state, "right");
+    expect(getCell(state.board, 2, 2).piece?.type).toBe("poison");
+    // 建成当回合：棋盘上没有毒气
+    expect(getCell(state.board, 2, 3).gas).toBeNull();
+    // 换到蓝方再换回来：红方回合开始时才蔓延一格
+    endTurn(state);
+    endTurn(state);
+    expect(getCell(state.board, 2, 3).gas).toBe("red");
+    expect(getCell(state.board, 2, 4).gas).toBeNull();
+  });
+
+  it("毒气停住之前不能转向，停住后的下一个己方回合才放开", () => {
+    const state = createGame();
+    const gen = put(state.board, 2, 2, "poison", "red");
+    gen.facing = "down";
+    gen.gasActive = true;
+    const coord = { row: 2, col: 2 };
+    expect(availableOptions(state, coord)).not.toContain("turnGas");
+
+    // 撞上要塞：本回合只是停住，还不放开转向
+    put(state.board, 3, 2, "fortress", "blue");
+    spreadGasForPlayer(state.board, "red");
+    expect(gen.gasBlocked).toBe(true);
+    expect(availableOptions(state, coord)).not.toContain("turnGas");
+
+    // 下一个己方回合开始（换手两次）→ 才出现转向
+    endTurn(state);
+    endTurn(state);
+    expect(gen.gasTurnReady).toBe(true);
+    expect(availableOptions(state, coord)).toContain("turnGas");
+  });
+
   it("hasPlaced：落子后置真，悔棋后回到假", () => {
     const state = createGame();
     expect(state.hasPlaced).toBe(false);
