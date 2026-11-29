@@ -320,6 +320,54 @@ describe("工兵", () => {
   });
 });
 
+describe("炮兵开炮不占行动（R12）", () => {
+  /** 红方炮兵 (2,2) 横放，蓝方步兵 (2,3) 当靶子 */
+  function redArtilleryState() {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red").orientation = "horizontal";
+    put(state.board, 2, 3, "infantry", "blue");
+    return state;
+  }
+
+  it("开炮不消耗本回合行动，之后还能落子", () => {
+    const state = redArtilleryState();
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "fire");
+    handleCellClick(state, { row: 2, col: 3 });
+    expect(getCell(state.board, 2, 3).piece).toBeNull();
+    expect(state.turnUsed).toBe(false);
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 3, col: 2 });
+    expect(getCell(state.board, 3, 2).piece?.type).toBe("infantry");
+    expect(state.turnUsed).toBe(true);
+  });
+
+  it("同一门炮兵每回合只能开炮一次", () => {
+    const state = redArtilleryState();
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "fire");
+    handleCellClick(state, { row: 2, col: 3 });
+    expect(availableOptions(state, { row: 2, col: 2 })).not.toContain("fire");
+    // 换两轮回到红方，限制解除
+    endTurn(state);
+    endTurn(state);
+    expect(availableOptions(state, { row: 2, col: 2 })).toContain("fire");
+  });
+
+  it("沿铁路移动过的炮兵当回合不能开炮", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red").orientation = "horizontal";
+    put(state.board, 2, 3, "infantry", "blue");
+    getCell(state.board, 2, 2).railway = true;
+    getCell(state.board, 3, 2).railway = true;
+    handleCellClick(state, { row: 2, col: 2 });
+    chooseAction(state, "move");
+    handleCellClick(state, { row: 3, col: 2 });
+    expect(getCell(state.board, 3, 2).piece?.type).toBe("artillery");
+    expect(availableOptions(state, { row: 3, col: 2 })).not.toContain("fire");
+  });
+});
+
 describe("胜负与其它", () => {
   it("大本营两个步兵格都没有己方步兵即判负", () => {
     const board = createInitialBoard();

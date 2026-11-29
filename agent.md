@@ -172,6 +172,13 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - `syncGasSupply`（规则 8）：失去补给或被毒气瘫痪 → `dissolveGasOf` 清掉该发生器所有毒气、`gasActive = false`；重新有补给且 `!gasActive` → `gasActive = true` 并**立刻**蔓延 1 格。
 - 发生器转向（R10 修复）：`chooseOrientation` 里先 `dissolveGasOf(board, piece)` 逐格清盘面，再 `gasBlocked = false`、`gasActive = true`（保持 active，防止随后 `settle → syncGasSupply` 按新方向白送一格）。只清 `gasCells` 数组会把旧毒气留在棋盘上——这是 R10 修掉的 bug。
 
+**炮兵开炮不占行动**（R12）
+- 状态：`GameState.firedArtillery: string[]`（本回合已开炮的炮兵格 `coordKey`）与 `movedArtillery: string[]`（本回合已沿铁路移动过的炮兵落点），开局与每次 `startTurn` 都清空，随快照进悔棋栈。
+- 开炮：`handleCellClick` 命中分支执行 `fireAt` 后把炮位压入 `firedArtillery`，用 `markPlaced` 而不是 `useAction`（`turnUsed` 保持 false）；提示「炮击命中！（开炮不占本回合行动）」。
+- 移动：落点压入 `movedArtillery` 并照旧 `useAction`，因此「移动当回合不能炮击」的原限制保留。
+- `availableOptions` 炮兵分支：`fire` 只看「未开炮 + 未移动」；`turn`/`move` 仍看 `!turnUsed`；`turnUsed` 且菜单在本格（刚移动完）时仍可免费调炮口。
+- 黄点 `readyActionCells`：不再因 `turnUsed` 整体返回空；炮兵按「未开炮 + 未移动 + 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`。
+
 **毒气时序与转向门槛**（R11）
 - 建成当回合不蔓延：放置分支设完 `facing` 后立即 `gasActive = true`，让 `settle → syncGasSupply` 认为「已处于蔓延状态」，不再触发「首次激活白送一格」。真正推进毒气的唯一位置是 `startTurn` 里的 `spreadGasForPlayer`，所以第一格要等到下一个己方回合。
 - 转向门槛：`Piece.gasTurnReady`（R11）表示「上一回合已经停住，本回合允许转向」。`startTurn` 在推进毒气之前先扫己方发生器，`gasBlocked` 已为真 → `gasTurnReady = true`；因此「本回合刚撞要塞 / 刚满 5 格 / 刚出界」只置 `gasBlocked`，要到下一个己方回合才放开转向。`availableOptions` 与 `readyActionCells` 的毒气分支都只看 `gasTurnReady`。
@@ -207,7 +214,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 高亮与状态：`.hint` 可放置、`.target` 炮击目标、`.picked` 已点选、`.piece.paralyzed` 被毒气瘫痪、`.piece.damaged` 要塞掉血（黑 X 线）、`.icon-serial` 要塞编号。
   - 脱离补给 `.piece.cutoff`（R10）：**双方都判**（`!supply[piece.owner].has(key)`），并用颜色区分阵营——红方灰红 `#b98d88`、蓝方灰蓝 `#8e9cc0`、中立灰 `#7d7a74`，不再用 `grayscale` 滤镜。
   - 大本营步兵 `.piece.base::before`：`isInfantryLike` 且坐标 ∈ `baseInfantryCells(owner)` 时加一圈 `2px solid currentColor` 圆角外框，颜色跟随自身阵营。
-  - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件）：`readyActionCells` 算出「己方 + 在补给内 + 未被毒气瘫痪 + `!turnUsed`」的炮兵（还要求 `artilleryTargets` 非空）与毒气发生器（还要求 `gasTurnReady`，即还没到转向期的发生器不亮），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
+  - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 火力区有目标」独立判定（所以本回合建过东西也照样亮），其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
 - 「查看规则」弹窗（R10）：按钮在「悔棋」右侧，内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
@@ -257,6 +264,8 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **毒气建好就冒烟（R11）**：`syncGasSupply` 的逻辑是「有补给且 `!gasActive` → 置真并立刻蔓延 1 格」，放置时若不先把 `gasActive` 设成 true，建成当回合就会被它白送一格；凡是在规则层「新建一个持续型单位」，都要顺手把它设成「已在运行」。
 - **转型门槛缺一个时间标记（R11）**：`gasBlocked` 是「物理上停住」的即时状态，拿它直接当转向条件会让玩家在停住当回合就转向；必须再来一个 `gasTurnReady`，由下一次 `startTurn` 补上，形成「停住 → 下一己方回合才能转」的两段式门禁。
 - **范围提示绑错对象（R11）**：早期的 `fireZoneCells`/`gasZoneCells` 遍历双方所有单位，结果棋盘平时就铺满斜线；这类「辅助显示」必须以选中单位（`selectedUnit`）为唯一输入，否则单位一多画面就糊成一片。
+- **免费行动必须各自计数（R12）**：把开炮从「占动作」改成「不占动作」后，`turnUsed` 不再是开炮的门禁，必须另加 `firedArtillery` 数组按炮位记录，否则一门炮可以无限次开炮（每次 −1 血，几秒拆空棋盘）；同类免费行动（工兵拆除用 `demolitionUsed`）都遵循「免费 = 独立计数」。
+- **改免费同时会松开旧限制（R12）**：原来「炮兵移动当回合不能炮击」是靠 `turnUsed` 顺带成立的，开炮改成免费后这条限制会失效；移动时必须同时写 `movedArtillery` 才能保住它。
 - **`?raw` 导入会被打进 bundle（R10）**：`import rulesText from "../../rules.md?raw"` 让规则书跟着 JS 走（+十几 KB），好处是弹窗与规则书永远同步、线上不用额外请求；改规则书后必须重新 `pnpm build` 才在页面上生效。
 
 ### 3.9 部署与公网访问
@@ -311,5 +320,6 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R8 | 删除静音按钮与 `state.muted`；音频引擎由 `HTMLAudioElement` 改为 WebAudio（`AudioContext` + `decodeAudioData` + 三条母线，失败回退旧通路）；补给连线由「格子边界描边」改为棋子之间的 SVG 链路（`computeSupplyLinks`，两端缩进 0.26 格），加 `supply-flow` 流动动画；31 个单测、构建、无头 Edge（含 `AudioContext.state=running` 与 21 次 source.start 断言）通过 |
 | R7 | 规则书 v6；棋盘改横版 16×10 并重排大本营；补给系统（BFS 逐层外传 + 动态红蓝虚线 + 行动门禁）；工兵升级与拆除铁路/屏障；毒气与补给联动（失补给消散、重连立刻蔓延、转向/移除消散）；全部棋子改 SVG 矢量图标（要塞放大带编号、炮兵横竖同形、毒气箭头随开口旋转）；炮兵红色斜线火力区 + 毒气绿色反向斜线；整盘一屏自适应（4 种窗口尺寸无滚动）；28 个单测、构建与浏览器全流程验证通过 |
 | R9 | 补给链路补「受补给单位」支线（炮兵/毒气发生器从补给单位拉出同色更淡更细的 feed 线，主链路按离大本营步数定向）；长音轨由整段解码改为 `<audio>` 流式 + `MediaElementSource`（配乐起播 10.1s → 0.6s）；新增 `scripts/audio-probe.mjs`（AnalyserNode 取 RMS / 大小文件对照 / 虚线位移）与 `scripts/serve-dist.mjs`（免 Host 校验、支持 Range 的静态服务器）；33 个单测、构建、无头 Edge 全流程通过 |
+| R12 | 炮兵开炮改为不占本回合行动（每门炮兵每回合限 1 次）：新增 `GameState.firedArtillery` / `movedArtillery`，开炮走 `markPlaced` 而非 `useAction`，移动过的炮兵当回合仍不能开炮；可行动黄点的炮兵分支改为独立于 `turnUsed`；41 个单测、构建与无头 Edge 全流程通过 |
 | R11 | 补给链路恢复恒定流动且主干加粗到 0.09 格（支线仍 0.026）；毒气发生器建成当回合不蔓延、下一己方回合才冒第一格；转向改为「停住后的下一个己方回合」（新增 `Piece.gasTurnReady`，`gasBlocked` 只记物理停住）；炮兵火力区与毒气预定路径只在选中该单位时显示（`selectedUnit` + `ZoneView`），可行动黄点的毒气分支同步收紧；38 个单测、构建与无头 Edge 全流程通过 |
 | R10 | 毒气改为纯绿色斜线阴影（去掉绿底）；补给链路只在开局未落子时流动、周期修正为 0.28 消除回跳，明暗只区分主干/支线，feed 支线只连最近补给单位；炮兵火力区按阵营红/蓝斜线并与要塞保护淡底色区分；毒气转向先 dissolveGasOf 清盘面；失补给单位分阵营灰显（灰红/灰蓝）；大本营步兵加同色外框；可行动炮兵/毒气加黄点；悔棋旁「查看规则」弹窗（rules.md?raw 内联 + 极简 Markdown 渲染）；rules.md 重写为只含实质规则的 13 节；iOS Safari 音频兜底（webkitAudioContext / kickOutput / touchend / pageshow / playsinline）；36 个单测、构建与无头 Edge 全流程通过 |

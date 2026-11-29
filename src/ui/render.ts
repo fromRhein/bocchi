@@ -166,7 +166,7 @@ function gasZoneCells(state: GameState): ZoneView {
  */
 function readyActionCells(state: GameState, supply: Record<Player, Set<string>>): Set<string> {
   const result = new Set<string>();
-  if (state.winner || state.turnUsed) return result;
+  if (state.winner) return result;
   const lit = supply[state.currentPlayer];
   for (let row = 1; row <= BOARD_ROWS; row++) {
     for (let col = 1; col <= BOARD_COLS; col++) {
@@ -177,9 +177,13 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
       const key = coordKey(coord);
       if (!lit.has(key) || isParalyzedByGas(cell)) continue;
       if (piece.type === "artillery") {
+        // R12：开炮不占行动，所以即使本回合已经建造/行动过，只要这门炮还没开过炮就提醒
+        if (state.firedArtillery.includes(key) || state.movedArtillery.includes(key)) continue;
         if (artilleryTargets(state.board, coord, piece.orientation, lit).length > 0) result.add(key);
         continue;
       }
+      // 其余单位都要用掉本回合唯一的行动才能动，行动用掉后不再提示
+      if (state.turnUsed) continue;
       // 毒气只有「已经停住、本回合可转向」时才值得提醒
       if (piece.type === "poison" && piece.gasTurnReady) result.add(key);
     }

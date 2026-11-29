@@ -62,6 +62,10 @@ export interface GameState {
   turnUsed: boolean;
   /** 本回合工兵是否已经拆过一次（拆除不占行动，但每回合一次） */
   demolitionUsed: boolean;
+  /** 本回合已经开过炮的炮兵格（开炮不占行动，但每门每回合一次） */
+  firedArtillery: string[];
+  /** 本回合已经沿铁路移动过的炮兵落点（移动当回合不能开炮） */
+  movedArtillery: string[];
   /** 候选栏选中的项目（建造模式，铁路也在其中） */
   selectedPiece: BuildChoice | null;
   /** 本回合已点选的铁路格（1..3，进入下一回合时结算） */
@@ -132,6 +136,8 @@ export function createGame(): GameState {
     currentPlayer: "red",
     turnUsed: false,
     demolitionUsed: false,
+    firedArtillery: [],
+    movedArtillery: [],
     selectedPiece: null,
     railPlan: [],
     menu: null,
@@ -210,6 +216,9 @@ function startTurn(state: GameState, player: Player): void {
   state.currentPlayer = player;
   state.turnUsed = false;
   state.demolitionUsed = false;
+  // R12：开炮是每回合一次的免费行动，换手即复位
+  state.firedArtillery = [];
+  state.movedArtillery = [];
   state.selectedPiece = null;
   state.railPlan = [];
   clearSelection(state);
@@ -344,11 +353,13 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     if (targets.some((cell) => sameCoord(cell, coord))) {
       pushHistory(state);
       fireAt(state.board, coord);
+      // R12：开炮不占本回合行动，但同一门炮兵每回合只能开一炮
+      state.firedArtillery.push(coordKey(from));
+      markPlaced(state);
       clearSelection(state);
-      useAction(state);
       settle(state);
       emit(state, "fire");
-      if (!state.winner) state.message = "炮击命中！请点「进入下一回合」";
+      if (!state.winner) state.message = "炮击命中！（开炮不占本回合行动）";
     } else {
       clearSelection(state);
       emit(state, "invalid");
@@ -367,6 +378,8 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       const piece = cell.piece!;
       cell.piece = null;
       getCell(state.board, coord.row, coord.col).piece = piece;
+      // R12：移动仍占本回合动作，且这一门炮兵当回合不能再开炮
+      state.movedArtillery.push(coordKey(coord));
       useAction(state);
       settle(state);
       state.moving = null;
@@ -503,8 +516,12 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
   }
   if (piece.type === "artillery") {
     if (isParalyzedByGas(cell)) return [];
-    if (!state.turnUsed) {
+    const key = coordKey(coord);
+    // R12：开炮不占行动，但每门炮兵每回合只能开一炮；移动过的炮兵当回合不能开炮
+    if (!state.firedArtillery.includes(key) && !state.movedArtillery.includes(key)) {
       options.push("fire");
+    }
+    if (!state.turnUsed) {
       options.push("turn");
       if (cell.railway) options.push("move");
     } else if (state.menu && state.menu.coord.row === coord.row && state.menu.coord.col === coord.col) {
