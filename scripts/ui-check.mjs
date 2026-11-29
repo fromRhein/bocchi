@@ -236,6 +236,41 @@ try {
     },
   ]);
   await page.locator(".action-button", { hasText: "取消" }).click();
+
+  // R12：炮兵开炮不占本回合行动（每门每回合一次），开完炮同回合还能落子
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".palette-item", { hasText: "炮兵" }).click();
+  await cellAt(2, 2).click();
+  await page.locator(".action-button", { hasText: "横" }).click();
+  // 建造用掉了本回合行动：换手一圈回到红方，才验证「开炮免费」
+  await endTurn();
+  await endTurn();
+  const readyBeforeFire = await page.locator(".ready-dot").count();
+  await cellAt(2, 2).click();
+  const firePanel = await page.locator(".panel .action-button").allTextContents();
+  await page.locator(".action-button", { hasText: "开炮" }).click();
+  await cellAt(2, 1).click();
+  steps.push([
+    "炮兵开炮后（开炮不占行动）",
+    {
+      菜单含开炮: firePanel.includes("开炮"),
+      开炮前黄点数: readyBeforeFire,
+      大本营步兵数: await page.locator(".piece.base").count(),
+      消息: await page.locator(".message").innerText(),
+      黄点数: await page.locator(".ready-dot").count(),
+    },
+  ]);
+  await page.locator(".palette-item", { hasText: "步兵" }).click();
+  await cellAt(3, 2).click();
+  steps.push([
+    "开炮同回合仍可落子",
+    {
+      消息: await page.locator(".message").innerText(),
+      格子有棋子: (await cellAt(3, 2).locator(".piece").count()) > 0,
+    },
+  ]);
+  await cellAt(2, 2).click();
+  steps.push(["炮击后同一门炮兵本回合菜单", await page.locator(".panel .action-button").allTextContents()]);
 } catch (error) {
   failed = String(error).slice(0, 400);
 }
