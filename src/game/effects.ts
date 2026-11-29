@@ -52,9 +52,15 @@ export function removePieceAt(board: Board, coord: Coord): void {
   clearPieceAt(board, coord);
 }
 
-/** 炮兵两个 3x3 火力区：沿两个开口方向、从紧邻那格起算的 3 宽 x 3 深 */
-export function artilleryZoneCells(_board: Board, coord: Coord, orientation: Piece["orientation"]): Coord[] {
+/**
+ * 炮兵两个 3x3 火力区：沿两个开口方向、从紧邻那格起算的 3 宽 x 3 深。
+ * 某个开口方向的正前方一格被屏障堵住时，这个方向整块火力区关闭（R13）。
+ */
+export function artilleryZoneCells(board: Board, coord: Coord, orientation: Piece["orientation"]): Coord[] {
   const result: Coord[] = [];
+  // 正前方一格有没有屏障（屏障恒为中立，不分敌我）
+  const blockedByBarrier = (dr: number, dc: number): boolean =>
+    pieceAt(board, { row: coord.row + dr, col: coord.col + dc })?.type === "barrier";
   const pushZone = (startRow: number, startCol: number, dr: number, dc: number) => {
     for (let depth = 0; depth < 3; depth++) {
       for (let width = -1; width <= 1; width++) {
@@ -66,11 +72,11 @@ export function artilleryZoneCells(_board: Board, coord: Coord, orientation: Pie
     }
   };
   if (orientation === "horizontal") {
-    pushZone(coord.row, coord.col + 1, 0, 1);
-    pushZone(coord.row, coord.col - 1, 0, -1);
+    if (!blockedByBarrier(0, 1)) pushZone(coord.row, coord.col + 1, 0, 1);
+    if (!blockedByBarrier(0, -1)) pushZone(coord.row, coord.col - 1, 0, -1);
   } else {
-    pushZone(coord.row + 1, coord.col, 1, 0);
-    pushZone(coord.row - 1, coord.col, -1, 0);
+    if (!blockedByBarrier(1, 0)) pushZone(coord.row + 1, coord.col, 1, 0);
+    if (!blockedByBarrier(-1, 0)) pushZone(coord.row - 1, coord.col, -1, 0);
   }
   return result;
 }

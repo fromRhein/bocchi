@@ -179,6 +179,11 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - `availableOptions` 炮兵分支：`fire` 只看「未开炮 + 未移动」；`turn`/`move` 仍看 `!turnUsed`；`turnUsed` 且菜单在本格（刚移动完）时仍可免费调炮口。
 - 黄点 `readyActionCells`：不再因 `turnUsed` 整体返回空；炮兵按「未开炮 + 未移动 + 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`。
 
+**炮兵射击受阻（R13）**
+- `artilleryZoneCells(board, coord, orientation)` 逐开口判定：该方向正前方一格（距离 1 的中央格）有 `barrier` 时，这一侧的 3×3 整块不生成；另一开口不受影响。
+- 因为 `artilleryTargets`、渲染 `fireZoneCells`、黄点 `readyActionCells` 全部走这一个函数，火力区斜线、可选目标、「开炮」按钮、黄点会自动一起失效/恢复，没有第二处需要同步。
+- 屏障是中立棋子，归属不影响判定；屏障被炮击（1 血）、爆炸或工兵拆除移除后，同一回合立即恢复攻击。
+
 **毒气时序与转向门槛**（R11）
 - 建成当回合不蔓延：放置分支设完 `facing` 后立即 `gasActive = true`，让 `settle → syncGasSupply` 认为「已处于蔓延状态」，不再触发「首次激活白送一格」。真正推进毒气的唯一位置是 `startTurn` 里的 `spreadGasForPlayer`，所以第一格要等到下一个己方回合。
 - 转向门槛：`Piece.gasTurnReady`（R11）表示「上一回合已经停住，本回合允许转向」。`startTurn` 在推进毒气之前先扫己方发生器，`gasBlocked` 已为真 → `gasTurnReady = true`；因此「本回合刚撞要塞 / 刚满 5 格 / 刚出界」只置 `gasBlocked`，要到下一个己方回合才放开转向。`availableOptions` 与 `readyActionCells` 的毒气分支都只看 `gasTurnReady`。
@@ -201,7 +206,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 棋子一律 SVG 矢量（`src/ui/icons.ts`，viewBox `0 0 100 100`）：步兵空心圆、工兵圆 + 铲子、屏障 X、要塞实心方块 + 居中编号、炮兵两条平行线（横竖同一图形，只换坐标）、毒气 V 形箭头按 `DIRECTION_ANGLE` 旋转（`up = 0` 时箭头朝上）、铁路横线 + 中点。棋盘与候选栏共用 `createPieceIcon` / `createPaletteIcon`，不再用字符。
 - 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}`；四周都没有铁路时补左右两段横轨，避免只剩一个点看不出是铁路；棋子叠在铁路之上，铁路格本身不设底色。
 - 斜线阴影用两个伪元素分层（R10）：`.cell::before` 画炮兵火力区（45°）、`.cell::after` 画毒气（-45°），都 `inset:0; z-index:0; pointer-events:none`，这样能与 `.shield-*` 底色、`.hint`/`.target` 高亮叠加而不用写组合规则。
-  - 火力：`.fire-red::before` 红斜线 `rgba(192,57,43,.45)`、`.fire-blue::before` 蓝斜线 `rgba(44,95,208,.45)`，双方各自的炮兵按自己的颜色标。
+  - 火力：`.fire-red::before` 红斜线 `rgba(192,57,43,.45)`、`.fire-blue::before` 蓝斜线 `rgba(44,95,208,.45)`，双方各自的炮兵按自己的颜色标；某开口正前方有屏障时该侧整块不画（数据直接来自 `artilleryZoneCells`，R13）。
   - 毒气：`.zone-gas::after` 浅绿斜线 `.28`（还没冒出来的预定路径）、`.gas-filled::after` 深绿斜线 `.5` 且更密（已有毒气）；**不再有绿色底色填充**（R10 去掉 `.gas` 覆盖层）。
   - 要塞保护仍是淡底色（`.14`，无斜线），靠「有没有斜线 + 色度」与火力区区分。
   - 范围只在选中时显示（R11）：`selectedUnit(state)` 依次取 `state.menu.coord` / `state.aiming` / `state.turning.coord`（棋子必须属于当前玩家），`fireZoneCells` / `gasZoneCells` 只算这一个单位，返回 `ZoneView = { cells, player }`；平时棋盘没有任何斜线，点开菜单 / 瞄准 / 选方向时才出现。
@@ -266,6 +271,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **范围提示绑错对象（R11）**：早期的 `fireZoneCells`/`gasZoneCells` 遍历双方所有单位，结果棋盘平时就铺满斜线；这类「辅助显示」必须以选中单位（`selectedUnit`）为唯一输入，否则单位一多画面就糊成一片。
 - **免费行动必须各自计数（R12）**：把开炮从「占动作」改成「不占动作」后，`turnUsed` 不再是开炮的门禁，必须另加 `firedArtillery` 数组按炮位记录，否则一门炮可以无限次开炮（每次 −1 血，几秒拆空棋盘）；同类免费行动（工兵拆除用 `demolitionUsed`）都遵循「免费 = 独立计数」。
 - **改免费同时会松开旧限制（R12）**：原来「炮兵移动当回合不能炮击」是靠 `turnUsed` 顺带成立的，开炮改成免费后这条限制会失效；移动时必须同时写 `movedArtillery` 才能保住它。
+- **几何判定要共用同一个函数（R13）**：屏障封锁开口只改 `artilleryZoneCells` 一处，火力区斜线、可选目标、开炮按钮、黄点就全跟着变；如果渲染层另写一份射程计算，就会出现「斜线画着但打不到」的错位。
 - **`?raw` 导入会被打进 bundle（R10）**：`import rulesText from "../../rules.md?raw"` 让规则书跟着 JS 走（+十几 KB），好处是弹窗与规则书永远同步、线上不用额外请求；改规则书后必须重新 `pnpm build` 才在页面上生效。
 
 ### 3.9 部署与公网访问
@@ -322,4 +328,5 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R9 | 补给链路补「受补给单位」支线（炮兵/毒气发生器从补给单位拉出同色更淡更细的 feed 线，主链路按离大本营步数定向）；长音轨由整段解码改为 `<audio>` 流式 + `MediaElementSource`（配乐起播 10.1s → 0.6s）；新增 `scripts/audio-probe.mjs`（AnalyserNode 取 RMS / 大小文件对照 / 虚线位移）与 `scripts/serve-dist.mjs`（免 Host 校验、支持 Range 的静态服务器）；33 个单测、构建、无头 Edge 全流程通过 |
 | R12 | 炮兵开炮改为不占本回合行动（每门炮兵每回合限 1 次）：新增 `GameState.firedArtillery` / `movedArtillery`，开炮走 `markPlaced` 而非 `useAction`，移动过的炮兵当回合仍不能开炮；可行动黄点的炮兵分支改为独立于 `turnUsed`；41 个单测、构建与无头 Edge 全流程通过 |
 | R11 | 补给链路恢复恒定流动且主干加粗到 0.09 格（支线仍 0.026）；毒气发生器建成当回合不蔓延、下一己方回合才冒第一格；转向改为「停住后的下一个己方回合」（新增 `Piece.gasTurnReady`，`gasBlocked` 只记物理停住）；炮兵火力区与毒气预定路径只在选中该单位时显示（`selectedUnit` + `ZoneView`），可行动黄点的毒气分支同步收紧；38 个单测、构建与无头 Edge 全流程通过 |
+| R13 | 炮兵开口方向的正前方一格有屏障时该方向整块 3×3 火力区关闭（屏障移除即恢复）：判定放进 `artilleryZoneCells`，`artilleryTargets` / 火力区渲染 / 黄点自动一致；44 个单测、构建与无头 Edge 全流程通过 |
 | R10 | 毒气改为纯绿色斜线阴影（去掉绿底）；补给链路只在开局未落子时流动、周期修正为 0.28 消除回跳，明暗只区分主干/支线，feed 支线只连最近补给单位；炮兵火力区按阵营红/蓝斜线并与要塞保护淡底色区分；毒气转向先 dissolveGasOf 清盘面；失补给单位分阵营灰显（灰红/灰蓝）；大本营步兵加同色外框；可行动炮兵/毒气加黄点；悔棋旁「查看规则」弹窗（rules.md?raw 内联 + 极简 Markdown 渲染）；rules.md 重写为只含实质规则的 13 节；iOS Safari 音频兜底（webkitAudioContext / kickOutput / touchend / pageshow / playsinline）；36 个单测、构建与无头 Edge 全流程通过 |

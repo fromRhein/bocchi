@@ -19,6 +19,7 @@ import {
 } from "./rules";
 import {
   artilleryTargets,
+  artilleryZoneCells,
   bombAt,
   checkVictory,
   expandFortressAt,
@@ -189,6 +190,42 @@ describe("炮兵与要塞", () => {
     expect(targets.length).toBe(0);
     put(board, 4, 9, "infantry", "blue");
     expect(artilleryTargets(board, { row: 5, col: 8 }, "horizontal").length).toBe(1);
+  });
+
+  it("开口正前方一格有屏障时该方向打不出去，屏障摧毁后恢复（R13）", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 5, "artillery", "red").orientation = "horizontal";
+    put(board, 5, 6, "barrier", null); // 右开口正前方一格
+    put(board, 5, 4, "infantry", "blue"); // 左开口正前方的目标
+    put(board, 6, 7, "infantry", "blue"); // 右侧纵深里的目标，被屏障挡住
+    const targets = artilleryTargets(board, { row: 5, col: 5 }, "horizontal");
+    expect(targets.some((c) => c.row === 5 && c.col === 4)).toBe(true);
+    expect(targets.some((c) => c.row === 6 && c.col === 7)).toBe(false);
+    // 右侧整片火力区都不出现
+    expect(artilleryZoneCells(board, { row: 5, col: 5 }, "horizontal").some((c) => c.col >= 6)).toBe(false);
+    // 屏障被摧毁后同一回合立刻恢复
+    fireAt(board, { row: 5, col: 6 });
+    const after = artilleryTargets(board, { row: 5, col: 5 }, "horizontal");
+    expect(after.some((c) => c.row === 6 && c.col === 7)).toBe(true);
+  });
+
+  it("屏障在火力区其他格子时不封锁开口（R13）", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 5, "artillery", "red").orientation = "horizontal";
+    put(board, 6, 6, "barrier", null); // 右开口的前左格，不在正前方
+    put(board, 6, 7, "infantry", "blue");
+    expect(artilleryZoneCells(board, { row: 5, col: 5 }, "horizontal").some((c) => c.row === 6 && c.col === 7)).toBe(true);
+  });
+
+  it("垂直朝向时只有被屏障堵住的那个开口失效（R13）", () => {
+    const board = createEmptyBoard();
+    put(board, 5, 5, "artillery", "red").orientation = "vertical";
+    put(board, 6, 5, "barrier", null); // 下开口正前方
+    put(board, 3, 5, "infantry", "blue");
+    put(board, 7, 5, "infantry", "blue");
+    const targets = artilleryTargets(board, { row: 5, col: 5 }, "vertical");
+    expect(targets.some((c) => c.row === 3 && c.col === 5)).toBe(true);
+    expect(targets.some((c) => c.row === 7 && c.col === 5)).toBe(false);
   });
 
   it("要塞保护接壤单位，但后来的要塞才能挡先前的要塞", () => {
