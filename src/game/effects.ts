@@ -35,6 +35,19 @@ export function dissolveGasOf(board: Board, piece: Piece): void {
     const target = getCell(board, cell.row, cell.col);
     if (target.gas === piece.owner) target.gas = null;
   }
+  // 别的发生器（己方或敌方）也蔓延到了同一格时，那一格的毒气不能跟着这个发生器一起消失
+  const removed = new Set((piece.gasCells ?? []).map(coordKey));
+  if (removed.size > 0) {
+    forEachCell(board, (cell) => {
+      const other = cell.piece;
+      if (!other || other === piece || other.type !== "poison" || other.owner === null) return;
+      for (const gasCell of other.gasCells ?? []) {
+        if (!removed.has(coordKey(gasCell))) continue;
+        const target = getCell(board, gasCell.row, gasCell.col);
+        if (target.gas === null) target.gas = other.owner;
+      }
+    });
+  }
   // 旧方向的毒气已经全部清掉，当前方向的蔓延进度也一并归零；
   // 之后如果重新接上补给，会从发生器重新开始。
   piece.gasCells = [];
@@ -115,24 +128,29 @@ export function isProtectedFromArtillery(
   return false;
 }
 
-/** 炮兵可以炮击的目标：火力区内、有棋子、且没有被要塞保护 */
+/**
+ * 炮兵可以炮击的目标：火力区内、有棋子、且没有被要塞保护。
+ * 要塞保护看的是「被打的一方」的补给（要塞自身要在其阵营补给内），
+ * 所以可选的 supplyByOwner 按阵营传入已算好的补给；缺失的阵营现场计算。
+ */
 export function artilleryTargets(
   board: Board,
   coord: Coord,
   orientation: Piece["orientation"],
-  supply?: Set<string>,
+  supplyByOwner?: Partial<Record<Player, Set<string>>>,
 ): Coord[] {
   const cells = artilleryZoneCells(board, coord, orientation);
-  const owner = pieceAt(board, coord)?.owner ?? null;
-  const lit = supply ?? (owner ? supplyOf(board, owner) : undefined);
+  const known: Partial<Record<Player, Set<string>>> = { ...supplyByOwner };
+  const litOf = (owner: Player): Set<string> => (known[owner] ??= supplyOf(board, owner));
   const seen = new Set<string>();
   const result: Coord[] = [];
   for (const cell of cells) {
     const key = coordKey(cell);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (!pieceAt(board, cell)) continue;
-    if (isProtectedFromArtillery(board, cell, lit)) continue;
+    const target = pieceAt(board, cell);
+    if (!target) continue;
+    if (target.owner !== null && isProtectedFromArtillery(board, cell, litOf(target.owner))) continue;
     result.push(cell);
   }
   return result;

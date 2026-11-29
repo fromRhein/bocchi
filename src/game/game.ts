@@ -21,13 +21,13 @@ import {
   countPieces,
   getPlaceableCells,
   getRailwayNextCells,
+  makeRuleCache,
   sapperBarrierTargets,
   sapperRailTargets,
-  supplyOf,
 } from "./rules";
 import { computeSupplyCells } from "./supply";
 import type { SoundId } from "../audio/engine";
-import type { Board, BuildChoice, Coord, Direction8, Orientation, PieceType, Player } from "./types";
+import type { Board, BuildChoice, Coord, Direction8, Orientation, Piece, PieceType, Player } from "./types";
 
 /** 棋子身上可以执行的行动 */
 export type ActionKind =
@@ -420,7 +420,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
 
   // 3) 建造模式
   if (state.selectedPiece) {
-    const supply = supplyOf(state.board, state.currentPlayer);
+    const ruleCache = makeRuleCache(state.board, state.currentPlayer);
     if (state.selectedPiece === "railway") {
       const nextCells = getRailwayNextCells(state.board, state.currentPlayer, state.railPlan);
       const already = state.railPlan.some((cell) => sameCoord(cell, coord));
@@ -441,7 +441,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       return;
     }
     const type = state.selectedPiece;
-    if (!canPlacePiece(state.board, state.currentPlayer, type, coord, supply)) {
+    if (!canPlacePiece(state.board, state.currentPlayer, type, coord, ruleCache)) {
       emit(state, "invalid");
       state.message = "该格不能放置" + pieceName(type);
       return;
@@ -833,3 +833,90 @@ export function refreshAfterExternalChange(state: GameState): void {
   applyAllGasEffects(state.board);
   refreshVictory(state);
 }
+
+/** 搜索/推演用的一次性上下文：两方补给 + 棋子计数，避免每个候选都重算 BFS 与全盘扫描 */
+export interface EvalContext {
+  redSupply: Set<string>;
+  blueSupply: Set<string>;
+  redPieces: Record<PieceType, number>;
+  bluePieces: Record<PieceType, number>;
+}
+
+/** 预计算评估所需的上下文（两遍 BFS + 一次全盘计数） */
+export function makeEvalContext(state: GameState): EvalContext {
+  const redPieces: Record<PieceType, number> = {
+    infantry: 0,
+    sapper: 0,
+    barrier: 0,
+    fortress: 0,
+    artillery: 0,
+    poison: 0,
+  };
+  const bluePieces = { ...redPieces };
+  for (const row of state.board) {
+    for (const cell of row) {
+      const piece = cell.piece;
+      if (!piece || piece.owner === null) continue;
+      if (piece.owner === "red") redPieces[piece.type] += 1;
+      else bluePieces[piece.type] += 1;
+    }
+  }
+  return {
+    redSupply: computeSupplyCells(state.board, "red"),
+    blueSupply: computeSupplyCells(state.board, "blue"),
+    redPieces,
+    bluePieces,
+  };
+}
+
+/** 单个棋子的深拷贝（gasCells / gasPath 是坐标数组，必须独立复制） */
+function clonePiece(piece: Piece | null): Piece | null {
+  if (!piece) return null;
+  const copy: Piece = { ...piece };
+  if (piece.gasCells) copy.gasCells = piece.gasCells.map((coord: Coord) => ({ ...coord }));
+  if (piece.gasPath) copy.gasPath = piece.gasPath.map((coord: Coord) => ({ ...coord }));
+  return copy;
+}
+
+/** 棋盘的深拷贝：引擎会原地改 cell，推演必须拿到完全独立的棋盘 */
+export function cloneBoard(board: Board): Board {
+  return board.map((row) => row.map((cell) => ({ ...cell, piece: clonePiece(cell.piece) })));
+}
+
+/** 深拷贝局面：不带走历史栈与音效队列 */
+export function fastCloneState(state: GameState): GameState {
+  return {
+    ...state,
+    board: cloneBoard(state.board),
+    firedArtillery: state.firedArtillery.slice(),
+    movedArtillery: state.movedArtillery.slice(),
+    deployedArtillery: state.deployedArtillery.slice(),
+    railPlan: state.railPlan.map((coord: Coord) => ({ ...coord })),
+    serials: { ...state.serials },
+    history: [],
+    events: [],
+  };
+}
+
+/** 棋盘指纹：用来判断一步操作是否真的改变了局面（比 JSON.stringify 快一个数量级） */
+export function boardFingerprint(board: Board): string {
+  let text = "";
+  for (const row of board) {
+    for (const cell of row) {
+      const piece = cell.piece;
+      text +=
+        (cell.railway ? "R" : "-") +
+        (cell.gas === "red" ? "g" : cell.gas === "blue" ? "G" : ".") +
+        (piece === null
+          ? "_"
+          : piece.type.slice(0, 2) +
+            (piece.owner === "red" ? "r" : piece.owner === "blue" ? "b" : "n") +
+            piece.hp +
+            (piece.serial ?? "") +
+            (piece.orientation ?? "") +
+            (piece.gasActive ? "a" : ""));
+    }
+  }
+  return text;
+}
+

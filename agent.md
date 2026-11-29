@@ -19,7 +19,11 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
+（R17 已完成并归档到 3.12。下一轮开始时在这里写详细策略。）
+
+**待用户裁决（R17 审查发现，未改动）**
+1. 补给门禁范围：rules.md §4 列举「放置、要塞保护、展开、开炮、毒气蔓延与转向」受补给限制，代码对所有菜单行动（爆炸、升级、炮兵移动、工兵拆除）一律要求补给。
+2. 铁路铺设的补给门禁：只有首格由 `getRailwayFirstCells` 按步兵接壤过滤，`canPlaceRailway` 本身不查补给。
 
 
 ## 三、项目综合算法实现说明
@@ -363,6 +367,13 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
 - **长音轨流式播放（R9）**：`theme.ogg`（8.7MB / 1000 秒）与 `open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `musicGain` / `ambientGain`，元素 `loop = true`、`preload = "auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
 
+### 3.12 R17：架构优化 + AI 重写 + 规则审查
+
+- **性能**：`rules.ts` 引入 `RuleCache{supply,counts,railReach,infantryAdjacent}` 供建造/铁路判定复用；`getRailwayNextCells` 只在「已选格 4 邻 ∪ 己方步兵 8 邻」里找候选；`game.ts` 新增 `makeEvalContext` / `fastCloneState`（深拷贝 board，替代 JSON 序列化）/ `boardFingerprint`。`enumerateCandidates` 16.4ms → ~5ms。
+- **AI 结构**：`moves.ts`（`enumerateCandidates` 根节点全量；`enumerateForSearch` 搜索采样）→ `rank.ts`（`moveRank` 不执行的廉价着法排序）→ `threats.ts`（`attackThreats`：bomb / shell / expandWin / expandHit / gas；`baseAlive`）→ `evaluate.ts`（旧项 + 威胁差：bomb 90、shell 70、expandWin 400、expandHit 45、gas 12、baseAlive 80、tempo 1.5）→ `search.ts`（迭代加深 2→滑块值 + alpha-beta + 1800ms/30000 节点上限；粗排后只执行前 K 个；束宽随滑块放大：根 20+4w 执行 / 10+2w 递归，内层 8+2w / 4+w，w=clamp(深度−2,0,3)；结束回合在根节点单独评估；层耗时×5 超剩余预算即收工）。`bot.ts` 1 层贪心保留作 depth≤1 与兜底，未用机制 +18 不变。
+- **战术探针** `src/ai/tactics.test.ts`：一步爆炸获胜、一步要塞展开获胜，贪心与 depth3 都必须找到。
+- **bug 修复（不改规则条文）**：① `artilleryTargets` 曾把开炮方补给传给 `isProtectedFromArtillery`，要塞保护按错误阵营判定；改为按目标阵营取补给（参数改为 `supplyByOwner`）。② `dissolveGasOf` 曾把与其他发生器重叠的毒气格一并清空；改为回填其他发生器的毒气。各加回归单测。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -386,3 +397,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 | R14 | 人机对决：开局抽签随机先后手、结束后「再来一局」；机器人回合人类输入灰化锁定、红点表示鼠标、每次点击前 3 秒；新增 `src/ai/`（15 种机制枚举、1 层贪心 + 未用机制 +18 覆盖奖励、推演与点击序列等价）、19 个机器人单测；修复 `selectPiece` 在拆除后拒绝选子的旧限制；63 个单测、构建、无头 Edge 四场景（含默认首步延迟 3243ms）通过 |
 | R15 | 抽签前「超前搜索」滑块（2~5 步，默认 3）；新增 `src/ai/plan.ts` 进攻计划（向敌方大本营推进 / 炮口覆盖 / 毒气路径 / 铁路推进，按敌我差值计入所有深度）与 `src/ai/search.ts`（先 2 层保底再直搜目标层、alpha-beta、根束宽 5/深层 2、1800ms 预算、`searchStats`）；`__bocchi.getSearchStats()` 暴露完成深度；69 个单测（含 6 个搜索/计划用例）、构建、本地与公网无头 Edge 通过（默认首步延迟 3627ms、5 层搜索 169ms/40 节点） |
 | R16 | 毒气转向保留旧方向毒气（`gasPath` 独立 5 格预算，`gasCells` 只存全部存量）；再次点同一候选退出部署、部署中点己方棋子先取消再开菜单；新增 `GameState.deployedArtillery`，新炮兵下一己方回合才能开炮；炮兵在铁路上或紧邻己方铁路时可沿连通铁路移动（可跨己方、敌方阻断），移动与开炮互斥；补给线改 `requestAnimationFrame` 逐帧推进（周期 0.28、约 0.42 格/秒，不受 reduced-motion 影响）；抽签卡加「本地双人」模式（无机器人、无灰化/红点/延迟）；机器人默认点击延迟 3000 → 1000ms；工兵图标重绘为圆圈 + 斜置铲子；74 个单测、构建、本地与公网无头 Edge 五场景通过（默认首步延迟约 1.85s） |
+| R17 | 架构：RuleCache、快速克隆与局面指纹，候选枚举提速约 3 倍；AI 重写：大本营威胁评估 + 廉价着法排序 + 迭代加深 alpha-beta + 束宽随滑块放大；修复要塞保护补给阵营错用、重叠毒气被误清两处 bug；新增战术探针；78 个单测通过 |

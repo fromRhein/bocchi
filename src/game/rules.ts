@@ -6,7 +6,6 @@ import {
   isOwnRailway,
   neighbors4,
   neighbors8,
-  sameCoord,
 } from "./board";
 import { computeSupplyCells } from "./supply";
 import type { Board, Cell, Coord, Direction8, PieceType, Player } from "./types";
@@ -35,6 +34,74 @@ export function countPieces(board: Board, player: Player, type: PieceType): numb
 /** 取补给集合（没传就现算，供单测与渲染调用） */
 export function supplyOf(board: Board, player: Player): Set<string> {
   return computeSupplyCells(board, player);
+}
+
+/**
+ * 建造判定的一次性上下文：补给集合、己方棋子计数、铁路可达格。
+ * getPlaceableCells 要为 6 种棋子跑 160 格，每次重算 BFS/全盘计数会慢一个量级，
+ * 所以把「与目标格无关」的东西一次性算好再复用。
+ */
+export interface RuleCache {
+  supply: Set<string>;
+  counts: Record<PieceType, number>;
+  /** 己方步兵站铁路时沿铁路连通可到的格（懒计算） */
+  railReach: Set<string> | null;
+  /** 8 邻域内有己方步兵系单位的格（懒计算，铁路选址用） */
+  infantryAdjacent: Set<string> | null;
+}
+
+/** 统计某方每种棋子的数量（一次全盘扫描） */
+function countByType(board: Board, player: Player): Record<PieceType, number> {
+  const counts: Record<PieceType, number> = {
+    infantry: 0,
+    sapper: 0,
+    barrier: 0,
+    fortress: 0,
+    artillery: 0,
+    poison: 0,
+  };
+  for (const row of board) {
+    for (const cell of row) {
+      const piece = cell.piece;
+      if (!piece || piece.owner !== player) continue;
+      counts[piece.type] += 1;
+    }
+  }
+  return counts;
+}
+
+/** 建一次上下文：补给 + 计数（铁路可达格等真正用到时再算） */
+export function makeRuleCache(board: Board, player: Player): RuleCache {
+  return {
+    supply: supplyOf(board, player),
+    counts: countByType(board, player),
+    railReach: null,
+    infantryAdjacent: null,
+  };
+}
+
+/** 「8 邻域内有己方步兵」的格集合（懒计算） */
+function infantryAdjacentSet(board: Board, player: Player, cache: RuleCache): Set<string> {
+  if (cache.infantryAdjacent !== null) return cache.infantryAdjacent;
+  const result = new Set<string>();
+  for (let row = 1; row <= board.length; row++) {
+    for (let col = 1; col <= board[0].length; col++) {
+      const near = neighbors8({ row, col });
+      const has = near.some((cell) => {
+        const piece = getCell(board, cell.row, cell.col).piece;
+        return piece !== null && isInfantryLike(piece) && piece.owner === player;
+      });
+      if (has) result.add(coordKey({ row, col }));
+    }
+  }
+  cache.infantryAdjacent = result;
+  return result;
+}
+
+/** 把 "row,col" 还原成坐标（铁路选址的候选集合用） */
+function parseKey(key: string): Coord {
+  const [row, col] = key.split(",");
+  return { row: Number(row), col: Number(col) };
 }
 
 /** 该格是否在补给范围内（可传入预先算好的集合省开销） */
@@ -100,12 +167,17 @@ export function isDiagonalBlocked(board: Board, infantry: Coord, target: Coord):
 export function collectRailNetwork(board: Board, player: Player, start: Coord): Coord[] {
   if (!isOwnRailway(getCell(board, start.row, start.col), player)) return [];
   const visited: Coord[] = [start];
+  const seen = new Set<string>([coordKey(start)]);
+  let head = 0;
   const queue: Coord[] = [start];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
     for (const near of neighbors4(current)) {
       if (!isOwnRailway(getCell(board, near.row, near.col), player)) continue;
-      if (visited.some((cell) => sameCoord(cell, near))) continue;
+      const key = coordKey(near);
+      if (seen.has(key)) continue;
+      seen.add(key);
       visited.push(near);
       queue.push(near);
     }
@@ -126,13 +198,19 @@ function infantryOnOwnRailway(board: Board, player: Player): Coord[] {
   return result;
 }
 
-/** 目标格是否在「铁路步兵沿铁路延伸建造」的范围内 */
-function isRailwayBuildCell(board: Board, player: Player, target: Coord): boolean {
+/** 己方「铁路延伸建造」可达的所有格子（每个局面只算一次） */
+function railwayReachSet(board: Board, player: Player): Set<string> {
+  const reach = new Set<string>();
   for (const source of infantryOnOwnRailway(board, player)) {
-    const network = collectRailNetwork(board, player, source);
-    if (network.some((cell) => sameCoord(cell, target))) return true;
+    for (const cell of collectRailNetwork(board, player, source)) reach.add(coordKey(cell));
   }
-  return false;
+  return reach;
+}
+
+/** 目标格是否在「铁路步兵沿铁路延伸建造」的范围内 */
+function isRailwayBuildCell(board: Board, player: Player, target: Coord, cache: RuleCache): boolean {
+  if (cache.railReach === null) cache.railReach = railwayReachSet(board, player);
+  return cache.railReach.has(coordKey(target));
 }
 
 /** 要塞通行：目标格与己方要塞上下左右相邻，且该要塞旁边站着己方步兵（仅限建造步兵） */
@@ -159,22 +237,22 @@ export function canPlacePiece(
   player: Player,
   type: PieceType,
   coord: Coord,
-  supply?: Set<string>,
+  cache?: RuleCache,
 ): boolean {
   if (!inBounds(coord.row, coord.col)) return false;
   const cell = getCell(board, coord.row, coord.col);
   if (cell.piece) return false;
 
   // 补给门禁：脱离补给的区域不能放置任何东西
-  const lit = supply ?? supplyOf(board, player);
-  if (!isCellSupplied(lit, coord)) return false;
+  const ctx = cache ?? makeRuleCache(board, player);
+  if (!ctx.supply.has(coordKey(coord))) return false;
 
   // 铁路上只能放步兵和炮兵（炮兵可建在铁路上）
   if (cell.railway && type !== "infantry" && type !== "artillery") return false;
 
   // 数量上限
-  if (type === "artillery" && countPieces(board, player, "artillery") >= MAX_ARTILLERY) return false;
-  if (type === "poison" && countPieces(board, player, "poison") >= MAX_POISON) return false;
+  if (type === "artillery" && ctx.counts.artillery >= MAX_ARTILLERY) return false;
+  if (type === "poison" && ctx.counts.poison >= MAX_POISON) return false;
 
   // 1) 己方步兵接壤建造（被屏障封角的步兵不能往那个斜角建）
   const adjacentInfantries = ownInfantryAround(board, player, coord);
@@ -187,20 +265,25 @@ export function canPlacePiece(
   if (type === "infantry" && isFortressPassageCell(board, player, coord)) return true;
 
   // 3) 铁路上的步兵沿铁路延伸建造：只能建造步兵或炮兵
-  if ((type === "infantry" || type === "artillery") && isRailwayBuildCell(board, player, coord)) {
+  if ((type === "infantry" || type === "artillery") && isRailwayBuildCell(board, player, coord, ctx)) {
     return true;
   }
 
   return false;
 }
 
-/** 列出某方当前能建造某种棋子的所有格子 */
-export function getPlaceableCells(board: Board, player: Player, type: PieceType): Coord[] {
+/** 列出某方当前能建造某种棋子的所有格子（上下文可复用，避免每格重算 BFS） */
+export function getPlaceableCells(
+  board: Board,
+  player: Player,
+  type: PieceType,
+  cache?: RuleCache,
+): Coord[] {
   const result: Coord[] = [];
-  const supply = supplyOf(board, player);
+  const ctx = cache ?? makeRuleCache(board, player);
   for (let row = 1; row <= board.length; row++) {
     for (let col = 1; col <= board[0].length; col++) {
-      if (canPlacePiece(board, player, type, { row, col }, supply)) result.push({ row, col });
+      if (canPlacePiece(board, player, type, { row, col }, ctx)) result.push({ row, col });
     }
   }
   return result;
@@ -209,19 +292,22 @@ export function getPlaceableCells(board: Board, player: Player, type: PieceType)
 /** 某个坐标集合是否 4 连通（逐格相邻即可，不要求全长成一条直线） */
 export function isConnectedByFour(cells: Coord[]): boolean {
   if (cells.length <= 1) return true;
-  const visited: Coord[] = [cells[0]];
+  const seen = new Set<string>([coordKey(cells[0])]);
   const queue: Coord[] = [cells[0]];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
     for (const other of cells) {
-      if (visited.some((cell) => sameCoord(cell, other))) continue;
+      const key = coordKey(other);
+      if (seen.has(key)) continue;
       const isNeighbor = Math.abs(other.row - current.row) + Math.abs(other.col - current.col) === 1;
       if (!isNeighbor) continue;
-      visited.push(other);
+      seen.add(key);
       queue.push(other);
     }
   }
-  return visited.length === cells.length;
+  return seen.size === cells.length;
 }
 
 /**
@@ -244,9 +330,12 @@ export function canPickRailCell(board: Board, player: Player, coord: Coord): boo
 export function canPlaceRailway(board: Board, player: Player, cells: Coord[]): boolean {
   if (cells.length < 1 || cells.length > 3) return false;
   const unique: Coord[] = [];
+  const picked = new Set<string>();
   for (const cell of cells) {
-    if (unique.some((seen) => sameCoord(seen, cell))) return false;
+    const key = coordKey(cell);
+    if (picked.has(key)) return false;
     if (!canPickRailCell(board, player, cell)) return false;
+    picked.add(key);
     unique.push(cell);
   }
   const connected = isConnectedByFour(unique);
@@ -257,31 +346,56 @@ export function canPlaceRailway(board: Board, player: Player, cells: Coord[]): b
 }
 
 /** 铁路起点：己方步兵接壤的可点选格 */
-export function getRailwayFirstCells(board: Board, player: Player): Coord[] {
+export function getRailwayFirstCells(
+  board: Board,
+  player: Player,
+  cache?: RuleCache,
+): Coord[] {
   const result: Coord[] = [];
-  const supply = supplyOf(board, player);
-  for (let row = 1; row <= board.length; row++) {
-    for (let col = 1; col <= board[0].length; col++) {
-      const coord = { row, col };
-      if (!canPickRailCell(board, player, coord)) continue;
-      if (!isCellSupplied(supply, coord)) continue;
-      if (hasOwnInfantryAround(board, player, coord)) result.push(coord);
-    }
+  const ctx = cache ?? makeRuleCache(board, player);
+  for (const key of infantryAdjacentSet(board, player, ctx)) {
+    if (!ctx.supply.has(key)) continue;
+    const coord = parseKey(key);
+    if (!canPickRailCell(board, player, coord)) continue;
+    result.push(coord);
   }
+  result.sort((a, b) => a.row - b.row || a.col - b.col);
   return result;
 }
 
 /** 已经点了若干格后，下一格可以点哪些 */
-export function getRailwayNextCells(board: Board, player: Player, picked: Coord[]): Coord[] {
+export function getRailwayNextCells(
+  board: Board,
+  player: Player,
+  picked: Coord[],
+  cache?: RuleCache,
+): Coord[] {
   if (picked.length >= 3) return [];
+  const ctx = cache ?? makeRuleCache(board, player);
+  const pickedKeys = new Set(picked.map((cell) => coordKey(cell)));
+
+  /*
+   * 候选格只需要在这两个集合里找（与 canPlaceRailway 的判定条件等价，只是不再全盘扫）：
+   *  1) 已选格的 4 邻域——连通方案下每个新格必须和已选格正交相邻；
+   *  2) 8 邻域内有己方步兵的格——不连通方案下每格都必须接壤己方步兵。
+   * 其余格子无论走哪条规则都不可能成立，全盘扫只是浪费。
+   */
+  const candidates: Coord[] = [];
+  const seen = new Set<string>();
+  const push = (coord: Coord) => {
+    if (!inBounds(coord.row, coord.col)) return;
+    const key = coordKey(coord);
+    if (seen.has(key) || pickedKeys.has(key)) return;
+    seen.add(key);
+    candidates.push(coord);
+  };
+  for (const cell of picked) for (const near of neighbors4(cell)) push(near);
+  for (const key of infantryAdjacentSet(board, player, ctx)) push(parseKey(key));
+
   const result: Coord[] = [];
-  for (let row = 1; row <= board.length; row++) {
-    for (let col = 1; col <= board[0].length; col++) {
-      const coord = { row, col };
-      if (!canPickRailCell(board, player, coord)) continue;
-      if (picked.some((cell) => sameCoord(cell, coord))) continue;
-      if (canPlaceRailway(board, player, [...picked, coord])) result.push(coord);
-    }
+  for (const coord of candidates) {
+    if (!canPickRailCell(board, player, coord)) continue;
+    if (canPlaceRailway(board, player, [...picked, coord])) result.push(coord);
   }
   return result;
 }

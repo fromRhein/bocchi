@@ -1,4 +1,4 @@
-import { coordKey, getCell, BOARD_COLS, BOARD_ROWS } from "../game/board";
+import { baseInfantryCells, coordKey, getCell, BOARD_COLS, BOARD_ROWS } from "../game/board";
 import { artilleryTargets } from "../game/effects";
 import {
   availableOptions,
@@ -7,21 +7,23 @@ import {
   chooseOrientation,
   confirmDemolition,
   endTurn,
+  fastCloneState,
   handleCellClick,
+  otherPlayer,
   selectPiece,
 } from "../game/game";
 import type { ActionKind, GameState } from "../game/game";
 import {
-  canPlacePiece,
   canPlaceRailway,
   getPlaceableCells,
   getRailwayFirstCells,
   getRailwayNextCells,
+  makeRuleCache,
   sapperBarrierTargets,
   sapperRailTargets,
   supplyOf,
 } from "../game/rules";
-import type { BuildChoice, Coord, Direction8, Orientation } from "../game/types";
+import type { BuildChoice, Coord, Direction8, Orientation, Player } from "../game/types";
 
 /** 候选栏里能建造的棋子（铁路是地形，单独用 rail 计划表示） */
 export type BuildPieceChoice = Exclude<BuildChoice, "railway">;
@@ -98,10 +100,9 @@ export function mechanicOf(move: BotMove): Mechanic | null {
 
 /** 深拷贝局面（机器人推演用，不带走历史栈与音效队列） */
 function cloneState(state: GameState): GameState {
-  const copy = JSON.parse(JSON.stringify({ ...state, history: [] })) as GameState;
-  copy.history = [];
-  copy.events = [];
-  return copy;
+  // fastCloneState 已是完整深拷贝（board / 炮兵记录 / railPlan / serials），
+  // 比 JSON.parse(JSON.stringify(...)) 快一个数量级，且不会丢掉 undefined 字段的语义。
+  return fastCloneState(state);
 }
 
 /** 枚举当前局面下机器人所有能做的决策 */
@@ -111,11 +112,9 @@ export function enumerateCandidates(state: GameState): BotMove[] {
   const player = state.currentPlayer;
 
   if (!state.turnUsed) {
-    const supply = supplyOf(state.board, player);
+    const ruleCache = makeRuleCache(state.board, player);
     for (const choice of BUILD_PIECES) {
-      const cells = getPlaceableCells(state.board, player, choice)
-        .filter((coord) => canPlacePiece(state.board, player, choice, coord, supply))
-        .slice(0, MAX_CELLS);
+      const cells = getPlaceableCells(state.board, player, choice, ruleCache).slice(0, MAX_CELLS);
       for (const coord of cells) {
         if (choice === "artillery") {
           for (const orientation of ARTILLERY_ORIENTATIONS) {
@@ -135,6 +134,78 @@ export function enumerateCandidates(state: GameState): BotMove[] {
 
   moves.push(...actionMoves(state));
   // 结束回合永远是一个（保守的）候选
+  moves.push({ kind: "endTurn" });
+  return moves;
+}
+
+/** 搜索用采样：每种建造最多取几个落点（比根节点全量少一个数量级） */
+const SEARCH_CELLS: Record<BuildPieceChoice, number> = {
+  infantry: 6,
+  barrier: 3,
+  fortress: 4,
+  artillery: 4,
+  poison: 2,
+};
+
+/** 落点按「离敌方大本营近」优先，同距按行列定序，保证可复现 */
+function sortByBaseDistance(cells: Coord[], player: Player): Coord[] {
+  const targets = baseInfantryCells(otherPlayer(player));
+  const distance = (coord: Coord): number => {
+    let best = Infinity;
+    for (const target of targets) {
+      const value = Math.abs(target.row - coord.row) + Math.abs(target.col - coord.col);
+      if (value < best) best = value;
+    }
+    return best;
+  };
+  return cells
+    .slice()
+    .sort((a, b) => distance(a) - distance(b) || a.row - b.row || a.col - b.col);
+}
+
+/**
+ * 搜索内部节点的候选采样：与 enumerateCandidates 同构，但建造落点按「离敌方大本营近」
+ * 优先截断、铁路只试 1~2 格。棋子行动全保留（炸弹、开炮、展开这些关键着法一个都不能少）。
+ * 根节点仍然用 enumerateCandidates 全量，保证开局首步质量。
+ */
+export function enumerateForSearch(state: GameState): BotMove[] {
+  const moves: BotMove[] = [];
+  if (state.winner) return moves;
+  const player = state.currentPlayer;
+
+  if (!state.turnUsed) {
+    const ruleCache = makeRuleCache(state.board, player);
+    for (const choice of BUILD_PIECES) {
+      const cells = sortByBaseDistance(
+        getPlaceableCells(state.board, player, choice, ruleCache),
+        player,
+      ).slice(0, SEARCH_CELLS[choice]);
+      for (const coord of cells) {
+        if (choice === "artillery") {
+          for (const orientation of ARTILLERY_ORIENTATIONS) {
+            moves.push({ kind: "build", choice, coord, orientation });
+          }
+        } else if (choice === "poison") {
+          for (const orientation of POISON_DIRECTIONS) {
+            moves.push({ kind: "build", choice, coord, orientation });
+          }
+        } else {
+          moves.push({ kind: "build", choice, coord });
+        }
+      }
+    }
+    const firsts = sortByBaseDistance(getRailwayFirstCells(state.board, player).slice(), player).slice(0, 4);
+    for (const first of firsts) {
+      if (canPlaceRailway(state.board, player, [first])) moves.push({ kind: "rail", cells: [first] });
+      for (const second of getRailwayNextCells(state.board, player, [first]).slice(0, 2)) {
+        if (canPlaceRailway(state.board, player, [first, second])) {
+          moves.push({ kind: "rail", cells: [first, second] });
+        }
+      }
+    }
+  }
+
+  moves.push(...actionMoves(state));
   moves.push({ kind: "endTurn" });
   return moves;
 }
@@ -165,6 +236,7 @@ function actionMoves(state: GameState): BotMove[] {
   const moves: BotMove[] = [];
   const player = state.currentPlayer;
   const supply = supplyOf(state.board, player);
+  const supplyByOwner = { [player]: supply, [otherPlayer(player)]: supplyOf(state.board, otherPlayer(player)) };
 
   for (let row = 1; row <= BOARD_ROWS; row += 1) {
     for (let col = 1; col <= BOARD_COLS; col += 1) {
@@ -184,7 +256,7 @@ function actionMoves(state: GameState): BotMove[] {
         if (option === "bomb" || option === "expand" || option === "upgrade") {
           moves.push({ kind: "action", option, coord });
         } else if (option === "fire") {
-          for (const target of artilleryTargets(state.board, coord, piece.orientation, supply)) {
+          for (const target of artilleryTargets(state.board, coord, piece.orientation, supplyByOwner)) {
             moves.push({ kind: "action", option, coord, target });
           }
         } else if (option === "turn") {

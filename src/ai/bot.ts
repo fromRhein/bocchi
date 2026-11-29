@@ -1,3 +1,4 @@
+import { boardFingerprint, makeEvalContext } from "../game/game";
 import type { GameState } from "../game/game";
 import { scoreState } from "./evaluate";
 import { applyBotMove, enumerateCandidates, mechanicOf } from "./moves";
@@ -14,7 +15,7 @@ function boardChanged(before: GameState, after: GameState): boolean {
   if (before.turnUsed !== after.turnUsed) return true;
   if (before.demolitionUsed !== after.demolitionUsed) return true;
   if (before.railPlan.length !== after.railPlan.length) return true;
-  return JSON.stringify(before.board) !== JSON.stringify(after.board);
+  return boardFingerprint(before.board) !== boardFingerprint(after.board);
 }
 
 /**
@@ -24,7 +25,7 @@ function boardChanged(before: GameState, after: GameState): boolean {
  */
 export function chooseBotMove(state: GameState, usedMechanics: Set<string>): BotMove {
   const player = state.currentPlayer;
-  const baseline = scoreState(state, player);
+  const baseline = scoreState(state, player, makeEvalContext(state));
   let best: BotMove = { kind: "endTurn" };
   let bestScore = -Infinity;
 
@@ -39,7 +40,7 @@ export function chooseBotMove(state: GameState, usedMechanics: Set<string>): Bot
     }
     const next = applyBotMove(state, move);
     if (!boardChanged(state, next)) continue;
-    let score = scoreState(next, player);
+    let score = scoreState(next, player, makeEvalContext(next));
     const mechanic = mechanicOf(move);
     if (mechanic && !usedMechanics.has(mechanic)) score += UNUSED_MECHANIC_BONUS;
     if (score > bestScore) {

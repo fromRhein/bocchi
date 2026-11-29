@@ -1,20 +1,41 @@
-import type { GameState } from "../game/game";
+import { boardFingerprint, makeEvalContext, type EvalContext, type GameState } from "../game/game";
 import { chooseBotMove } from "./bot";
 import { scoreState } from "./evaluate";
-import { applyBotMove, enumerateCandidates, mechanicOf } from "./moves";
+import { applyBotMove, enumerateCandidates, enumerateForSearch, mechanicOf } from "./moves";
 import type { BotMove, Mechanic } from "./moves";
+import { moveRank } from "./rank";
 
 /** 一次决策最多思考多久（毫秒）：超时就放弃当前层，用上一层的结果 */
 export const SEARCH_BUDGET_MS = 1800;
-/** 根节点展开几个候选、深层节点展开几个候选（束宽，防止指数爆炸） */
-const ROOT_BEAM = 5;
-const INNER_BEAM = 2;
 /** 同一方连续免费行动（开炮、拆除等）最多算几次，防止绕圈 */
 const MAX_CHAIN = 3;
-/** 搜索节点安全上限，避免极端局面把时间上限之前的循环拖死 */
-const MAX_NODES = 60000;
+/** 节点安全上限（防止极端局面在时间上限之前把循环拖死） */
+const MAX_NODES = 30000;
 /** 未用机制奖励：与 1 层贪心保持一致，保证机器人仍会把所有机制用出来 */
 const UNUSED_MECHANIC_BONUS = 18;
+/** 什么都不做的轻微惩罚 */
+const PASS_PENALTY = 2;
+
+/**
+ * 束宽随「超前搜索」滑块值放大：滑块越大，同一层里展开的候选越多，
+ * 这样即使时间不够升到更深的层，高滑块也比低滑块搜得宽、下得更准。
+ */
+interface Beams {
+  rootExpand: number;
+  rootBeam: number;
+  innerExpand: number;
+  innerBeam: number;
+}
+
+function beamsFor(targetDepth: number): Beams {
+  const widen = Math.max(0, Math.min(3, targetDepth - 2));
+  return {
+    rootExpand: 20 + widen * 4,
+    rootBeam: 10 + widen * 2,
+    innerExpand: 8 + widen * 2,
+    innerBeam: 4 + widen,
+  };
+}
 
 /** 搜索统计：给测试和调试面板看 */
 export interface SearchStats {
@@ -41,56 +62,61 @@ function turnChanged(before: GameState, after: GameState): boolean {
   return before.currentPlayer !== after.currentPlayer || after.winner !== null;
 }
 
+/** 这一步有没有真的推进局面（无效点击会产生「什么都没变」的候选） */
+function progressed(before: GameState, after: GameState): boolean {
+  if (before.currentPlayer !== after.currentPlayer) return true;
+  if (before.turnUsed !== after.turnUsed) return true;
+  if (before.demolitionUsed !== after.demolitionUsed) return true;
+  if (before.railPlan.length !== after.railPlan.length) return true;
+  return boardFingerprint(before.board) !== boardFingerprint(after.board);
+}
+
 /** 稳定的着法排序键：分数相同时保证结果可复现 */
 function moveKey(move: BotMove): string {
   return JSON.stringify(move);
 }
 
+/** 按昂贵程度递增排序：先粗排（不执行）→ 再精排（执行后静态分） */
+function rankSort(state: GameState, moves: BotMove[]): BotMove[] {
+  const scored = moves.map((move) => ({ move, rank: moveRank(state, move) }));
+  scored.sort((a, b) => {
+    if (b.rank !== a.rank) return b.rank - a.rank;
+    return moveKey(a.move) < moveKey(b.move) ? -1 : 1;
+  });
+  return scored.map((item) => item.move);
+}
+
 interface Child {
   move: BotMove;
   next: GameState;
+  ctx: EvalContext;
   changed: boolean;
+  /** 执行后站在「刚行动那一方」的静态分，只用来排序 */
   order: number;
 }
 
-/**
- * 深层节点的候选裁剪：开局有 100 多个建造候选，全部展开会让搜索超时。
- * 根节点仍然枚举全部候选（保证首步质量），这里按「建造种类」均摊保留一部分，
- * 棋子行动全部保留，确保开炮、爆炸、拆除等关键着法不会被裁掉。
- */
-function searchCandidates(state: GameState): BotMove[] {
-  const moves = enumerateCandidates(state);
-  if (moves.length <= 40) return moves;
-
-  const actions = moves.filter((move) => move.kind === "action").slice(0, 16);
-  const endTurn = moves.filter((move) => move.kind === "endTurn");
-  const buildGroups = new Map<string, BotMove[]>();
-  for (const move of moves) {
-    if (move.kind !== "build" && move.kind !== "rail") continue;
-    const label = move.kind === "rail" ? "railway" : (move as { choice: string }).choice;
-    const group = buildGroups.get(label) ?? [];
-    group.push(move);
-    buildGroups.set(label, group);
-  }
-
-  const builds: BotMove[] = [];
-  for (const group of buildGroups.values()) {
-    // 每个种类最多保留 3 个落点（朝向各算一个），避免开局被单一兵种淹没
-    builds.push(...group.slice(0, 2));
-  }
-  return [...builds, ...actions, ...endTurn];
+function makeChild(state: GameState, move: BotMove): Child | null {
+  const next = applyBotMove(state, move);
+  if (next.winner === null && !progressed(state, next)) return null;
+  const ctx = makeEvalContext(next);
+  return {
+    move,
+    next,
+    ctx,
+    changed: turnChanged(state, next),
+    order: scoreState(next, state.currentPlayer, ctx),
+  };
 }
 
-/**
- * 生成并排序子节点。
- * 先用「站在当前行动方立场」静态打分排序，只保留束宽内的前几个真正递归。
- */
-function orderedChildren(state: GameState, beam: number): Child[] {
-  const side = state.currentPlayer;
+/** 生成并排序子节点：粗排取前 expand 个真执行，再按静态分保留前 beam 个 */
+function expandChildren(state: GameState, expand: number, beam: number): Child[] {
+  checkDeadline();
+  const picked = rankSort(state, enumerateForSearch(state)).slice(0, expand);
   const children: Child[] = [];
-  for (const move of searchCandidates(state)) {
-    const next = applyBotMove(state, move);
-    children.push({ move, next, changed: turnChanged(state, next), order: scoreState(next, side) });
+  for (const move of picked) {
+    checkDeadline();
+    const child = makeChild(state, move);
+    if (child) children.push(child);
   }
   children.sort((a, b) => {
     if (b.order !== a.order) return b.order - a.order;
@@ -107,20 +133,22 @@ function searchNode(
   root: GameState["currentPlayer"],
   alpha: number,
   beta: number,
+  ctx: EvalContext,
+  beams: Beams,
 ): number {
   checkDeadline();
-  if (state.winner !== null) return scoreState(state, root);
-  if (depth <= 0) return scoreState(state, root);
+  if (state.winner !== null) return scoreState(state, root, ctx);
+  if (depth <= 0) return scoreState(state, root, ctx);
 
   const maximizing = state.currentPlayer === root;
-  const children = orderedChildren(state, INNER_BEAM);
+  const children = expandChildren(state, beams.innerExpand, beams.innerBeam);
   let best = maximizing ? -Infinity : Infinity;
 
   for (const child of children) {
     const nextChain = child.changed ? 0 : chain + 1;
     // 换手才掉一层；同方连续免费行动不掉深度，但超过 MAX_CHAIN 也强行掉一层
     const nextDepth = child.changed || nextChain > MAX_CHAIN ? depth - 1 : depth;
-    const value = searchNode(child.next, nextDepth, nextChain, root, alpha, beta);
+    const value = searchNode(child.next, nextDepth, nextChain, root, alpha, beta, child.ctx, beams);
     if (maximizing) {
       if (value > best) best = value;
       if (best > alpha) alpha = best;
@@ -138,44 +166,69 @@ interface RootResult {
   value: number;
 }
 
-/** 根节点单独处理：需要返回具体着法，并在这里加「未用机制」奖励 */
+/**
+ * 根节点单独处理：
+ * 1) 全量枚举候选（开局一百多个），先用廉价排序取前 rootExpand 个；
+ * 2) 真执行并按「静态分 + 未用机制奖励」排序，取前 rootBeam 个递归；
+ * 3) 结束回合单独评估一次（它可能真的是最优：无事可做时不该乱动）。
+ */
 function searchRoot(
   state: GameState,
   depth: number,
   usedMechanics: Set<Mechanic>,
-  rootBeam: number,
+  beams: Beams,
 ): RootResult {
   const root = state.currentPlayer;
-  const entries: { child: Child; bonus: number }[] = [];
-  for (const move of enumerateCandidates(state)) {
-    const next = applyBotMove(state, move);
+  const all = enumerateCandidates(state);
+  const withoutPass = all.filter((move) => move.kind !== "endTurn");
+  const picked = rankSort(state, withoutPass).slice(0, beams.rootExpand);
+
+  const entries: Child[] = [];
+  const bonuses = new Map<string, number>();
+  for (const move of picked) {
+    checkDeadline();
+    const child = makeChild(state, move);
+    if (!child) continue;
     const mechanic = mechanicOf(move);
     const bonus = mechanic !== null && !usedMechanics.has(mechanic) ? UNUSED_MECHANIC_BONUS : 0;
-    entries.push({
-      child: {
-        move,
-        next,
-        changed: turnChanged(state, next),
-        order: scoreState(next, root) + bonus,
-      },
-      bonus,
-    });
+    bonuses.set(moveKey(move), bonus);
+    child.order += bonus;
+    entries.push(child);
   }
+
+  // 结束回合：直接评估换手后的局面，不递归（否则一层预算全花在「什么都不做」上）
+  const passNext = applyBotMove(state, { kind: "endTurn" });
+  const passCtx = makeEvalContext(passNext);
+  const passEntry: Child = {
+    move: { kind: "endTurn" },
+    next: passNext,
+    ctx: passCtx,
+    changed: true,
+    order: scoreState(passNext, root, passCtx) - PASS_PENALTY,
+  };
+  entries.push(passEntry);
+
   entries.sort((a, b) => {
-    if (b.child.order !== a.child.order) return b.child.order - a.child.order;
-    return moveKey(a.child.move) < moveKey(b.child.move) ? -1 : 1;
+    if (b.order !== a.order) return b.order - a.order;
+    return moveKey(a.move) < moveKey(b.move) ? -1 : 1;
   });
-  entries.splice(rootBeam);
 
   let bestMove: BotMove = { kind: "endTurn" };
   let bestValue = -Infinity;
-  for (const entry of entries) {
-    const child = entry.child;
-    const nextDepth = child.changed ? depth - 1 : depth;
-    const value = searchNode(child.next, nextDepth, 0, root, -Infinity, Infinity) + entry.bonus;
+  for (const entry of entries.slice(0, beams.rootBeam)) {
+    const bonus = bonuses.get(moveKey(entry.move)) ?? 0;
+    let value: number;
+    if (entry.move.kind === "endTurn") {
+      value = entry.order;
+    } else {
+      const nextDepth = entry.changed ? depth - 1 : depth;
+      value =
+        searchNode(entry.next, nextDepth, entry.changed ? 0 : 1, root, -Infinity, Infinity, entry.ctx, beams) +
+        bonus;
+    }
     if (value > bestValue) {
       bestValue = value;
-      bestMove = child.move;
+      bestMove = entry.move;
     }
   }
   return { move: bestMove, value: bestValue };
@@ -191,6 +244,8 @@ function clampDepth(value: number): number {
  * 带搜索深度的机器人决策。
  * - depth <= 1：退回 1 层贪心（同样带进攻计划）。
  * - depth >= 2：迭代加深 + alpha-beta + 束宽 + 时间上限。
+ *   每完成一层就提交结果，超时（唯一 TIMEOUT 对象）保留上一层的结果；
+ *   若估算下一层明显跑不完，就提前收工，把时间留给已算出的好棋。
  */
 export function chooseBotMoveWithDepth(
   state: GameState,
@@ -206,17 +261,15 @@ export function chooseBotMoveWithDepth(
   // 兜底：搜索还没完成任何一层时，至少有一个合法着法
   let bestMove = chooseBotMove(state, usedMechanics);
 
+  const beams = beamsFor(targetDepth);
   deadline = started + SEARCH_BUDGET_MS;
   nodeCount = 0;
 
-  for (let current = 2; current <= targetDepth; current += 1) {
-    // 先跑一层拿兜底结果，之后直接搜目标层：中间层对本搜索没有排序收益，
-    // 只会白白吃掉时间预算。
-    if (current > 2 && current < targetDepth) continue;
+  let current = 2;
+  while (current <= targetDepth) {
+    const layerStart = performance.now();
     try {
-      // 层数越深越吃时间，5 层时把根束宽再收窄一点
-      const rootBeam = current >= 5 ? 4 : ROOT_BEAM;
-      const result = searchRoot(state, current, usedMechanics, rootBeam);
+      const result = searchRoot(state, current, usedMechanics, beams);
       bestMove = result.move;
       searchStats.lastDepth = current;
       if (result.value >= 100000) break;
@@ -224,7 +277,11 @@ export function chooseBotMoveWithDepth(
       if (error !== TIMEOUT) throw error;
       break;
     }
-    if (performance.now() > deadline) break;
+    const layerCost = performance.now() - layerStart;
+    const remaining = deadline - performance.now();
+    // 下一层的开销大致按「每层多展开一个数量级」估算，跑不完就别硬上
+    if (current < targetDepth && layerCost * 5 > remaining) break;
+    current += 1;
   }
 
   searchStats.nodes = nodeCount;

@@ -217,7 +217,7 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
         ) {
           continue;
         }
-        if (artilleryTargets(state.board, coord, piece.orientation, lit).length > 0) result.add(key);
+        if (artilleryTargets(state.board, coord, piece.orientation, supply).length > 0) result.add(key);
         continue;
       }
       // 其余单位都要用掉本回合唯一的行动才能动，行动用掉后不再提示

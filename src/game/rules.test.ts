@@ -22,6 +22,7 @@ import {
   artilleryZoneCells,
   bombAt,
   checkVictory,
+  dissolveGasOf,
   expandFortressAt,
   fireAt,
   isProtectedFromArtillery,
@@ -245,6 +246,16 @@ describe("炮兵与要塞", () => {
     expect(isProtectedFromArtillery(board, { row: 2, col: 3 })).toBe(false);
   });
 
+  it("要塞保护按被炮击方的补给判定，即使调用方只传入开炮方补给", () => {
+    const board = createInitialBoard();
+    put(board, 2, 2, "fortress", "red").serial = 1;
+    put(board, 3, 2, "infantry", "red");
+    put(board, 3, 5, "artillery", "blue").orientation = "horizontal";
+    const blueOnly = { blue: new Set<string>() };
+    const targets = artilleryTargets(board, { row: 3, col: 5 }, "horizontal", blueOnly);
+    expect(targets.some((c) => c.row === 3 && c.col === 2)).toBe(false);
+  });
+
   it("炮击命中掉血，两炮拆掉要塞", () => {
     const board = createEmptyBoard();
     put(board, 5, 5, "fortress", "blue");
@@ -299,6 +310,17 @@ describe("毒气", () => {
     spreadGasForPlayer(board, "red");
     expect(gen.gasBlocked).toBe(true);
     expect(getCell(board, 2, 3).gas).toBeNull();
+  });
+
+  it("一个发生器消散时，其他发生器覆盖的同格毒气保留", () => {
+    const board = createEmptyBoard();
+    const a = put(board, 5, 5, "poison", "red");
+    const b = put(board, 5, 9, "poison", "blue");
+    a.gasCells = [{ row: 5, col: 7 }];
+    b.gasCells = [{ row: 5, col: 7 }];
+    getCell(board, 5, 7).gas = "red";
+    dissolveGasOf(board, a);
+    expect(getCell(board, 5, 7).gas).toBe("blue");
   });
 
   it("失去补给时毒气立刻消散，恢复后立刻蔓延", () => {
