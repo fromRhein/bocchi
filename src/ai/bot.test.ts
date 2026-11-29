@@ -176,6 +176,31 @@ describe("机器人机制覆盖", () => {
     expect(getCell(after.board, 2, 2).piece?.orientation).toBe("vertical");
   });
 
+  it("移动后的免费转向只有一次，不会无限转向", () => {
+    const state = stateWith([
+      { row: 1, col: 1, type: "infantry", owner: "red" },
+      { row: 2, col: 2, type: "artillery", owner: "red", extra: { orientation: "horizontal" } },
+    ]);
+    setRail(state, 2, 2);
+    setRail(state, 2, 3);
+    let next = applyBotMove(state, { kind: "action", option: "move", coord: { row: 2, col: 2 }, target: { row: 2, col: 3 } });
+    expect(enumerateCandidates(next).some((m) => m.kind === "action" && m.option === "turn")).toBe(true);
+    next = applyBotMove(next, { kind: "action", option: "turn", coord: { row: 2, col: 3 }, orientation: "vertical" });
+    expect(getCell(next.board, 2, 3).piece?.orientation).toBe("vertical");
+    expect(enumerateCandidates(next).some((m) => m.kind === "action" && m.option === "turn")).toBe(false);
+  });
+
+  it("不会炮击自己的单位", () => {
+    const state = stateWith([
+      { row: 2, col: 2, type: "artillery", owner: "red", extra: { orientation: "horizontal" } },
+      { row: 2, col: 4, type: "fortress", owner: "red" },
+    ]);
+    const ownTargets = enumerateCandidates(state).filter(
+      (m) => m.kind === "action" && m.option === "fire" && m.target && getCell(state.board, m.target.row, m.target.col).piece?.owner === "red",
+    );
+    expect(ownTargets).toEqual([]);
+  });
+
   it("会沿铁路移动炮兵", () => {
     const state = stateWith([
       { row: 1, col: 1, type: "infantry", owner: "red" },

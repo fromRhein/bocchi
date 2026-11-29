@@ -572,6 +572,8 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
 /** 点菜单里的行动 */
 export function chooseAction(state: GameState, kind: ActionKind): void {
   if (!state.menu || state.winner) return;
+  // 只能执行菜单里真正给出的行动（防止绕过「每回合一次」等限制）
+  if (!state.menu.options.includes(kind)) return;
   const coord = state.menu.coord;
   const cell = getCell(state.board, coord.row, coord.col);
   const piece = cell.piece;

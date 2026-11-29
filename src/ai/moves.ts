@@ -246,17 +246,17 @@ function actionMoves(state: GameState): BotMove[] {
       const options = availableOptions(state, coord);
       const key = coordKey(coord);
 
-      // 沿铁路移动之后可以免费转向：availableOptions 只有菜单已打开时才给 turn，
-      // 这里单独补上，避免机器人错失「移动后调炮口」。
-      if (piece.type === "artillery" && state.movedArtillery.includes(key) && !options.includes("turn")) {
-        options.push("turn");
-      }
+      // 沿铁路移动后的免费转向只在「刚移动完、菜单还开着」时由 availableOptions 给出；
+      // 这里不再强行补 turn，否则转完之后还能无限次免费转向（死循环）。
+      void key;
 
       for (const option of options) {
         if (option === "bomb" || option === "expand" || option === "upgrade") {
           moves.push({ kind: "action", option, coord });
         } else if (option === "fire") {
           for (const target of artilleryTargets(state.board, coord, piece.orientation, supplyByOwner)) {
+            // 规则允许炮击火力区内任何单位，但机器人不打自己的单位（只会白白损失）
+            if (getCell(state.board, target.row, target.col).piece?.owner === player) continue;
             moves.push({ kind: "action", option, coord, target });
           }
         } else if (option === "turn") {

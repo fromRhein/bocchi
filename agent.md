@@ -398,3 +398,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 | R15 | 抽签前「超前搜索」滑块（2~5 步，默认 3）；新增 `src/ai/plan.ts` 进攻计划（向敌方大本营推进 / 炮口覆盖 / 毒气路径 / 铁路推进，按敌我差值计入所有深度）与 `src/ai/search.ts`（先 2 层保底再直搜目标层、alpha-beta、根束宽 5/深层 2、1800ms 预算、`searchStats`）；`__bocchi.getSearchStats()` 暴露完成深度；69 个单测（含 6 个搜索/计划用例）、构建、本地与公网无头 Edge 通过（默认首步延迟 3627ms、5 层搜索 169ms/40 节点） |
 | R16 | 毒气转向保留旧方向毒气（`gasPath` 独立 5 格预算，`gasCells` 只存全部存量）；再次点同一候选退出部署、部署中点己方棋子先取消再开菜单；新增 `GameState.deployedArtillery`，新炮兵下一己方回合才能开炮；炮兵在铁路上或紧邻己方铁路时可沿连通铁路移动（可跨己方、敌方阻断），移动与开炮互斥；补给线改 `requestAnimationFrame` 逐帧推进（周期 0.28、约 0.42 格/秒，不受 reduced-motion 影响）；抽签卡加「本地双人」模式（无机器人、无灰化/红点/延迟）；机器人默认点击延迟 3000 → 1000ms；工兵图标重绘为圆圈 + 斜置铲子；74 个单测、构建、本地与公网无头 Edge 五场景通过（默认首步延迟约 1.85s） |
 | R17 | 架构：RuleCache、快速克隆与局面指纹，候选枚举提速约 3 倍；AI 重写：大本营威胁评估 + 廉价着法排序 + 迭代加深 alpha-beta + 束宽随滑块放大；修复要塞保护补给阵营错用、重叠毒气被误清两处 bug；新增战术探针；78 个单测通过 |
+| R18 | 修复 AI 炮口转向死循环（枚举不再给已移动炮兵强补 turn；`chooseAction` 只执行菜单内选项）；AI 不再把自己的单位列为炮击目标；80 个单测通过 |
