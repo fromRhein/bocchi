@@ -5,7 +5,7 @@ import { applyBotMove, enumerateCandidates, mechanicOf } from "./moves";
 import type { BotMove } from "./moves";
 
 /** 还没用过的机制额外加分：保证机器人主动把每种机制都演示一遍 */
-const UNUSED_MECHANIC_BONUS = 18;
+const UNUSED_MECHANIC_BONUS = 60;
 /** 空过的轻微惩罚：能行动时不要随便结束回合 */
 const PASS_PENALTY = 2;
 
