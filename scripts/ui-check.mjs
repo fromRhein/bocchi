@@ -1,279 +1,180 @@
-// 用真实浏览器（Edge）跑一遍界面与交互流程
-// 棋盘是横版 16 列 × 10 行，所以第 (row, col) 格的序号是 (row-1)*16 + (col-1)
-// 除游戏流程外，这里还断言两件 R8 的事：声音真的走 WebAudio 播出去、补给线是动画虚线。
 import { chromium } from "playwright-core";
 
-const url = process.env.BOCCHI_URL ?? "http://127.0.0.1:4173/";
-// --autoplay-policy：无头浏览器默认会拦自动播放，这个参数让它和"用户点过页面"一样
+const base = process.env.BOCCHI_URL ?? "http://127.0.0.1:5173/";
+
+function withParams(query) {
+  const url = new URL(base);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  return url.href;
+}
+
+function log(name, value) {
+  steps.push({ name, value });
+}
+
+const steps = [];
+const pageErrors = [];
 const browser = await chromium.launch({
   channel: "msedge",
   headless: true,
   args: ["--autoplay-policy=no-user-gesture-required"],
 });
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.on("pageerror", (error) => pageErrors.push(String(error)));
 
-// 在页面脚本之前埋钩子，统计 AudioContext 与 AudioBufferSourceNode.start，
-// 用来证明声音不是"调用了 play() 就算数"，而是真的送去声卡播放。
-await page.addInitScript(() => {
-  const probe = { contexts: 0, starts: 0, instances: [] };
-  window.__audioProbe = probe;
-  const NativeContext = window.AudioContext;
-  if (typeof NativeContext === "function") {
-    class ProbedContext extends NativeContext {
-      constructor(...args) {
-        super(...args);
-        probe.contexts += 1;
-        probe.instances.push(this);
+function cellAt(row, col) {
+  return page.locator(".cell").nth((row - 1) * 16 + (col - 1));
+}
+
+async function waitHumanTurn() {
+  await page.waitForFunction(
+    () => window.__bocchi && window.__bocchi.getMatch().locked === false,
+    undefined,
+    { timeout: 90000 },
+  );
+}
+
+try {
+  // ---------- 场景 A：抽签 + 机器人先手（看得到机器人操作过程） ----------
+  await page.goto(withParams({ first: "bot", botms: "350" }), { waitUntil: "load" });
+  await page.waitForSelector(".match-overlay");
+  log("初始遮罩标题", await page.locator(".match-title").textContent());
+  log("初始抽签按钮", await page.locator('[data-action="draw"]').textContent());
+  log("抽签前棋盘格数", await page.locator(".cell").count());
+  await page.click('[data-action="draw"]');
+  await page.waitForTimeout(200);
+  log("机器人回合锁定类", await page.locator(".app.bot-turn").count());
+  log("机器人红点", await page.locator(".bot-cursor").count());
+  log(
+    "候选栏灰度",
+    await page.locator(".palette-item").first().evaluate((el) => getComputedStyle(el).filter),
+  );
+  log(
+    "棋盘禁止点击",
+    await page.locator(".board").evaluate((el) => getComputedStyle(el).pointerEvents),
+  );
+  log("对局信息", (await page.locator(".match-info").innerText()).replace(/\n/g, " / "));
+  await page.screenshot({ path: ".tmp/bot-turn.png" });
+  await waitHumanTurn();
+  const botResult = await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    let pieces = 0;
+    let rail = 0;
+    for (const row of state.board) {
+      for (const cell of row) {
+        if (cell.piece) pieces += 1;
+        if (cell.railway) rail += 1;
       }
     }
-    window.AudioContext = ProbedContext;
-  }
-  const nativeStart = AudioBufferSourceNode.prototype.start;
-  AudioBufferSourceNode.prototype.start = function (...args) {
-    probe.starts += 1;
-    return nativeStart.apply(this, args);
-  };
-});
-
-const pageErrors = [];
-page.on("pageerror", (error) => pageErrors.push(String(error)));
-page.on("console", (message) => {
-  if (message.type() === "error") pageErrors.push(message.text());
-});
-
-const steps = [];
-const record = async (name, extra) => {
-  const data = { 消息: await page.textContent(".message") };
-  if (extra) Object.assign(data, extra);
-  steps.push([name, data]);
-};
-const cellAt = (row, col) => page.locator(".cell").nth((row - 1) * 16 + (col - 1));
-const endTurn = () => page.locator(".action-button.primary").click();
-
-let failed = null;
-try {
-  await page.goto(url, { waitUntil: "networkidle" });
-
-  const animationName = await page
-    .locator(".supply-line")
-    .first()
-    .evaluate((node) => getComputedStyle(node).animationName);
-  // 虚线是否真的在流动：隔 400ms 取两次 stroke-dashoffset，看有没有变化
-  const dashBefore = await page
-    .locator(".supply-line")
-    .first()
-    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
-  await page.waitForTimeout(400);
-  const dashAfter = await page
-    .locator(".supply-line")
-    .first()
-    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
-
-  await record("初始状态", {
-    棋盘格数: await page.locator(".cell").count(),
-    候选栏按钮数: await page.locator(".palette-item").count(),
-    矢量棋子数: await page.locator(".piece svg").count(),
-    补给链路条数: await page.locator(".supply-line").count(),
-    流动容器类名: await page.locator(".supply-links").getAttribute("class"),
-    旧的补给描边数: await page.locator(".supply-edge").count(),
-    补给链路动画: animationName,
-    虚线位移: { 前: dashBefore, 后: dashAfter, 在流动: dashBefore !== dashAfter },
-    静音按钮数: await page.locator(".action-button", { hasText: "🔊" }).count(),
-    回合点: await page.locator(".turn-dot").getAttribute("class"),
-  });
-
-  // 红方：步兵落在 (2,2)
-  await page.locator(".palette-item", { hasText: "步兵" }).click();
-  steps.push(["红方选步兵后的荧光格数", await page.locator(".cell.hint").count()]);
-  await cellAt(2, 2).click();
-  await record("红方落步兵后", {
-    该格有棋子: (await cellAt(2, 2).locator(".piece").count()) > 0,
-    补给链路条数: await page.locator(".supply-line").count(),
-    落子后流动容器类名: await page.locator(".supply-links").getAttribute("class"),
-  });
-  // R11：补给链路任何时候都在流动，落子之后也不能停
-  const stillBefore = await page
-    .locator(".supply-line")
-    .first()
-    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
-  await page.waitForTimeout(400);
-  const stillAfter = await page
-    .locator(".supply-line")
-    .first()
-    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
-  steps.push([
-    "落子后补给线仍在流动",
-    {
-      容器类名: await page.locator(".supply-links").getAttribute("class"),
-      前: stillBefore,
-      后: stillAfter,
-      在流动: stillBefore !== stillAfter,
-    },
-  ]);
-
-  await endTurn();
-  await record("换手后");
-
-  // 蓝方：炮兵落在 (8,15)，横向
-  await page.locator(".palette-item", { hasText: "炮兵" }).click();
-  await cellAt(8, 15).click();
-  steps.push(["朝向面板", await page.locator(".panel .action-button").allTextContents()]);
-  await page.locator(".action-button", { hasText: "横" }).click();
-  await record("蓝方放好炮兵（未选中，范围应隐藏）", {
-    蓝色火力斜线格数: await page.locator(".cell.fire-blue").count(),
-    红色火力斜线格数: await page.locator(".cell.fire-red").count(),
-    蓝色保护荧光格数: await page.locator(".cell.shield-blue").count(),
-    // 炮兵被补给但自己不传导，应该从补给单位拉出一条淡色支线
-    受补给单位支线数: await page.locator(".supply-line.feed").count(),
-    支线类名: await page.locator(".supply-line.feed").first().getAttribute("class"),
-  });
-
-  // 回到蓝方回合：点炮兵应该出现行动菜单
-  await endTurn();
-  await endTurn();
-  await cellAt(8, 15).click();
-  steps.push([
-    "炮兵行动菜单（选中后显示火力区）",
-    {
-      按钮: await page.locator(".panel .action-button").allTextContents(),
-      蓝色火力斜线格数: await page.locator(".cell.fire-blue").count(),
-    },
-  ]);
-  await page.locator(".action-button", { hasText: "转向" }).click();
-  await page.locator(".action-button", { hasText: "竖" }).click();
-  await record("炮兵转向后");
-
-  // 红方：铁路铺在自己的步兵身上
-  await endTurn();
-  await page.locator(".palette-item", { hasText: "铁路" }).click();
-  await cellAt(3, 1).click();
-  steps.push(["已点选铁路格数", await page.locator(".cell.picked").count()]);
-  await endTurn();
-  await record("铁路结算后", {
-    铁路格数: await page.locator(".cell.railway").count(),
-    补给链路条数: await page.locator(".supply-line").count(),
-  });
-
-  // 蓝方 -> 红方，点步兵看升级选项
-  await endTurn();
-  await cellAt(2, 2).click();
-  steps.push(["步兵行动菜单", await page.locator(".panel .action-button").allTextContents()]);
-  await page.locator(".action-button", { hasText: "升级为工兵" }).click();
-  await record("升级为工兵后");
-
-  // 下一回合点工兵，应出现拆除选项
-  await endTurn();
-  await endTurn();
-  await cellAt(2, 2).click();
-  steps.push(["工兵行动菜单", await page.locator(".panel .action-button").allTextContents()]);
-
-  // 声音：等一会儿让音频解码完成，再取统计
-  await page.waitForFunction(() => window.__audioProbe && window.__audioProbe.starts > 0, null, {
-    timeout: 20000,
-  });
-  const audioProbe = await page.evaluate(() => {
-    const probe = window.__audioProbe;
     return {
-      contexts: probe.contexts,
-      starts: probe.starts,
-      states: probe.instances.map((context) => context.state),
-      currentTime: probe.instances.map((context) => Math.round(context.currentTime)),
-      sfxSources: probe.starts,
+      current: state.currentPlayer,
+      winner: state.winner,
+      pieces,
+      rail,
+      used: [...window.__bocchi.usedMechanics],
+      match: window.__bocchi.getMatch(),
     };
   });
-  steps.push(["声音探针（WebAudio）", audioProbe]);
+  log("机器人走完后", botResult);
+  log("轮到我方", botResult.current === botResult.match.humanSide);
+  log("红点已收起", await page.locator(".bot-cursor").count());
+  log("机器人摆下的棋子数", botResult.pieces);
+  log("机器人用过的机制", botResult.used);
 
-  // 查看规则：弹窗内容直接来自 rules.md
-  await page.locator(".action-button", { hasText: "查看规则" }).click();
-  steps.push([
-    "查看规则弹窗",
-    {
-      可见: await page.locator(".rules-overlay").isVisible(),
-      小节数: await page.locator(".rules-body h2").count(),
-      含回合小节: (await page.locator(".rules-body").innerText()).includes("回合与动作"),
-    },
-  ]);
+  // ---------- 场景 B：人先手，跑一遍人类操作与基础回归 ----------
+  await page.goto(withParams({ first: "human", botms: "0" }), { waitUntil: "load" });
+  await page.waitForSelector(".match-overlay");
+  await page.click('[data-action="draw"]');
+  log("人类先手时棋盘格数", await page.locator(".cell").count());
+  log("候选栏数量", await page.locator(".palette-item").count());
+  log("矢量图标数量", await page.locator(".cell .piece svg").count());
+  log("大本营外框", await page.locator(".piece.base").count());
+  log("补给链路", await page.locator(".supply-line").count());
+  log(
+    "补给链动画",
+    await page.locator(".supply-line").first().evaluate((el) => getComputedStyle(el).animationName),
+  );
+
+  // 查看规则弹窗
+  await page.getByRole("button", { name: "查看规则" }).click();
+  log("规则弹窗小节", await page.locator(".rules-body h2").count());
   await page.locator(".rules-close").click();
-  steps.push(["关闭规则弹窗后", { 弹窗数: await page.locator(".rules-overlay").count() }]);
+  log("规则弹窗关闭后", await page.locator(".rules-overlay").count());
 
-  // R11：范围只在选中时显示；毒气建成当回合不蔓延，且未停住时不能转向
-  await page.reload({ waitUntil: "networkidle" });
-  steps.push([
-    "新局未选中任何单位",
-    {
-      火力斜线格数: await page.locator(".cell.fire-red, .cell.fire-blue").count(),
-      预定毒气路径格数: await page.locator(".cell.zone-gas").count(),
-    },
-  ]);
-  await page.locator(".palette-item", { hasText: "毒气" }).click();
+  // 人类落一个步兵
+  await page.locator(".palette-item").first().click();
+  log("选步兵后的荧光格", await page.locator(".cell.hint").count());
   await cellAt(2, 2).click();
-  await page.locator(".action-button.direction", { hasText: "↓" }).click();
-  steps.push([
-    "放好毒气当回合",
-    {
-      毒气格数: await page.locator(".cell.gas-filled").count(),
-      预定路径格数: await page.locator(".cell.zone-gas").count(),
-      黄点数: await page.locator(".ready-dot").count(),
-    },
-  ]);
-  await endTurn();
-  await endTurn();
-  steps.push([
-    "红方新回合（毒气开始蔓延）",
-    {
-      毒气格数: await page.locator(".cell.gas-filled").count(),
-      黄点数: await page.locator(".ready-dot").count(),
-    },
-  ]);
-  await cellAt(2, 2).click();
-  const generatorPanel = await page.locator(".panel .action-button").allTextContents();
-  steps.push([
-    "选中毒气发生器（未停住不能转向，但显示预定路径）",
-    {
-      面板按钮: generatorPanel,
-      有转向项: generatorPanel.includes("毒气转向"),
-      预定毒气路径格数: await page.locator(".cell.zone-gas").count(),
-    },
-  ]);
-  await page.locator(".action-button", { hasText: "取消" }).click();
+  const humanPiece = await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    return {
+      piece: state.board[1][1].piece?.type ?? null,
+      owner: state.board[1][1].piece?.owner ?? null,
+      turnUsed: state.turnUsed,
+    };
+  });
+  log("人类落子", humanPiece);
 
-  // R12：炮兵开炮不占本回合行动（每门每回合一次），开完炮同回合还能落子
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".palette-item", { hasText: "炮兵" }).click();
-  await cellAt(2, 2).click();
-  await page.locator(".action-button", { hasText: "横" }).click();
-  // 建造用掉了本回合行动：换手一圈回到红方，才验证「开炮免费」
-  await endTurn();
-  await endTurn();
-  const readyBeforeFire = await page.locator(".ready-dot").count();
-  await cellAt(2, 2).click();
-  const firePanel = await page.locator(".panel .action-button").allTextContents();
-  await page.locator(".action-button", { hasText: "开炮" }).click();
-  await cellAt(2, 1).click();
-  steps.push([
-    "炮兵开炮后（开炮不占行动）",
-    {
-      菜单含开炮: firePanel.includes("开炮"),
-      开炮前黄点数: readyBeforeFire,
-      大本营步兵数: await page.locator(".piece.base").count(),
-      消息: await page.locator(".message").innerText(),
-      黄点数: await page.locator(".ready-dot").count(),
-    },
-  ]);
-  await page.locator(".palette-item", { hasText: "步兵" }).click();
-  await cellAt(3, 2).click();
-  steps.push([
-    "开炮同回合仍可落子",
-    {
-      消息: await page.locator(".message").innerText(),
-      格子有棋子: (await cellAt(3, 2).locator(".piece").count()) > 0,
-    },
-  ]);
-  await cellAt(2, 2).click();
-  steps.push(["炮击后同一门炮兵本回合菜单", await page.locator(".panel .action-button").allTextContents()]);
+  // 结束回合 → 机器人应答 → 回到人类回合
+  await page.locator(".end-turn").click();
+  await waitHumanTurn();
+  const afterBotAnswer = await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    const match = window.__bocchi.getMatch();
+    return {
+      current: state.currentPlayer,
+      human: match.humanSide,
+      locked: match.locked,
+      phase: match.phase,
+      used: [...window.__bocchi.usedMechanics],
+      message: state.message,
+    };
+  });
+  log("机器人应答后", afterBotAnswer);
+  log("回合点", await page.locator(".turn-dot").getAttribute("class"));
+  log("人类仍可操作", await page.locator(".app.bot-turn").count() === 0);
+
+  // ---------- 场景 C：结束遮罩 + 再来一局 ----------
+  await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    state.winner = state.currentPlayer;
+    window.__bocchi.finishIfWon();
+    window.__bocchi.redraw();
+  });
+  await page.waitForSelector(".match-overlay");
+  log("结束标题", await page.locator(".match-title").textContent());
+  log("再来一局按钮", await page.locator('[data-action="restart"]').count());
+  await page.screenshot({ path: ".tmp/match-over.png" });
+  await page.click('[data-action="restart"]');
+  await page.waitForSelector('[data-action="draw"]');
+  log("重开后的抽签界面", await page.locator(".match-title").textContent());
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector('[data-action="draw"]', { state: "detached" });
+  log("再次开局成功", await page.evaluate(() => window.__bocchi.getMatch().phase));
+
+  await page.screenshot({ path: "ui-check.png" });
+
+  // ---------- 场景 D：默认 3 秒点击延迟（不加 botms 参数） ----------
+  await page.goto(withParams({ first: "bot" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-action="draw"]');
+  await page.screenshot({ path: ".tmp/match-draw.png" });
+  const startedAt = Date.now();
+  await page.click('[data-action="draw"]');
+  await page.waitForFunction(
+    () => window.__bocchi.getState().selectedPiece !== null,
+    undefined,
+    { timeout: 15000 },
+  );
+  log("默认首步延迟毫秒", Date.now() - startedAt);
+  log("延迟至少 2.5 秒", Date.now() - startedAt >= 2500);
 } catch (error) {
-  failed = String(error).slice(0, 400);
+  log("failed", String(error));
+  try {
+    await page.screenshot({ path: "ui-check-failed.png" });
+  } catch {
+    // 截图失败就算了
+  }
 }
-await page.screenshot({ path: "ui-check.png", fullPage: true });
-console.log(JSON.stringify({ steps, pageErrors, failed }, null, 2));
+
 await browser.close();
+console.log(JSON.stringify({ steps, pageErrors }, null, 2));

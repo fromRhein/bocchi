@@ -277,10 +277,8 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
     state.message = "本回合已经行动过了，请点「进入下一回合」";
     return;
   }
-  if (state.demolitionUsed) {
-    state.message = "本回合已经拆过一次了，请点「进入下一回合」";
-    return;
-  }
+  // 拆除不占本回合行动（规则），所以拆过一次之后仍然可以正常选棋子建造，
+  // 这里不再用 demolitionUsed 拦截，否则「拆完还能建造」的规则就被破坏了。
   clearSelection(state);
   state.railPlan = [];
   state.selectedPiece = choice;

@@ -1,6 +1,9 @@
 import "./style.css";
 import { audio } from "./audio/engine";
 import type { SoundId } from "./audio/engine";
+import { chooseBotMove } from "./ai/bot";
+import { clicksForMove, mechanicOf } from "./ai/moves";
+import type { BotClick, Mechanic } from "./ai/moves";
 import {
   cancelPending,
   chooseAction,
@@ -12,17 +15,45 @@ import {
   selectPiece,
   undo,
 } from "./game/game";
+import type { GameState } from "./game/game";
 import { mountGame } from "./ui/render";
-import type { GameView } from "./ui/render";
+import type { BotCursor, GameView, MatchView } from "./ui/render";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app === null) {
   throw new Error("找不到挂载点 #app");
 }
 
-const state = createGame();
+const params = new URLSearchParams(window.location.search);
+// 机器人每次点击前的停顿（毫秒）：按规则默认 3 秒，自动化脚本可用 ?botms=0 关掉
+// 注意不能直接 Number(params.get("botms"))：没有参数时 Number(null) === 0，
+// 会让默认值失效、机器人瞬移。先判断参数是否存在。
+const rawDelay = params.get("botms");
+const parsedDelay = rawDelay === null ? Number.NaN : Number(rawDelay);
+const BOT_CLICK_DELAY = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 3000;
+// 抽签本来是随机的，自动化测试用 ?first=bot / ?first=human 固定先后手
+const FORCED_FIRST = params.get("first");
 
+let state: GameState = createGame();
 let view: GameView;
+
+let match: MatchView = {
+  phase: "draw",
+  humanSide: null,
+  botSide: null,
+  locked: true,
+  botThinking: false,
+  cursor: null,
+};
+
+/** 机器人本局用过的机制：覆盖奖励与「所有功能都会用」的验证都用它 */
+const usedMechanics = new Set<Mechanic>();
+
+/** 换局时自增，让还在跑的机器人协程自行退出 */
+let runToken = 0;
+
+/** 人类能悔到的最早位置：机器人的操作不允许被人类悔掉 */
+let humanUndoFloor = 0;
 
 /** 把队列里的音效事件播放掉 */
 function flushSounds(): void {
@@ -32,15 +63,21 @@ function flushSounds(): void {
 
 /** 每次改动后重绘 */
 function redraw(): void {
-  view.render(state);
+  view.render(state, match);
+}
+
+/** 等一会儿（机器人点一下的时间间隔） */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
 }
 
 /**
  * 浏览器要求「先有用户手势」才允许出声，所以每次手势都试着解锁，
  * 直到 AudioContext 真正 running（这时起播的配乐才有声音）才把监听摘掉。
- *
- * iPad / iOS Safari 只认 touchend 一类触摸事件，桌面浏览器用 pointerdown/click，
- * 键盘操作走 keydown，所以四种都挂上，成功后再一起摘掉。
+ * iPad / iOS Safari 只认 touchend 一类触摸事件，桌面用 pointerdown/click，
+ * 键盘走 keydown，四种都挂上，成功后再一起摘掉。
  */
 const UNLOCK_EVENTS = ["pointerdown", "touchend", "click", "keydown"] as const;
 
@@ -52,54 +89,246 @@ function unlockAudio(): void {
 
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
+/** 人类现在能否操作：必须是自己的回合、没被锁、棋局没结束 */
+function humanCanAct(): boolean {
+  return (
+    match.phase === "playing" &&
+    !match.locked &&
+    state.winner === null &&
+    state.currentPlayer === match.humanSide
+  );
+}
+
+/** 棋局刚结束时切到结束界面 */
+function finishIfWon(): void {
+  if (state.winner === null) return;
+  match.phase = "over";
+  match.locked = true;
+  match.botThinking = false;
+  match.cursor = null;
+}
+
+/** 抽签：随机决定谁先手（先手执红方），然后开局 */
+function startMatch(): void {
+  runToken += 1;
+  state = createGame();
+  usedMechanics.clear();
+  const botFirst =
+    FORCED_FIRST === "bot" ? true : FORCED_FIRST === "human" ? false : Math.random() < 0.5;
+  match = {
+    phase: "playing",
+    humanSide: botFirst ? "blue" : "red",
+    botSide: botFirst ? "red" : "blue",
+    locked: false,
+    botThinking: false,
+    cursor: null,
+  };
+  humanUndoFloor = 0;
+  redraw();
+  if (botFirst) {
+    runToken += 1;
+    void runBotTurn(runToken);
+  }
+}
+
+/** 再来一局：回到抽签界面 */
+function backToDraw(): void {
+  runToken += 1;
+  state = createGame();
+  usedMechanics.clear();
+  match = {
+    phase: "draw",
+    humanSide: null,
+    botSide: null,
+    locked: true,
+    botThinking: false,
+    cursor: null,
+  };
+  humanUndoFloor = 0;
+  redraw();
+}
+
+/** 如果现在轮到机器人，就让机器人开始操作 */
+function maybeBotTurn(): void {
+  if (match.phase !== "playing" || state.winner !== null) return;
+  if (state.currentPlayer !== match.botSide) return;
+  runToken += 1;
+  void runBotTurn(runToken);
+}
+
+/** 执行机器人的一次点击（直接调引擎，和人类点按钮走同一条路） */
+function executeBotClick(click: BotClick): void {
+  switch (click.kind) {
+    case "palette":
+      selectPiece(state, click.choice);
+      break;
+    case "cell":
+      handleCellClick(state, click.coord);
+      break;
+    case "action":
+      chooseAction(state, click.option);
+      break;
+    case "orientation":
+      chooseOrientation(state, click.value);
+      break;
+    case "demolishConfirm":
+      confirmDemolition(state);
+      break;
+    case "endTurn":
+      endTurn(state);
+      break;
+  }
+}
+
+/** 点击对应的红点位置（棋盘格子 / 侧栏按钮） */
+function cursorFor(click: BotClick): BotCursor {
+  switch (click.kind) {
+    case "cell":
+      return { kind: "cell", coord: click.coord };
+    case "palette":
+      return { kind: "element", selector: '[data-choice="' + click.choice + '"]' };
+    case "action":
+      return { kind: "element", selector: '[data-action="' + click.option + '"]' };
+    case "orientation":
+      return { kind: "element", selector: '[data-orientation="' + click.value + '"]' };
+    case "demolishConfirm":
+      return { kind: "element", selector: '[data-action="demolishConfirm"]' };
+    case "endTurn":
+      return { kind: "element", selector: ".end-turn" };
+  }
+}
+
+/**
+ * 机器人走完自己的整个回合：不断做决策 → 红点移过去 → 停一下 → 点击，
+ * 直到把回合交还给人类或分出胜负。
+ */
+async function runBotTurn(token: number): Promise<void> {
+  if (match.phase !== "playing" || state.winner !== null) return;
+  match.locked = true;
+  match.botThinking = true;
+  redraw();
+  let steps = 0;
+  while (token === runToken && state.winner === null && state.currentPlayer === match.botSide) {
+    steps += 1;
+    if (steps > 80) break;
+    const move = chooseBotMove(state, usedMechanics);
+    const mechanic = mechanicOf(move);
+    if (mechanic !== null) usedMechanics.add(mechanic);
+    for (const click of clicksForMove(move)) {
+      if (token !== runToken || state.winner !== null) break;
+      match.cursor = cursorFor(click);
+      redraw();
+      if (BOT_CLICK_DELAY > 0) await delay(BOT_CLICK_DELAY);
+      if (token !== runToken) return;
+      executeBotClick(click);
+      flushSounds();
+      redraw();
+    }
+  }
+  if (token !== runToken) return;
+  match.cursor = null;
+  match.locked = false;
+  match.botThinking = false;
+  if (state.winner !== null) {
+    match.phase = "over";
+    match.locked = true;
+  }
+  humanUndoFloor = state.history.length;
+  redraw();
+}
+
 view = mountGame(app, {
   onSelectPalette(choice) {
+    if (!humanCanAct()) return;
     selectPiece(state, choice);
     flushSounds();
     redraw();
   },
   onCellClick(coord) {
+    if (!humanCanAct()) return;
     handleCellClick(state, coord);
     flushSounds();
+    finishIfWon();
     redraw();
   },
   onEndTurn() {
+    if (!humanCanAct()) return;
     endTurn(state);
     flushSounds();
+    finishIfWon();
     redraw();
+    maybeBotTurn();
   },
   onUndo() {
-    if (state.history.length === 0) {
-      state.message = "当前没有可以悔棋的操作";
+    if (!humanCanAct()) return;
+    // 只能悔自己的操作：不能把机器人的棋悔掉
+    if (state.history.length <= humanUndoFloor) {
+      state.message = "没有可以悔棋的己方操作";
       redraw();
       return;
     }
-    // 规则：悔棋需要征得敌方同意（热座用一个确认框代表敌方同意）
+    // 规则：悔棋需要征得敌方同意（人机对局用一个确认框代表机器人同意）
     if (!window.confirm("悔棋需要征得敌方同意，已征得同意？")) return;
     undo(state);
     flushSounds();
     redraw();
   },
   onAction(kind) {
+    if (!humanCanAct()) return;
     chooseAction(state, kind);
     flushSounds();
+    finishIfWon();
     redraw();
   },
   onOrientation(value) {
+    if (!humanCanAct()) return;
     chooseOrientation(state, value);
     flushSounds();
+    finishIfWon();
     redraw();
   },
   onDemolishConfirm() {
+    if (!humanCanAct()) return;
     confirmDemolition(state);
     flushSounds();
+    finishIfWon();
     redraw();
   },
   onCancel() {
+    if (!humanCanAct()) return;
     cancelPending(state);
     flushSounds();
     redraw();
   },
+  onDraw() {
+    startMatch();
+  },
+  onRestart() {
+    backToDraw();
+  },
 });
+
+// 给自动化脚本留一个只读-ish 的观测口（不含任何作弊入口）
+declare global {
+  interface Window {
+    __bocchi?: {
+      getState: () => GameState;
+      getMatch: () => MatchView;
+      redraw: () => void;
+      startMatch: () => void;
+      finishIfWon: () => void;
+      usedMechanics: Set<Mechanic>;
+    };
+  }
+}
+
+window.__bocchi = {
+  getState: () => state,
+  getMatch: () => match,
+  redraw,
+  startMatch,
+  finishIfWon,
+  usedMechanics,
+};
 
 redraw();

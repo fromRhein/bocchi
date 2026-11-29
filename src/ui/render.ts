@@ -75,9 +75,31 @@ export interface GameHandlers {
   onOrientation: (value: Orientation | Direction8) => void;
   onDemolishConfirm: () => void;
   onCancel: () => void;
+  /** 抽签：随机决定人机先后手 */
+  onDraw: () => void;
+  /** 再来一局：回到抽签界面 */
+  onRestart: () => void;
 }
 
-export type GameView = { render: (state: GameState) => void };
+/** 对局阶段：抽签 / 对弈中 / 已结束 */
+export type MatchPhase = "draw" | "playing" | "over";
+
+/** 机器人鼠标位置：棋盘格子，或侧栏里的某个按钮 */
+export type BotCursor = { kind: "cell"; coord: Coord } | { kind: "element"; selector: string };
+
+/** 主程序交给渲染层的人机对局信息 */
+export interface MatchView {
+  phase: MatchPhase;
+  humanSide: Player | null;
+  botSide: Player | null;
+  /** 人类输入被锁住（机器人正在操作，或还没抽签） */
+  locked: boolean;
+  /** 机器人正在思考 / 操作 */
+  botThinking: boolean;
+  cursor: BotCursor | null;
+}
+
+export type GameView = { render: (state: GameState, match: MatchView) => void };
 
 /** 造一个元素 */
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -325,6 +347,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const box = element("div", "palette");
     for (const item of PALETTE) {
       const button = element("button", "palette-item");
+      button.dataset.choice = item.choice;
       button.append(createPaletteIcon(item.choice), element("span", "palette-text", item.label));
       if (state.selectedPiece === item.choice) button.classList.add("active");
       if (state.turnUsed || state.demolitionUsed) button.classList.add("disabled");
@@ -362,6 +385,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const row = element("div", "panel-row");
     for (const option of state.menu.options) {
       const button = element("button", "action-button", ACTION_LABEL[option]);
+      button.dataset.action = option;
       button.addEventListener("click", () => handlers.onAction(option));
       row.append(button);
     }
@@ -400,12 +424,14 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       ];
       for (const option of options) {
         const button = element("button", "action-button", option.label);
+        button.dataset.orientation = option.value;
         button.addEventListener("click", () => handlers.onOrientation(option.value));
         row.append(button);
       }
     } else {
       for (const key of Object.keys(DIRECTION_LABEL) as Direction8[]) {
         const button = element("button", "action-button direction", DIRECTION_LABEL[key]);
+        button.dataset.orientation = key;
         button.addEventListener("click", () => handlers.onOrientation(key));
         row.append(button);
       }
@@ -431,6 +457,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     );
     const row = element("div", "panel-row");
     const confirm = element("button", "action-button primary", "确认拆除");
+    confirm.dataset.action = "demolishConfirm";
     confirm.addEventListener("click", () => handlers.onDemolishConfirm());
     const cancel = element("button", "action-button ghost", "取消");
     cancel.addEventListener("click", () => handlers.onCancel());
@@ -441,6 +468,77 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
 
   /** 当前打开的规则弹窗（同时只允许一个） */
   let rulesOverlay: HTMLElement | null = null;
+
+  /** 抽签 / 结束遮罩（每次渲染重建，避免叠层） */
+  let matchOverlay: HTMLElement | null = null;
+
+  /** 顶部对局信息：谁执哪一方、机器人是否正在操作 */
+  function renderMatchInfo(match: MatchView): HTMLElement {
+    const box = element("div", "match-info");
+    if (match.phase === "draw" || match.humanSide === null || match.botSide === null) {
+      box.append(element("div", "match-line", "还没有抽签"));
+      return box;
+    }
+    const sideName = (player: Player): string => {
+      const color = player === "red" ? "红方" : "蓝方";
+      return color + (player === "red" ? "（先手）" : "（后手）");
+    };
+    box.append(
+      element("div", "match-line", "你：" + sideName(match.humanSide)),
+      element("div", "match-line", "机器人：" + sideName(match.botSide)),
+    );
+    if (match.botThinking) box.append(element("div", "match-line bot-thinking", "机器人正在操作…"));
+    return box;
+  }
+
+  /** 抽签界面与结束界面（对弈中不显示） */
+  function renderMatchOverlay(match: MatchView, state: GameState): HTMLElement | null {
+    if (match.phase === "playing") return null;
+    const overlay = element("div", "match-overlay");
+    const card = element("div", "match-card");
+    if (match.phase === "draw") {
+      card.append(
+        element("div", "match-title", "人机对决"),
+        element("p", "match-text", "抽签决定先后手：先手执红方。"),
+      );
+      const draw = element("button", "action-button primary", "抽签");
+      draw.dataset.action = "draw";
+      draw.addEventListener("click", () => handlers.onDraw());
+      card.append(draw);
+    } else {
+      const humanWon = state.winner !== null && state.winner === match.humanSide;
+      card.append(
+        element("div", "match-title", humanWon ? "你赢了！" : "机器人获胜"),
+        element("p", "match-text", (state.winner === "red" ? "红方" : "蓝方") + "获胜。"),
+      );
+      const restart = element("button", "action-button primary", "再来一局");
+      restart.dataset.action = "restart";
+      restart.addEventListener("click", () => handlers.onRestart());
+      card.append(restart);
+    }
+    overlay.append(card);
+    return overlay;
+  }
+
+  /** 把红点放到目标元素中心，表示机器人正在点这里 */
+  function placeCursor(cursor: BotCursor): HTMLElement {
+    const dot = element("div", "bot-cursor");
+    let target: Element | null = null;
+    if (cursor.kind === "cell") {
+      target = wrapper.querySelector(
+        '.cell[data-row="' + cursor.coord.row + '"][data-col="' + cursor.coord.col + '"]',
+      );
+    } else {
+      target = wrapper.querySelector(cursor.selector);
+    }
+    if (target === null) return dot;
+    target.classList.add("bot-hover");
+    const rect = target.getBoundingClientRect();
+    const base = wrapper.getBoundingClientRect();
+    dot.style.left = rect.left - base.left + rect.width / 2 + "px";
+    dot.style.top = rect.top - base.top + rect.height / 2 + "px";
+    return dot;
+  }
 
   /** 关闭规则弹窗 */
   function closeRules(): void {
@@ -485,8 +583,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         ? "进入下一回合（铺设铁路）"
         : "进入下一回合";
     const endTurn = element("button", "action-button primary end-turn", label);
+    endTurn.dataset.action = "endTurn";
     endTurn.addEventListener("click", () => handlers.onEndTurn());
     const undoButton = element("button", "action-button ghost", "悔棋");
+    undoButton.dataset.action = "undo";
     undoButton.addEventListener("click", () => handlers.onUndo());
     const rulesButton = element("button", "action-button ghost", "查看规则");
     rulesButton.addEventListener("click", () => openRules());
@@ -498,7 +598,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return box;
   }
 
-  function render(state: GameState): void {
+  function render(state: GameState, match: MatchView): void {
     const highlights = getHighlightCells(state);
     const supply = supplyView(state);
     const protection = {
@@ -531,7 +631,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
 
     side.innerHTML = "";
-    side.append(renderPalette(state), renderCounts(state));
+    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match));
     const menu = renderMenu(state);
     if (menu) side.append(menu);
     const orientation = renderOrientation(state);
@@ -541,6 +641,18 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     side.append(renderTurnBox(state));
     // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示
     if (!state.winner) side.append(element("div", "message", state.message));
+
+    // 人机对决：输入锁（机器人操作时人类不能点）+ 抽签/结束遮罩 + 机器人红点
+    wrapper.classList.toggle("bot-turn", match.locked);
+    if (matchOverlay !== null) {
+      matchOverlay.remove();
+      matchOverlay = null;
+    }
+    matchOverlay = renderMatchOverlay(match, state);
+    if (matchOverlay !== null) wrapper.append(matchOverlay);
+    const previousCursor = wrapper.querySelector(".bot-cursor");
+    if (previousCursor !== null) previousCursor.remove();
+    if (match.cursor !== null) wrapper.append(placeCursor(match.cursor));
   }
 
   return { render };

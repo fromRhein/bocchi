@@ -616,3 +616,99 @@ body {
   padding: 0 3px;
   font-size: 12px;
 }
+
+/* ===== R14 人机对决 ===== */
+.app {
+  position: relative;
+}
+
+/* 机器人视角的红点鼠标 */
+.bot-cursor {
+  position: absolute;
+  z-index: 60;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d0342c;
+  box-shadow: 0 0 0 3px rgba(208, 52, 44, 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: left 0.18s ease, top 0.18s ease;
+}
+
+/* 机器人操作时：棋盘与侧栏都不能点，选项全部灰掉 */
+.app.bot-turn .board,
+.app.bot-turn .side {
+  pointer-events: none;
+}
+
+.app.bot-turn .palette-item,
+.app.bot-turn .action-button {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+/* 红点正指向的按钮描一圈红边 */
+.bot-hover {
+  outline: 2px solid #d0342c;
+  outline-offset: 2px;
+}
+
+/* 侧栏里的对局信息 */
+.match-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid #c9bfa8;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.5);
+  font-size: 13px;
+  color: #5a5145;
+}
+
+.match-info .bot-thinking {
+  color: #b03024;
+  font-weight: 600;
+}
+
+/* 抽签 / 结束遮罩 */
+.match-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 25, 20, 0.55);
+}
+
+.match-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-width: 300px;
+  padding: 26px 32px;
+  border: 2px solid #6d6250;
+  border-radius: 10px;
+  background: #fbf7eb;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+}
+
+.match-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #3f372c;
+}
+
+.match-text {
+  margin: 0;
+  color: #5a5145;
+  font-size: 14px;
+}
+
+.match-card .action-button.primary {
+  padding: 8px 22px;
+  font-size: 16px;
+}

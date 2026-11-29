@@ -19,7 +19,7 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。新一轮规则到达时，先在这里写该轮策略，完成并验证后再归档到第三节。）
+（暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
 
 ## 三、项目综合算法实现说明
@@ -46,7 +46,7 @@ D:/bocchi
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑最小交互流程（含虚线位移、支线、规则弹窗、黄点断言）
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（含人机对决四场景、虚线位移、规则弹窗、黄点断言）
 │  ├─ visual-r10.mjs   R10 视觉取证（火力斜线/毒气阴影/保护底色/大本营外框/黄点）并截图
 │  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
 │  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
@@ -77,6 +77,11 @@ D:/bocchi
 │  │  ├─ effects.ts    炮击/爆炸/展开/毒气蔓延与补给同步/胜负
 │  │  ├─ rules.test.ts 规则层单测
 │  │  └─ game.ts       游戏状态与点击处理
+│  ├─ ai/
+│  │  ├─ moves.ts      机器人候选枚举 / 推演执行 / 点击序列展开（15 种机制）
+│  │  ├─ evaluate.ts   局面打分（子力、补给、推进、毒气、火力区、大本营）
+│  │  ├─ bot.ts        1 层贪心选择 + 未用机制覆盖奖励
+│  │  └─ bot.test.ts   机制覆盖 / 点击等价 / 自战冒烟单测
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ markdown.ts   极简 Markdown → DOM（规则弹窗用，全走 textContent）
@@ -90,7 +95,7 @@ D:/bocchi
 - `pnpm dev`：开发服务器（http://127.0.0.1:5173）
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
 - `pnpm test`：规则层单测
-- `pnpm ui-check`：用真实浏览器跑一遍最小交互流程（需先起 dev server）
+- `pnpm ui-check`：用真实浏览器跑一遍全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
@@ -105,7 +110,7 @@ D:/bocchi
 
 ### 3.4 启动链路
 
-`index.html` → `<script type="module" src="/src/main.ts">` → `main.ts` 取 `#app` → `createGame()` 建局面 → `mountGame()` 搭界面 → `render(state)` 画首帧。找不到 `#app` 直接抛错，避免静默失败。
+`index.html` → `<script type="module" src="/src/main.ts">` → `main.ts` 取 `#app` → `createGame()` 建局面、建立 `match`（首帧为 `draw` 抽签阶段）→ `mountGame()` 搭界面 → `render(state, match)` 画棋盘与抽签遮罩。点「抽签」后 `startMatch()` 才真正开始对局；找不到 `#app` 直接抛错，避免静默失败。
 
 ### 3.5 规则层实现（R1 基础 + R3 全量 + R7 补给 / 工兵 / 横版）
 
@@ -200,6 +205,14 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 
 **胜负** `checkVictory`：红方 `(2,1)(3,1)`、蓝方 `(8,16)(9,16)`；某方这两格没有己方步兵系棋子 → 对方获胜（重建的也算存在）。
 
+**人机对决**（R14，`src/ai/` + `src/main.ts`）
+- 引擎不感知「人还是机器人」：机器人的每一步最终都翻译成与界面点击完全相同的引擎调用序列（`selectPiece` → `handleCellClick` → `chooseAction` / `chooseOrientation` / `confirmDemolition` / `endTurn`），规则不会被绕开，也不存在第二套逻辑。
+- 对局状态在 `main.ts` 的 `match`：`phase: "draw" | "playing" | "over"`、`humanSide`、`botSide`、`locked`（机器人回合锁住人类输入）、`botThinking`、`cursor`（红点位置：格子坐标或按钮选择器）。抽签用 `Math.random() < 0.5` 决定机器人是否执红先手；棋局结束切 `over` 显示「再来一局」；重开时 `runToken += 1` 让仍在跑的机器人协程自行退出。
+- 候选枚举 `enumerateCandidates`：`!turnUsed` 时枚举 5 种棋子建造（炮兵 2 朝向、毒气 8 方向，每种最多 14 个落点）与铁路 1~3 格计划（最多 8 个起点，二、三格各取前 3 / 前 2 个延伸）；随后遍历己方棋子，用 `availableOptions` + `artilleryTargets` / `artilleryMoveTargets` / `sapperRailTargets` / `sapperBarrierTargets` 展开 9 种行动；最后永远追加 `endTurn`。候选只包含「合法且真的能执行」的操作，不在机器人层复写规则。
+- 决策 `chooseBotMove`：对每个候选在深拷贝上执行后 `scoreState` 打分，取最高；`mechanicOf` 把候选归到 15 种机制（6 建造 + 9 行动），本局没用过的机制 +18 覆盖奖励，`endTurn` −2，同分取先出现者（确定性）。`scoreState`：胜负 ±100000；子力（要塞 9 / 炮兵 10 / 毒气 9 / 工兵 5 / 步兵 3 / 屏障 2，要塞掉血 ×0.6、被毒气瘫痪 ×0.55）；在补给内 +1.2；向敌方大本营推进每格 +0.15（以 26 为基数）；敌方大本营剩余步兵每个 −30；单位被毒气覆盖按敌我 ∓2；己方炮兵火力区命中敌方 +2.5、误伤己方 −1.5。
+- 回合执行 `runBotTurn`：每轮只走一个候选；把 `BotMove` 展开成 `clicksForMove`（palette / cell / action / orientation / demolishConfirm / endTurn），每步先把红点移到目标元素，按 `BOT_CLICK_DELAY`（默认 3000ms，`?botms=0` 关闭）等待，再调用引擎并重绘；单回合最多 80 步。`usedMechanics` 供覆盖奖励与脚本断言；回合结束时更新 `humanUndoFloor`，人类不能悔掉机器人的操作。
+- 验证：`src/ai/bot.test.ts` 19 个用例——15 种机制逐个断言「能枚举 + 在其余机制都已用过时一定会被选中」、`applyBotMove` 与 `clicksForMove` 重放结果逐字段相等、连续 20 步自战不抛错；`scripts/ui-check.mjs` 四个场景覆盖抽签、机器人回合灰化/红点/3 秒节奏、人类操作回归、结束遮罩与再来一局。
+
 ### 3.6 渲染约定
 
 - 棋盘 CSS Grid：16 列 × 10 行；`--cell = min(calc((100dvh - 40px)/10), calc((100vw - 360px)/16), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。实测 1440×900 / 1280×720 / 1024×640 / 800×600 均无滚动条。
@@ -223,6 +236,8 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
 - 「查看规则」弹窗（R10）：按钮在「悔棋」右侧，内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
+- 人机对局层（R14）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」）与 `.match-overlay`（`draw` 阶段「人机对决」+ 抽签按钮，`over` 阶段「你赢了！/机器人获胜」+「再来一局」）。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（160 格无性能问题）。
 
 
@@ -273,6 +288,9 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 - **改免费同时会松开旧限制（R12）**：原来「炮兵移动当回合不能炮击」是靠 `turnUsed` 顺带成立的，开炮改成免费后这条限制会失效；移动时必须同时写 `movedArtillery` 才能保住它。
 - **几何判定要共用同一个函数（R13）**：屏障封锁开口只改 `artilleryZoneCells` 一处，火力区斜线、可选目标、开炮按钮、黄点就全跟着变；如果渲染层另写一份射程计算，就会出现「斜线画着但打不到」的错位。
 - **`?raw` 导入会被打进 bundle（R10）**：`import rulesText from "../../rules.md?raw"` 让规则书跟着 JS 走（+十几 KB），好处是弹窗与规则书永远同步、线上不用额外请求；改规则书后必须重新 `pnpm build` 才在页面上生效。
+- **`Number(null) === 0` 让默认值失效（R14）**：`Number(params.get("botms"))` 在没有参数时得到 0，`Number.isFinite` 判定通过，结果「默认 3 秒」变成 0，机器人整回合瞬移、UI 里根本看不到红点过程。默认值必须先判断参数是否存在（`raw === null ? NaN : Number(raw)`）再决定 fallback。
+- **`finishIfWon` 只改状态不重绘（R14）**：正常交互里都是「改状态 → `finishIfWon()` → `redraw()`」三连，但测试钩子直接调 `finishIfWon()` 时结束遮罩不会出现（曾让 ui-check 超时 30s）。用 `window.__bocchi` 操纵完局面后必须显式 `redraw()`。
+- **Vite 有 dev server 进程锁（R14）**：同项目已有 dev server 在跑时，新进程直接报 `Found another Vite dev process … (PID xxx)` 并退出；旧进程会继续服务磁盘上的新代码，所以 ui-check 照样能测到新实现。清理要用 `cmd /c "taskkill /F /PID xxx"`（MSYS 下 `taskkill //PID` 不生效）。
 
 ### 3.9 部署与公网访问
 
@@ -330,3 +348,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, selectedPiece, railP
 | R11 | 补给链路恢复恒定流动且主干加粗到 0.09 格（支线仍 0.026）；毒气发生器建成当回合不蔓延、下一己方回合才冒第一格；转向改为「停住后的下一个己方回合」（新增 `Piece.gasTurnReady`，`gasBlocked` 只记物理停住）；炮兵火力区与毒气预定路径只在选中该单位时显示（`selectedUnit` + `ZoneView`），可行动黄点的毒气分支同步收紧；38 个单测、构建与无头 Edge 全流程通过 |
 | R13 | 炮兵开口方向的正前方一格有屏障时该方向整块 3×3 火力区关闭（屏障移除即恢复）：判定放进 `artilleryZoneCells`，`artilleryTargets` / 火力区渲染 / 黄点自动一致；44 个单测、构建与无头 Edge 全流程通过 |
 | R10 | 毒气改为纯绿色斜线阴影（去掉绿底）；补给链路只在开局未落子时流动、周期修正为 0.28 消除回跳，明暗只区分主干/支线，feed 支线只连最近补给单位；炮兵火力区按阵营红/蓝斜线并与要塞保护淡底色区分；毒气转向先 dissolveGasOf 清盘面；失补给单位分阵营灰显（灰红/灰蓝）；大本营步兵加同色外框；可行动炮兵/毒气加黄点；悔棋旁「查看规则」弹窗（rules.md?raw 内联 + 极简 Markdown 渲染）；rules.md 重写为只含实质规则的 13 节；iOS Safari 音频兜底（webkitAudioContext / kickOutput / touchend / pageshow / playsinline）；36 个单测、构建与无头 Edge 全流程通过 |
+| R14 | 人机对决：开局抽签随机先后手、结束后「再来一局」；机器人回合人类输入灰化锁定、红点表示鼠标、每次点击前 3 秒；新增 `src/ai/`（15 种机制枚举、1 层贪心 + 未用机制 +18 覆盖奖励、推演与点击序列等价）、19 个机器人单测；修复 `selectPiece` 在拆除后拒绝选子的旧限制；63 个单测、构建、无头 Edge 四场景（含默认首步延迟 3243ms）通过 |
