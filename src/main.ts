@@ -38,15 +38,19 @@ function redraw(): void {
 /**
  * 浏览器要求「先有用户手势」才允许出声，所以每次手势都试着解锁，
  * 直到 AudioContext 真正 running（这时起播的配乐才有声音）才把监听摘掉。
+ *
+ * iPad / iOS Safari 只认 touchend 一类触摸事件，桌面浏览器用 pointerdown/click，
+ * 键盘操作走 keydown，所以四种都挂上，成功后再一起摘掉。
  */
+const UNLOCK_EVENTS = ["pointerdown", "touchend", "click", "keydown"] as const;
+
 function unlockAudio(): void {
   audio.unlock();
   if (!audio.isRunning()) return;
-  window.removeEventListener("pointerdown", unlockAudio);
-  window.removeEventListener("keydown", unlockAudio);
+  for (const name of UNLOCK_EVENTS) window.removeEventListener(name, unlockAudio);
 }
-window.addEventListener("pointerdown", unlockAudio);
-window.addEventListener("keydown", unlockAudio);
+
+for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
 view = mountGame(app, {
   onSelectPalette(choice) {

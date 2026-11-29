@@ -115,7 +115,14 @@ class SoundEngine {
     return this.ctx !== null && this.ctx.state === "running";
   }
 
-  /** 在用户手势里调用：建立或恢复 AudioContext，并起播背景音乐与环境音 */
+  /**
+   * 在用户手势里调用：建立或恢复 AudioContext，并起播背景音乐与环境音。
+   *
+   * iOS / iPadOS 的 Safari 比桌面严格得多：
+   * - 上下文必须在手势回调里创建并 resume，否则一直是 suspended，接进它的声音全是哑的；
+   * - 即使 resume 了，也常要真的播放一个音源才算「解锁」，所以这里补一个 1 帧静音 buffer；
+   * - 已经建好的 <audio> 元素也要在同一手势里再 play() 一次，否则会停在 paused。
+   */
   unlock(): void {
     if (this.ctx === null && this.fallback === null) this.createContext();
     if (this.ctx !== null && this.ctx.state !== "running") {
@@ -123,11 +130,27 @@ class SoundEngine {
     }
     this.bindVisibility();
     this.startLoops();
+    this.kickOutput();
     // 上一次播放可能被自动播放策略挡掉（元素处于暂停），这里在每次手势里补一次
     for (const player of this.loops) {
       if (player.element.paused) void player.element.play().catch(() => {});
     }
     this.preload();
+  }
+
+  /** 播一帧静音，骗过 iOS 的「必须有音源播放过」判定 */
+  private kickOutput(): void {
+    const ctx = this.ctx;
+    if (ctx === null) return;
+    try {
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch {
+      // 解不了就靠后面的 play() 再试
+    }
   }
 
   /** 播放一次音效（每次新建 source，允许快速连续触发叠音） */
@@ -145,7 +168,9 @@ class SoundEngine {
 
   /** 建立 AudioContext 与三条音量母线 */
   private createContext(): void {
-    const Ctor = window.AudioContext;
+    // 老版 Safari 只暴露 webkitAudioContext
+    const webkitWindow = window as unknown as { webkitAudioContext?: typeof AudioContext };
+    const Ctor = window.AudioContext ?? webkitWindow.webkitAudioContext;
     if (typeof Ctor !== "function") {
       this.startFallback();
       return;
@@ -178,11 +203,18 @@ class SoundEngine {
   private bindVisibility(): void {
     if (this.visibilityBound) return;
     this.visibilityBound = true;
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && this.ctx !== null) {
-        void this.ctx.resume().catch(() => {});
+    const revive = (): void => {
+      if (this.ctx === null) return;
+      void this.ctx.resume().catch(() => {});
+      for (const player of this.loops) {
+        if (player.element.paused) void player.element.play().catch(() => {});
       }
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") revive();
     });
+    // Safari 从后台回来 / bfcache 恢复时上下文会被挂起
+    window.addEventListener("pageshow", revive);
   }
 
   /** 解码并缓存一个音频文件；失败返回 null（由调用方决定是否回退） */
@@ -241,6 +273,9 @@ class SoundEngine {
     const element = new Audio(audioUrl(relative));
     element.loop = true;
     element.preload = "auto";
+    // iOS Safari 默认内联播放要显式声明，否则可能只走全屏播放器甚至不播
+    // （DOM 类型定义里 playsInline 只挂在 video 上，这里用属性写法即可）
+    element.setAttribute("playsinline", "");
     const player: LoopPlayer = { element, source: null };
     try {
       // 接进 WebAudio：音量统一由母线控制，元素自身音量保持 100%

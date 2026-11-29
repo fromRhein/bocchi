@@ -116,45 +116,61 @@ body {
   z-index: 1;
 }
 
-/* 毒气迷雾：双方统一绿色 */
-.gas {
+/*
+ * 斜线阴影统一用两个伪元素分层画：
+ * ::before = 炮兵火力区（45°），::after = 毒气（-45°）。
+ * 这样它们能和 .shield-* 的底色、.hint/.target 的高亮叠加而不用写组合规则。
+ */
+.cell::before,
+.cell::after {
+  content: "";
   position: absolute;
   inset: 0;
-  background: rgba(74, 156, 84, 0.32);
   z-index: 0;
   pointer-events: none;
 }
 
-/* 炮兵火力区：红色斜线 / ；毒气预定路径：绿色斜线 \ （方向相反） */
-.cell.zone-fire {
+/* 炮兵火力区：红方红斜线、蓝方蓝斜线（火力区里没有单位也要标出来） */
+.cell.fire-red::before {
   background-image: repeating-linear-gradient(
     45deg,
-    rgba(192, 57, 43, 0.3) 0 3px,
+    rgba(192, 57, 43, 0.45) 0 3px,
     transparent 3px 10px
   );
 }
 
-.cell.zone-gas {
+.cell.fire-blue::before {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(44, 95, 208, 0.45) 0 3px,
+    transparent 3px 10px
+  );
+}
+
+/* 毒气：绿色斜线阴影 \（与火力方向相反）；预定路径浅、已冒出毒气的格子深 */
+.cell.zone-gas::after {
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(38, 132, 66, 0.32) 0 3px,
+    rgba(38, 132, 66, 0.28) 0 3px,
     transparent 3px 10px
   );
 }
 
-.cell.zone-fire.zone-gas {
-  background-image:
-    repeating-linear-gradient(45deg, rgba(192, 57, 43, 0.3) 0 3px, transparent 3px 10px),
-    repeating-linear-gradient(-45deg, rgba(38, 132, 66, 0.32) 0 3px, transparent 3px 10px);
+.cell.gas-filled::after {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(30, 122, 58, 0.5) 0 3px,
+    transparent 3px 8px
+  );
 }
 
-/* 要塞保护范围：红方红色、蓝方蓝色，双方都显示 */
+/* 要塞保护范围：淡底色、无斜线，与火力的重斜线明显区分 */
 .cell.shield-red {
-  background-color: rgba(192, 57, 43, 0.18);
+  background-color: rgba(192, 57, 43, 0.14);
 }
 
 .cell.shield-blue {
-  background-color: rgba(44, 95, 208, 0.18);
+  background-color: rgba(44, 95, 208, 0.14);
 }
 
 /* 可放置 / 炮击目标 / 铁路点选 */
@@ -184,11 +200,10 @@ body {
 .supply-line {
   fill: none;
   /* 线宽用格子坐标（1 = 一格），换分辨率时自动跟着缩放 */
-  stroke-width: 0.045;
+  stroke-width: 0.05;
   stroke-dasharray: 0.16 0.12;
   stroke-linecap: round;
-  opacity: 0.5;
-  animation: supply-flow 1.2s linear infinite;
+  opacity: 0.95;
 }
 
 .supply-line.red {
@@ -199,36 +214,33 @@ body {
   stroke: rgba(44, 95, 208, 0.9);
 }
 
-/* 当前行动方的链路更粗更亮 */
-.supply-line.active {
-  stroke-width: 0.075;
-  opacity: 1;
-}
-
-/* 受补给单位（炮兵 / 毒气发生器）的支线：同色、更细更淡，和主干区分开 */
+/* 受补给但不传导的单位（炮兵 / 毒气发生器）的支线：同色、更细更淡 */
 .supply-line.feed {
-  stroke-width: 0.028;
+  stroke-width: 0.026;
   opacity: 0.3;
 }
 
-.supply-line.feed.active {
-  stroke-width: 0.042;
-  opacity: 0.55;
+/*
+ * 只有开局双方都没落子时才流动；一旦有人落子，容器不再带 .animated，线就静止。
+ * 虚线周期 = 0.16 + 0.12 = 0.28，位移也必须正好走 0.28，
+ * 否则每轮循环会回跳一下（之前 -0.36 与 0.28 不整除，看起来就是「卡顿」）。
+ */
+.supply-links.animated .supply-line {
+  animation: supply-flow 0.9s linear infinite;
 }
 
-/* 虚线朝「下游」流动，表示补给从大本营传出去 */
 @keyframes supply-flow {
   from {
     stroke-dashoffset: 0;
   }
 
   to {
-    stroke-dashoffset: -0.36;
+    stroke-dashoffset: -0.28;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .supply-line {
+  .supply-links.animated .supply-line {
     animation: none;
   }
 }
@@ -287,9 +299,45 @@ body {
   opacity: 0.45;
 }
 
+/* 脱离补给：灰化但保留阵营色调，红方灰红、蓝方灰蓝 */
 .piece.cutoff {
-  opacity: 0.5;
-  filter: grayscale(0.7);
+  opacity: 0.75;
+}
+
+.piece.red.cutoff {
+  color: #b98d88;
+}
+
+.piece.blue.cutoff {
+  color: #8e9cc0;
+}
+
+.piece.neutral.cutoff {
+  color: #7d7a74;
+}
+
+/* 大本营里的步兵：外框颜色跟随棋子自身颜色 */
+.piece.base::before {
+  content: "";
+  position: absolute;
+  inset: 4%;
+  border: 2px solid currentColor;
+  border-radius: 5px;
+  opacity: 0.75;
+}
+
+/* 本回合可以行动的单位：右上角黄色小圆点 */
+.ready-dot {
+  position: absolute;
+  top: 6%;
+  right: 6%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f2c200;
+  box-shadow: 0 0 0 1.5px #7a5c00;
+  z-index: 3;
+  pointer-events: none;
 }
 
 .piece.damaged::before,
@@ -469,4 +517,102 @@ body {
   color: #5c5346;
   line-height: 1.5;
   min-height: 18px;
+}
+
+/* ---------- 规则弹窗 ---------- */
+.rules-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(30, 26, 20, 0.45);
+}
+
+.rules-card {
+  width: min(720px, 100%);
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #9c8f78;
+  border-radius: 8px;
+  background: #fffdf7;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+}
+
+.rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2dac7;
+}
+
+.rules-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #4a4136;
+}
+
+.rules-close {
+  border: none;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  color: #6a6155;
+  cursor: pointer;
+}
+
+.rules-body {
+  overflow: auto;
+  padding: 12px 16px 18px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #3a332b;
+}
+
+.rules-body h1 {
+  font-size: 17px;
+  margin: 4px 0 10px;
+}
+
+.rules-body h2 {
+  font-size: 15px;
+  margin: 16px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid #ece4d2;
+}
+
+.rules-body h3 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+
+.rules-body ul,
+.rules-body ol {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.rules-body li {
+  margin: 3px 0;
+}
+
+.rules-body p {
+  margin: 4px 0;
+}
+
+.rules-quote {
+  color: #6a6155;
+  border-left: 3px solid #d8d1c0;
+  padding-left: 8px;
+}
+
+.rules-body code {
+  background: #f1ece0;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 12px;
 }

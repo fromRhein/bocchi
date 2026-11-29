@@ -2,18 +2,23 @@ import {
   BOARD_COLS,
   BOARD_ROWS,
   DIRECTION_DELTA,
+  baseInfantryCells,
   coordKey,
   getCell,
   inBounds,
+  isInfantryLike,
   sameCoord,
 } from "../game/board";
-import { artilleryZoneCells, isParalyzedByGas } from "../game/effects";
+import { artilleryTargets, artilleryZoneCells, isParalyzedByGas } from "../game/effects";
 import { getHighlightCells, remainingCounts, supplyView } from "../game/game";
 import type { ActionKind, GameState } from "../game/game";
 import { fortressProtectionCells } from "../game/rules";
 import { computeSupplyCells, computeSupplyLinks } from "../game/supply";
 import type { BuildChoice, Cell, Coord, Direction8, Orientation, Piece, Player } from "../game/types";
 import { createPaletteIcon, createPieceIcon } from "./icons";
+import { renderMarkdown } from "./markdown";
+// 规则正文直接取 rules.md（Vite 的 ?raw 导入），规则书改一次弹窗就同步一次
+import rulesText from "../../rules.md?raw";
 
 /** 候选栏可建造的项目 */
 const PALETTE: { choice: BuildChoice; label: string }[] = [
@@ -89,26 +94,30 @@ function element<K extends keyof HTMLElementTagNameMap>(
 /** 毒气还能往前推几格（沿开口方向，最多 5 格，撞要塞或出界就停） */
 function gasPathCells(board: GameState["board"], coord: Coord, piece: Piece): Coord[] {
   const result: Coord[] = [];
+  if (piece.gasBlocked) return result;
   const delta = DIRECTION_DELTA[piece.facing ?? "up"];
-  const used = (piece.gasCells ?? []).length;
-  let row = coord.row;
-  let col = coord.col;
-  for (let step = 1; step <= 5; step++) {
+  const gasCells = piece.gasCells ?? [];
+  const used = gasCells.length;
+  // 从「最后一格已经有毒气的位置」继续往外推，而不是从发生器本身重算：
+  // 否则中途在旧毒气格上建了要塞时，会把预订路径整段截断。
+  const start = used > 0 ? gasCells[used - 1] : coord;
+  let row = start.row;
+  let col = start.col;
+  for (let step = used; step < 5; step++) {
     row += delta.dr;
     col += delta.dc;
     if (!inBounds(row, col)) break;
     const cell = getCell(board, row, col);
     if (cell.piece && cell.piece.type === "fortress") break;
-    // 已经冒出毒气的格子不再算「预定路径」
-    if (step > used) result.push({ row, col });
+    result.push({ row, col });
   }
   return result;
 }
 
-/** 一方所有炮兵的火力区（只算接了补给、没被毒气瘫痪的炮兵） */
-function fireZoneCells(state: GameState, player: Player): Coord[] {
+/** 一方所有炮兵的火力区（只算接了补给、没被毒气瘫痪的炮兵）；红蓝各一套，配色不同 */
+function fireZoneCells(state: GameState, player: Player): Set<string> {
   const supply = computeSupplyCells(state.board, player);
-  const result: Coord[] = [];
+  const result = new Set<string>();
   for (let row = 1; row <= BOARD_ROWS; row++) {
     for (let col = 1; col <= BOARD_COLS; col++) {
       const cell = getCell(state.board, row, col);
@@ -116,16 +125,18 @@ function fireZoneCells(state: GameState, player: Player): Coord[] {
       if (!piece || piece.owner !== player || piece.type !== "artillery") continue;
       if (isParalyzedByGas(cell)) continue;
       if (!supply.has(coordKey({ row, col }))) continue;
-      result.push(...artilleryZoneCells(state.board, { row, col }, piece.orientation));
+      for (const zone of artilleryZoneCells(state.board, { row, col }, piece.orientation)) {
+        result.add(coordKey(zone));
+      }
     }
   }
   return result;
 }
 
-/** 一方所有毒气发生器的预定路径（绿斜线阴影） */
-function gasZoneCells(state: GameState, player: Player): Coord[] {
+/** 一方所有毒气发生器「还没冒出来」的预定路径（浅绿斜线阴影） */
+function gasZoneCells(state: GameState, player: Player): Set<string> {
   const supply = computeSupplyCells(state.board, player);
-  const result: Coord[] = [];
+  const result = new Set<string>();
   for (let row = 1; row <= BOARD_ROWS; row++) {
     for (let col = 1; col <= BOARD_COLS; col++) {
       const cell = getCell(state.board, row, col);
@@ -133,7 +144,33 @@ function gasZoneCells(state: GameState, player: Player): Coord[] {
       if (!piece || piece.owner !== player || piece.type !== "poison") continue;
       if (isParalyzedByGas(cell)) continue;
       if (!supply.has(coordKey({ row, col }))) continue;
-      result.push(...gasPathCells(state.board, { row, col }, piece));
+      for (const path of gasPathCells(state.board, { row, col }, piece)) result.add(coordKey(path));
+    }
+  }
+  return result;
+}
+
+/**
+ * 本回合「现在就能动」的己方单位（右上角黄点）：
+ * 接了补给、没被毒气瘫痪、本回合还没用掉行动；炮兵还要火力区里真有目标。
+ */
+function readyActionCells(state: GameState, supply: Record<Player, Set<string>>): Set<string> {
+  const result = new Set<string>();
+  if (state.winner || state.turnUsed) return result;
+  const lit = supply[state.currentPlayer];
+  for (let row = 1; row <= BOARD_ROWS; row++) {
+    for (let col = 1; col <= BOARD_COLS; col++) {
+      const coord = { row, col };
+      const cell = getCell(state.board, row, col);
+      const piece = cell.piece;
+      if (!piece || piece.owner !== state.currentPlayer) continue;
+      const key = coordKey(coord);
+      if (!lit.has(key) || isParalyzedByGas(cell)) continue;
+      if (piece.type === "artillery") {
+        if (artilleryTargets(state.board, coord, piece.orientation, lit).length > 0) result.add(key);
+        continue;
+      }
+      if (piece.type === "poison") result.add(key);
     }
   }
   return result;
@@ -151,7 +188,8 @@ function cellCenter(coord: Coord): { x: number; y: number } {
  */
 function createSupplyLinks(state: GameState): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", "supply-links");
+  // 只有开局双方都没落子时才让虚线流动，之后保持静态
+  svg.setAttribute("class", state.hasPlaced ? "supply-links" : "supply-links animated");
   svg.setAttribute("viewBox", "0 0 " + BOARD_COLS + " " + BOARD_ROWS);
   // 线的两端各缩进一点，让虚线只出现在两枚棋子的空隙里，不会戳进图标内部
   const trim = 0.26;
@@ -168,9 +206,8 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
     line.setAttribute("y1", String(from.y + unitY * trim));
     line.setAttribute("x2", String(to.x - unitX * trim));
     line.setAttribute("y2", String(to.y - unitY * trim));
-    // 当前行动方更粗更亮，另一方淡一点；feed 分支比主干更淡更细
-    const active = link.player === state.currentPlayer ? " active" : "";
-    line.setAttribute("class", "supply-line " + link.player + " " + link.kind + active);
+    // 明暗只区分「主干 / 支线」，不再区分敌我；敌我靠红蓝本身的颜色区分
+    line.setAttribute("class", "supply-line " + link.player + " " + link.kind);
     svg.append(line);
   }
   return svg;
@@ -193,22 +230,26 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     coord: Coord,
     highlights: Coord[],
     protection: { red: Set<string>; blue: Set<string> },
-    fireZone: Coord[],
-    gasZone: Coord[],
-    supply: Set<string>,
+    fire: { red: Set<string>; blue: Set<string> },
+    gas: { red: Set<string>; blue: Set<string> },
+    supply: Record<Player, Set<string>>,
+    ready: Set<string>,
   ): HTMLElement {
     const cell: Cell = getCell(state.board, coord.row, coord.col);
+    const key = coordKey(coord);
     const node = element("div", "cell");
     node.dataset.row = String(coord.row);
     node.dataset.col = String(coord.col);
 
-    // 毒气预定路径（绿斜线，与炮兵红斜线方向相反）
-    if (gasZone.some((item) => sameCoord(item, coord))) node.classList.add("zone-gas");
-    // 炮兵火力区（红斜线）
-    if (fireZone.some((item) => sameCoord(item, coord))) node.classList.add("zone-fire");
-    // 要塞保护范围（红蓝各自显示）
-    if (protection.red.has(coordKey(coord))) node.classList.add("shield-red");
-    if (protection.blue.has(coordKey(coord))) node.classList.add("shield-blue");
+    // 毒气：预定路径是浅绿斜线，已经冒出来的毒气格是更深的绿斜线（都不铺底色）
+    if (gas.red.has(key) || gas.blue.has(key)) node.classList.add("zone-gas");
+    if (cell.gas) node.classList.add("gas-filled");
+    // 炮兵火力区：红方红斜线、蓝方蓝斜线，与要塞保护的淡底色区分开
+    if (fire.red.has(key)) node.classList.add("fire-red");
+    if (fire.blue.has(key)) node.classList.add("fire-blue");
+    // 要塞保护范围（红蓝各自显示，淡底色）
+    if (protection.red.has(key)) node.classList.add("shield-red");
+    if (protection.blue.has(key)) node.classList.add("shield-blue");
 
     if (cell.railway) {
       node.classList.add("railway");
@@ -229,11 +270,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       node.append(element("div", "rail-dot"));
     }
 
-    if (cell.gas) {
-      // 已经冒出毒气的格子同样用绿色斜线标识
-      node.classList.add("zone-gas");
-      node.append(element("div", "gas"));
-    }
+    // 毒气只用斜线阴影表达，不再铺绿色底（gas-filled 决定阴影深浅）
 
     if (highlights.some((item) => sameCoord(item, coord))) {
       node.classList.add(state.aiming ? "target" : "hint");
@@ -248,13 +285,22 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       const holder = element("span", "piece");
       holder.classList.add(piece.owner === null ? "neutral" : piece.owner);
       if (isParalyzedByGas(cell)) holder.classList.add("paralyzed");
-      if (piece.owner === state.currentPlayer && !supply.has(coordKey(coord))) {
-        holder.classList.add("cutoff");
-      }
+      // 脱离补给：双方都变灰，但灰里保留各自的色调（灰红 / 灰蓝）
+      if (piece.owner !== null && !supply[piece.owner].has(key)) holder.classList.add("cutoff");
       if (piece.type === "fortress" && piece.hp < 2) holder.classList.add("damaged");
+      // 大本营里的步兵加一圈同色外框
+      if (
+        piece.owner !== null &&
+        isInfantryLike(piece) &&
+        baseInfantryCells(piece.owner).some((item) => sameCoord(item, coord))
+      ) {
+        holder.classList.add("base");
+      }
       holder.append(createPieceIcon(piece));
       node.append(holder);
     }
+    // 本回合可以立刻行动的炮兵 / 毒气发生器
+    if (ready.has(key)) node.append(element("span", "ready-dot"));
 
     node.addEventListener("click", () => handlers.onCellClick(coord));
     return node;
@@ -379,6 +425,42 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return box;
   }
 
+  /** 当前打开的规则弹窗（同时只允许一个） */
+  let rulesOverlay: HTMLElement | null = null;
+
+  /** 关闭规则弹窗 */
+  function closeRules(): void {
+    if (rulesOverlay === null) return;
+    rulesOverlay.remove();
+    rulesOverlay = null;
+  }
+
+  /** 打开规则弹窗（内容直接来自 rules.md） */
+  function openRules(): void {
+    if (rulesOverlay !== null) return;
+    const overlay = element("div", "rules-overlay");
+    const card = element("div", "rules-card");
+    const head = element("div", "rules-head");
+    head.append(element("div", "rules-title", "游戏规则"));
+    const close = element("button", "rules-close", "×");
+    close.addEventListener("click", () => closeRules());
+    head.append(close);
+    const body = element("div", "rules-body");
+    body.append(renderMarkdown(rulesText));
+    card.append(head, body);
+    overlay.append(card);
+    // 点遮罩空白处关闭
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) closeRules();
+    });
+    wrapper.append(overlay);
+    rulesOverlay = overlay;
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeRules();
+  });
+
   /** 回合按钮与胜负 */
   function renderTurnBox(state: GameState): HTMLElement {
     const box = element("div", "panel turn-box");
@@ -392,7 +474,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     endTurn.addEventListener("click", () => handlers.onEndTurn());
     const undoButton = element("button", "action-button ghost", "悔棋");
     undoButton.addEventListener("click", () => handlers.onUndo());
-    row.append(dot, endTurn, undoButton);
+    const rulesButton = element("button", "action-button ghost", "查看规则");
+    rulesButton.addEventListener("click", () => openRules());
+    row.append(dot, endTurn, undoButton, rulesButton);
     box.append(row);
     if (state.winner) {
       box.append(element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"));
@@ -407,8 +491,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       red: fortressProtectionCells(state.board, "red", supply.red),
       blue: fortressProtectionCells(state.board, "blue", supply.blue),
     };
-    const fireZone = [...fireZoneCells(state, "red"), ...fireZoneCells(state, "blue")];
-    const gasZone = [...gasZoneCells(state, "red"), ...gasZoneCells(state, "blue")];
+    const fire = { red: fireZoneCells(state, "red"), blue: fireZoneCells(state, "blue") };
+    const gas = { red: gasZoneCells(state, "red"), blue: gasZoneCells(state, "blue") };
+    const ready = readyActionCells(state, supply);
 
     boardEl.innerHTML = "";
     // 补给链路铺在棋格底纹之上、棋子之下
@@ -421,9 +506,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
             { row, col },
             highlights,
             protection,
-            fireZone,
-            gasZone,
-            supply[state.currentPlayer],
+            fire,
+            gas,
+            supply,
+            ready,
           ),
         );
       }
@@ -438,7 +524,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const demolish = renderDemolish(state);
     if (demolish) side.append(demolish);
     side.append(renderTurnBox(state));
-    side.append(element("div", "message", state.message));
+    // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示
+    if (!state.winner) side.append(element("div", "message", state.message));
   }
 
   return { render };

@@ -74,7 +74,7 @@ try {
     候选栏按钮数: await page.locator(".palette-item").count(),
     矢量棋子数: await page.locator(".piece svg").count(),
     补给链路条数: await page.locator(".supply-line").count(),
-    当前方高亮链路: await page.locator(".supply-line.active").count(),
+    流动容器类名: await page.locator(".supply-links").getAttribute("class"),
     旧的补给描边数: await page.locator(".supply-edge").count(),
     补给链路动画: animationName,
     虚线位移: { 前: dashBefore, 后: dashAfter, 在流动: dashBefore !== dashAfter },
@@ -89,7 +89,19 @@ try {
   await record("红方落步兵后", {
     该格有棋子: (await cellAt(2, 2).locator(".piece").count()) > 0,
     补给链路条数: await page.locator(".supply-line").count(),
+    落子后流动容器类名: await page.locator(".supply-links").getAttribute("class"),
   });
+  // 落子之后虚线必须停住：再隔 400ms 采样两次，位移应完全一致
+  const stillBefore = await page
+    .locator(".supply-line")
+    .first()
+    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
+  await page.waitForTimeout(400);
+  const stillAfter = await page
+    .locator(".supply-line")
+    .first()
+    .evaluate((node) => getComputedStyle(node).strokeDashoffset);
+  steps.push(["落子后补给线已静止", { 前: stillBefore, 后: stillAfter, 静止: stillBefore === stillAfter }]);
 
   await endTurn();
   await record("换手后");
@@ -100,7 +112,8 @@ try {
   steps.push(["朝向面板", await page.locator(".panel .action-button").allTextContents()]);
   await page.locator(".action-button", { hasText: "横" }).click();
   await record("蓝方放好炮兵", {
-    红色火力斜线格数: await page.locator(".cell.zone-fire").count(),
+    蓝色火力斜线格数: await page.locator(".cell.fire-blue").count(),
+    红色火力斜线格数: await page.locator(".cell.fire-red").count(),
     蓝色保护荧光格数: await page.locator(".cell.shield-blue").count(),
     // 炮兵被补给但自己不传导，应该从补给单位拉出一条淡色支线
     受补给单位支线数: await page.locator(".supply-line.feed").count(),
@@ -155,6 +168,42 @@ try {
     };
   });
   steps.push(["声音探针（WebAudio）", audioProbe]);
+
+  // 查看规则：弹窗内容直接来自 rules.md
+  await page.locator(".action-button", { hasText: "查看规则" }).click();
+  steps.push([
+    "查看规则弹窗",
+    {
+      可见: await page.locator(".rules-overlay").isVisible(),
+      小节数: await page.locator(".rules-body h2").count(),
+      含回合小节: (await page.locator(".rules-body").innerText()).includes("回合与动作"),
+    },
+  ]);
+  await page.locator(".rules-close").click();
+  steps.push(["关闭规则弹窗后", { 弹窗数: await page.locator(".rules-overlay").count() }]);
+
+  // 回合开始的黄点：新开一局，红方放一个毒气发生器，回到红方回合时应该有点
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".palette-item", { hasText: "毒气" }).click();
+  await cellAt(2, 2).click();
+  await page.locator(".action-button.direction", { hasText: "↓" }).click();
+  steps.push(["放好毒气后（本回合已行动）", { 黄点数: await page.locator(".ready-dot").count() }]);
+  await endTurn();
+  await endTurn();
+  steps.push([
+    "红方新回合开始",
+    {
+      黄点数: await page.locator(".ready-dot").count(),
+      黄点所在格: await page
+        .locator(".cell:has(.ready-dot)")
+        .first()
+        .evaluate((node) => node.dataset.row + "," + node.dataset.col),
+    },
+  ]);
+  await cellAt(2, 2).click();
+  await page.locator(".action-button", { hasText: "毒气转向" }).click();
+  await page.locator(".action-button.direction", { hasText: "→" }).click();
+  steps.push(["毒气转向后", { 黄点数: await page.locator(".ready-dot").count() }]);
 } catch (error) {
   failed = String(error).slice(0, 400);
 }

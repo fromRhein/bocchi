@@ -5,6 +5,7 @@ import {
   bombAt,
   checkVictory,
   clearPieceAt,
+  dissolveGasOf,
   expandFortressAt,
   fireAt,
   isParalyzedByGas,
@@ -83,6 +84,8 @@ export interface GameState {
   winner: Player | null;
   /** 双方各自本局要塞计数 */
   serials: Record<Player, number>;
+  /** 双方是否已经做过任何实质操作（开局未落子时补给链路才流动） */
+  hasPlaced: boolean;
   /** 悔棋栈（序列化的历史局面） */
   history: string[];
   /** 本次操作产生的音效事件（由界面取走播放） */
@@ -141,6 +144,7 @@ export function createGame(): GameState {
     message: "红方先行：选中棋子后点击棋盘落子",
     winner: null,
     serials: { red: 0, blue: 0 },
+    hasPlaced: false,
     history: [],
     events: [],
   };
@@ -164,9 +168,15 @@ export function cancelPending(state: GameState): void {
   state.message = "已取消当前操作";
 }
 
+/** 记下「有人动过棋盘了」（补给链路从此停止流动） */
+function markPlaced(state: GameState): void {
+  state.hasPlaced = true;
+}
+
 /** 用掉本回合的行动 */
 function useAction(state: GameState): void {
   state.turnUsed = true;
+  markPlaced(state);
 }
 
 /** 记录一个音效事件 */
@@ -227,6 +237,7 @@ export function endTurn(state: GameState): void {
       getCell(state.board, cell.row, cell.col).railway = true;
     }
     state.turnUsed = true;
+    markPlaced(state);
     state.railPlan = [];
     emit(state, "rail");
     emit(state, "endturn");
@@ -593,6 +604,7 @@ export function confirmDemolition(state: GameState): void {
     for (const cell of plan.cells) clearPieceAt(state.board, cell);
   }
   state.demolitionUsed = true;
+  markPlaced(state);
   clearSelection(state);
   settle(state);
   emit(state, "remove");
@@ -669,9 +681,12 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     pushHistory(state);
     const wasUsed = state.turnUsed;
     piece.facing = value;
-    // 规则 9：发生器转向后，先前生成的毒气消散
-    piece.gasCells = [];
+    // 规则：发生器转向后，先前生成的毒气全部消散。
+    // 必须先按 gasCells 逐格清掉盘面上的 gas，再清空数组，否则旧毒气会留在棋盘上。
+    dissolveGasOf(state.board, piece);
     piece.gasBlocked = false;
+    // 保持「已经激活」状态，避免 settle 里的 syncGasSupply 立刻按新方向补一格
+    piece.gasActive = true;
     clearSelection(state);
     if (!wasUsed) useAction(state);
     settle(state);

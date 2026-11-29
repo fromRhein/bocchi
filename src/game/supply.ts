@@ -152,16 +152,27 @@ export function computeSupplyLinks(board: Board): SupplyLink[] {
     }
 
     // 分支链路：可传导格 → 被补给但自身不传导的己方单位（炮兵、毒气发生器）
+    // 只连「最近」的那一个补给单位（离大本营步数最小；同深度按坐标定序），
+    // 这样一个单位只会有一条支线，指的就是真正给它补给的那一格。
     for (const key of lit) {
       const coord = parseCoord(key);
       const cell = getCell(board, coord.row, coord.col);
       const piece = cell.piece;
       if (!piece || piece.owner !== player) continue;
       if (canConductSupply(cell, player)) continue;
+      let nearest: Coord | null = null;
+      let nearestDepth = Number.MAX_SAFE_INTEGER;
       for (const near of neighbors8(coord)) {
         if (!conductorKeys.has(coordKey(near))) continue;
-        links.push({ player, from: near, to: coord, kind: "feed" });
+        const nearDepth = depth.get(coordKey(near)) ?? Number.MAX_SAFE_INTEGER;
+        const better =
+          nearDepth < nearestDepth ||
+          (nearDepth === nearestDepth && nearest !== null && coordKey(near) < coordKey(nearest));
+        if (!better) continue;
+        nearest = near;
+        nearestDepth = nearDepth;
       }
+      if (nearest !== null) links.push({ player, from: nearest, to: coord, kind: "feed" });
     }
   }
   return links;

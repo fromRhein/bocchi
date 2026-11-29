@@ -435,4 +435,53 @@ describe("胜负与其它", () => {
       ),
     ).toBe(true);
   });
+
+  it("支线只连最近的补给单位（不会连出一堆淡线）", () => {
+    const board = createInitialBoard();
+    // 多铺一格铁路，让 (3,2) 周围同时挨着三个传导格：(2,1)、(3,1) 深度 0，(4,1) 深度 1
+    getCell(board, 4, 1).railway = true;
+    put(board, 3, 2, "artillery", "red");
+    const feeds = computeSupplyLinks(board).filter(
+      (link) => link.player === "red" && link.kind === "feed" && link.to.row === 3 && link.to.col === 2,
+    );
+    expect(feeds.length).toBe(1);
+    // 深度 0 里坐标最小的 (2,1) 胜出
+    expect([feeds[0].from.row, feeds[0].from.col]).toEqual([2, 1]);
+  });
+
+  it("毒气发生器转向后，旧方向上的毒气全部消散", () => {
+    const state = createGame();
+    const gen = put(state.board, 2, 2, "poison", "red");
+    gen.facing = "down";
+    gen.gasActive = true;
+    spreadGasForPlayer(state.board, "red");
+    expect(getCell(state.board, 3, 2).gas).toBe("red");
+
+    state.menu = { coord: { row: 2, col: 2 }, options: ["turnGas"] };
+    chooseAction(state, "turnGas");
+    chooseOrientation(state, "right");
+
+    // 盘面上不能再有任何红方毒气残留
+    let leftover = 0;
+    for (let row = 1; row <= BOARD_ROWS; row++) {
+      for (let col = 1; col <= BOARD_COLS; col++) {
+        if (getCell(state.board, row, col).gas === "red") leftover += 1;
+      }
+    }
+    expect(leftover).toBe(0);
+    expect(gen.gasCells).toEqual([]);
+    // 转向本身用掉了本回合行动，且不会白送一格新毒气
+    expect(state.turnUsed).toBe(true);
+    expect(gen.gasActive).toBe(true);
+  });
+
+  it("hasPlaced：落子后置真，悔棋后回到假", () => {
+    const state = createGame();
+    expect(state.hasPlaced).toBe(false);
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.hasPlaced).toBe(true);
+    undo(state);
+    expect(state.hasPlaced).toBe(false);
+  });
 });
