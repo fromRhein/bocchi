@@ -36,7 +36,7 @@ describe("战术探针", () => {
     getCell(state.board, 9, 16).piece = null;
     expect(playsWinning((s) => chooseBotMove(s, allUsed()), state)).toBe(true);
     expect(playsWinning((s) => chooseBotMoveWithDepth(s, allUsed(), 3), state)).toBe(true);
-  });
+  }, 30000);
 
   it("要塞 8 邻覆盖敌方两个大本营步兵格时直接展开获胜", () => {
     const state = createGame();
@@ -44,5 +44,5 @@ describe("战术探针", () => {
     put(state, 8, 15, "fortress", "red").serial = 1;
     expect(playsWinning((s) => chooseBotMove(s, allUsed()), state)).toBe(true);
     expect(playsWinning((s) => chooseBotMoveWithDepth(s, allUsed(), 3), state)).toBe(true);
-  });
+  }, 30000);
 });

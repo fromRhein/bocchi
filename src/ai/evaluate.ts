@@ -1,5 +1,5 @@
 import { BOARD_COLS, BOARD_ROWS, baseCells, coordKey, getCell } from "../game/board";
-import { artilleryZoneCells, isParalyzedByGas } from "../game/effects";
+import { artilleryZoneCells, isParalyzedByGas, isProtectedFromArtillery } from "../game/effects";
 import { makeEvalContext, type EvalContext, type GameState } from "../game/game";
 import type { PieceType, Player } from "../game/types";
 import { attackPlanScore } from "./plan";
@@ -109,8 +109,21 @@ export function scoreState(state: GameState, player: Player, ctx?: EvalContext):
       for (const zone of artilleryZoneCells(state.board, { row, col }, piece.orientation)) {
         const target = getCell(state.board, zone.row, zone.col).piece;
         if (!target || target.owner === null) continue;
-        if (target.owner === piece.owner) score -= sign * 1.5;
-        else score += sign * 2.5;
+        if (target.owner === piece.owner) {
+          // 己方炮兵的火力覆盖到己方单位：容易误伤，扣分
+          score -= sign * 1.5;
+        } else if (piece.owner === player) {
+          // 我方炮兵瞄着敌人只是「潜在收益」，不能给太高：
+          // 真正开炮打死目标会按子力加分，若瞄着就重奖反而会让 AI 宁愿不打
+          score += sign * 1.2;
+        } else {
+          // 敌方炮兵瞄着我方单位：没被要塞保护就重罚，避免往火线里送兵
+          score += sign * 1.2;
+          const lit = supply[target.owner];
+          if (!isProtectedFromArtillery(state.board, zone, lit, piece.owner)) {
+            score += sign * PIECE_VALUE[target.type] * 1.8;
+          }
+        }
       }
     }
   }

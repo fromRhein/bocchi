@@ -5,8 +5,6 @@
   --paper: #f4f0e6;
   --board-bg: #fdfaf1;
   --line: #d8d1c0;
-  /* 格子尺寸：按视口高度与宽度一起算，保证整块棋盘不用上下滚动 */
-  --cell: min(calc((100dvh - 40px) / 10), calc((100vw - 360px) / 16), 68px);
 }
 
 * {
@@ -42,9 +40,14 @@ body {
 
 /* ---------- 棋盘 ---------- */
 .board {
+  /* 行列数由 render.ts 按所选棋盘大小写到内联变量上 */
+  --rows: 10;
+  --cols: 16;
+  /* 格子尺寸同时受视口高、宽和行列数限制，棋盘再大也不用滚动 */
+  --cell: min(calc((100dvh - 40px) / var(--rows)), calc((100vw - 360px) / var(--cols)), 68px);
   position: relative;
   display: grid;
-  grid-template-columns: repeat(16, var(--cell));
+  grid-template-columns: repeat(var(--cols), var(--cell));
   grid-auto-rows: var(--cell);
   border: 2px solid #6d6250;
   background: var(--board-bg);
@@ -61,6 +64,22 @@ body {
 
 .cell:hover {
   background-color: #fbf3d6;
+}
+
+/* 战争迷雾：整格盖住，连铁路、毒气和棋子都看不见 */
+.cell.fog {
+  background: #c9c3b4;
+  cursor: default;
+}
+
+.fog-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background-image:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.28), transparent 45%),
+    repeating-linear-gradient(135deg, rgba(90, 84, 72, 0.12) 0 2px, transparent 2px 7px);
+  pointer-events: none;
 }
 
 /* 铁路：只画轨道，不改变格子底色（避免看起来像荧光） */
@@ -370,7 +389,7 @@ body {
   border: 1px solid #b8ac93;
   border-radius: 5px;
   background: #fffdf7;
-  color: #3a3a3a;
+  color: #242424;
   cursor: pointer;
 }
 
@@ -385,7 +404,9 @@ body {
 }
 
 .palette-item.disabled {
-  opacity: 0.45;
+  color: #9b958a;
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .palette-icon {
@@ -450,7 +471,15 @@ body {
   border: 1px solid #9c8f78;
   border-radius: 5px;
   background: #f7f2e6;
+  color: #242424;
   cursor: pointer;
+}
+
+.action-button:disabled,
+.action-button.disabled {
+  color: #9b958a;
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .action-button:hover {
@@ -465,7 +494,7 @@ body {
 
 .action-button.ghost {
   background: transparent;
-  color: #6a6155;
+  color: #3a332b;
 }
 
 .action-button.direction {
@@ -705,7 +734,7 @@ body {
   border: 1px solid #c9bfa8;
   border-radius: 6px;
   background: #f4eedf;
-  color: #5a5145;
+  color: #3a332b;
   font-size: 13px;
   cursor: pointer;
 }
@@ -718,26 +747,131 @@ body {
 }
 
 
-/* R15：抽签前的前瞻搜索深度滑块 */
-.depth-row {
+/* 对局前设置：思考时间三档、棋盘行数、战争迷雾、载入进度 */
+.config-row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  margin: 14px 0 2px;
+  margin: 4px 0;
 }
 
-.depth-label {
+.config-label {
   flex: none;
   font-size: 13px;
-  color: var(--ink-soft, #6b6459);
+  color: #5a5145;
   white-space: nowrap;
 }
 
-.depth-slider {
+.config-slider {
   flex: 1;
+  min-width: 110px;
   accent-color: #b5483c;
   cursor: pointer;
+}
+
+.seg-row {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+
+.seg-button {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #c9bfa8;
+  border-radius: 5px;
+  background: #f4eedf;
+  color: #242424;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.seg-button.active {
+  border-color: #b5483c;
+  background: #f6ded8;
+  color: #8f2f22;
+  font-weight: 700;
+}
+
+.fog-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #3a332b;
+  cursor: pointer;
+}
+
+.fog-toggle input {
+  accent-color: #b5483c;
+  cursor: pointer;
+}
+
+.hidden-file {
+  display: none;
+}
+
+/* 朝向浮层：箭头直接围在棋盘上正在操作的单位周围 */
+.orient-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.orient-tip {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 253, 247, 0.92);
+  border: 1px solid #b8ac93;
+  color: #4a4136;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 12;
+}
+
+.orient-arrow {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #6d6250;
+  border-radius: 50%;
+  background: #fffdf7;
+  color: #242424;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  z-index: 11;
+}
+
+.orient-arrow:hover {
+  background: #ffe9a8;
+}
+
+.orient-cancel {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid rgba(109, 98, 80, 0.75);
+  border-radius: 50%;
+  background: rgba(255, 253, 247, 0.85);
+  color: #6a6155;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 12;
 }
 
 .match-hint {

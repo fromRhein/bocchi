@@ -114,7 +114,12 @@ export function enumerateCandidates(state: GameState): BotMove[] {
   if (!state.turnUsed) {
     const ruleCache = makeRuleCache(state.board, player);
     for (const choice of BUILD_PIECES) {
-      const cells = getPlaceableCells(state.board, player, choice, ruleCache).slice(0, MAX_CELLS);
+      // 先按「离敌方大本营近」排序再截断：否则行优先只留下家门口的前 14 格，
+      // 机器人永远看不到前线落点（会一直在家堆单位）。
+      const cells = sortByBaseDistance(
+        getPlaceableCells(state.board, player, choice, ruleCache),
+        player,
+      ).slice(0, MAX_CELLS);
       for (const coord of cells) {
         if (choice === "artillery") {
           for (const orientation of ARTILLERY_ORIENTATIONS) {
@@ -214,7 +219,7 @@ export function enumerateForSearch(state: GameState): BotMove[] {
 function railwayPlans(state: GameState): BotMove[] {
   const player = state.currentPlayer;
   const plans: BotMove[] = [];
-  const firsts = getRailwayFirstCells(state.board, player).slice(0, MAX_RAIL_STARTS);
+  const firsts = sortByBaseDistance(getRailwayFirstCells(state.board, player).slice(), player).slice(0, MAX_RAIL_STARTS);
   for (const first of firsts) {
     if (canPlaceRailway(state.board, player, [first])) plans.push({ kind: "rail", cells: [first] });
     for (const second of getRailwayNextCells(state.board, player, [first]).slice(0, 3)) {

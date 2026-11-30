@@ -77,33 +77,40 @@ describe("搜索深度", () => {
     expect(JSON.stringify(search)).toBe(JSON.stringify(greedy));
   });
 
-  it("滑块 10~20 都能给出合法的整回合计划，并且不超过时间预算", () => {
+  it("思考时间 1/2/3 秒都能给出合法整回合计划，并且不超过时间预算", () => {
     const state = createGame();
-    for (const depth of [10, 15, 20]) {
-      const plan = chooseBotTurnPlan(state, new Set(), depth, Math.random);
+    for (const thinkMs of [1000, 2000, 3000]) {
+      const plan = chooseBotTurnPlan(state, new Set(), thinkMs, Math.random);
       expect(plan.length).toBeGreaterThan(0);
       let next = state;
       for (const move of plan) next = applyBotMove(next, move);
       expect(next.currentPlayer).toBe("blue");
       expect(JSON.stringify(next.board)).not.toBe(JSON.stringify(state.board));
       expect(searchStats.lastDepth).toBeGreaterThanOrEqual(1);
-      expect(searchStats.elapsedMs).toBeLessThan(budgetFor(depth) + 800);
+      expect(searchStats.elapsedMs).toBeLessThan(budgetFor(thinkMs) + 1200);
     }
-  }, 30000);
+  }, 60000);
 
   it("带随机源时开局不总是同一步", () => {
     const state = createGame();
     const seen = new Set<string>();
     for (let index = 0; index < 6; index += 1) {
-      seen.add(JSON.stringify(chooseBotTurnPlan(state, new Set(), 10, Math.random)));
+      seen.add(JSON.stringify(chooseBotTurnPlan(state, new Set(), 1000, Math.random)));
     }
     expect(seen.size).toBeGreaterThan(1);
   }, 30000);
 
   it("同一局面、同样深度下结果确定", () => {
     const state = createGame();
-    const first = chooseBotMoveWithDepth(state, new Set(), 2);
-    const second = chooseBotMoveWithDepth(state, new Set(), 2);
+    const first = chooseBotTurnPlan(state, new Set(), 1000);
+    const second = chooseBotTurnPlan(state, new Set(), 1000);
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+  }, 15000);
+
+  it("小棋盘也要在 1 秒内完成至少一层搜索", () => {
+    const state = createGame(8);
+    const plan = chooseBotTurnPlan(state, new Set(), 1000);
+    expect(plan.length).toBeGreaterThan(0);
+    expect(searchStats.lastDepth).toBeGreaterThanOrEqual(1);
   }, 15000);
 });

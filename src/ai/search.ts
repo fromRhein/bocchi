@@ -14,8 +14,8 @@ import { moveRank } from "./rank";
  * 双方对推若干回合（长程推演），让机器人看得到毒气蔓延、包抄大本营这类慢棋。
  */
 
-/** 兼容旧导出：滑块最小值对应的预算 */
-export const SEARCH_BUDGET_MS = 1200;
+/** 兼容旧导出：最小思考时间的预算 */
+export const SEARCH_BUDGET_MS = 1000;
 
 /** 随机数源（0~1）；不传则完全确定 */
 export type Rng = () => number;
@@ -32,8 +32,8 @@ const ROLLOUT_WEIGHT = 0.35;
 const MAX_FREE = 4;
 const ROOT_WIDTH = 12;
 const ROOT_EXPAND = 24;
-const MAX_SEARCH_DEPTH = 8;
-const MAX_NODES = 60000;
+const MAX_SEARCH_DEPTH = 12;
+const MAX_NODES = 120000;
 
 export interface SearchStats {
   /** 完整搜完的回合深度 */
@@ -55,16 +55,21 @@ function checkDeadline(): void {
   if (nodeCount > MAX_NODES || performance.now() > deadline) throw TIMEOUT;
 }
 
-/** 推演回合数（= 滑块值），限制在 2~20 */
-function clampHorizon(value: number): number {
+/** 思考时间限制在 1~3 秒（对局前选的档位） */
+function clampThink(value: number): number {
   const rounded = Math.round(value);
-  if (!Number.isFinite(rounded)) return 12;
-  return Math.max(2, Math.min(20, rounded));
+  if (!Number.isFinite(rounded)) return 1000;
+  return Math.max(1000, Math.min(3000, rounded));
 }
 
-/** 思考预算：滑块越大想得越久 */
-export function budgetFor(horizon: number): number {
-  return SEARCH_BUDGET_MS + Math.max(0, horizon - 10) * 100;
+/** 思考预算 = 玩家选的思考时间（毫秒） */
+export function budgetFor(thinkMs: number): number {
+  return clampThink(thinkMs);
+}
+
+/** 推演回合数：时间越长推演越远，不再由滑块直接决定 */
+function horizonFor(budget: number): number {
+  return Math.max(4, Math.min(20, Math.round(budget / 220)));
 }
 
 function isFree(move: BotMove): boolean {
@@ -181,8 +186,11 @@ function generateTurnPlans(state: GameState, width: number, expand: number): Tur
           next = bestState;
         }
       }
-      // 行动可能打开新的炮击机会（转向炮口、炸掉保护要塞……）
-      if (next.winner === null && move.kind === "action") next = freePhase(next, mover, moves);
+      // 主行动可能打开新的炮击/拆除机会（转向炮口、炸掉保护要塞……）；
+      // 建造之后同样要检查，否则机器人会白白放过本回合已有的免费行动
+      if (next.winner === null && next.currentPlayer === mover) {
+        next = freePhase(next, mover, moves);
+      }
       finish(moves, next);
     }
   }
@@ -249,17 +257,18 @@ function rollout(state: GameState, turns: number, root: Player, rng: Rng | undef
 
 /**
  * 机器人决定「这一整个回合怎么走」，返回按顺序执行的着法（最后一般是结束回合）。
- * depth = 超前推演的回合数（滑块值），rng 用于在同样好的着法之间随机挑选。
+ * thinkMs = 本步最多想多少毫秒（1~3 秒档位），rng 用于在同样好的着法之间随机挑选。
+ * 搜索深度不固定：只要还有时间就继续加深，时间用完就返回当前最好的一层。
  */
 export function chooseBotTurnPlan(
   state: GameState,
   usedMechanics: Set<Mechanic>,
-  depth: number,
+  thinkMs = 1000,
   rng?: Rng,
 ): BotMove[] {
   const started = performance.now();
-  const horizon = clampHorizon(depth);
-  const budget = budgetFor(horizon);
+  const budget = budgetFor(thinkMs);
+  const horizon = horizonFor(budget);
   const root = state.currentPlayer;
   searchStats.lastDepth = 0;
   searchStats.rollouts = 0;
@@ -287,9 +296,9 @@ export function chooseBotTurnPlan(
   let values = roots.map((plan, index) => plan.order + bonus[index]);
   searchStats.lastDepth = 1;
 
-  // 1) 迭代加深：用 70% 预算
+  // 1) 迭代加深：用 70% 预算，一直加到没时间为止
   deadline = started + budget * 0.7;
-  const maxDepth = Math.min(horizon, MAX_SEARCH_DEPTH);
+  const maxDepth = MAX_SEARCH_DEPTH;
   for (let current = 2; current <= maxDepth; current += 1) {
     const layerStart = performance.now();
     const order = values
@@ -318,7 +327,7 @@ export function chooseBotTurnPlan(
     if (cost * 4 > deadline - performance.now()) break;
   }
 
-  // 2) 长程推演：剩余预算给前 4 个候选，双方对推到滑块设定的回合数
+  // 2) 长程推演：剩余预算给前 4 个候选，推演回合数由思考时间换算
   deadline = started + budget;
   const top = values
     .map((value, index) => ({ value, index }))

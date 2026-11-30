@@ -19,11 +19,7 @@
 
 ## 二、当前轮次策略
 
-（R19 已完成并归档到 3.13，当前无进行中轮次）
-
-**待用户裁决（R17 审查发现，未改动）**
-1. 补给门禁范围：rules.md §4 列举「放置、要塞保护、展开、开炮、毒气蔓延与转向」受补给限制，代码对所有菜单行动（爆炸、升级、炮兵移动、工兵拆除）一律要求补给。
-2. 铁路铺设的补给门禁：只有首格由 `getRailwayFirstCells` 按步兵接壤过滤，`canPlaceRailway` 本身不查补给。
+（暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
 
 ## 三、项目综合算法实现说明
@@ -103,7 +99,7 @@ D:/bocchi
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
 - `pnpm test`：规则层单测
 - `pnpm ui-check`：用真实浏览器跑一遍全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
-- 抽签卡的「超前搜索」滑块范围 2~5 步（默认 3），值存在 `match.depth`，不走 URL 参数；`?botms` 只控制机器人点击延迟。
+- 对局前卡片可选思考时间 1/2/3 秒、棋盘行数 5~20、战争迷雾；设置存在 `match`，不走 URL 参数；`?botms` 只控制机器人点击延迟（默认 500ms）。
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
@@ -124,22 +120,25 @@ D:/bocchi
 
 **数据结构**（`src/game/types.ts`）
 ```
-Cell  { railway: boolean; piece: Piece | null; gas: Player | null }
+Cell  { railway: boolean; piece: Piece | null; gas: Player | null,
+        gasSource?, gasOrder?, gasStopped? }
 Piece { type: "infantry" | "sapper" | "barrier" | "fortress" | "artillery" | "poison",
         owner: Player | null, hp: number, serial?, orientation?, facing?,
-        expanded?, gasCells?: Coord[], gasPath?: Coord[], gasBlocked?, gasActive?, gasTurnReady? }
-Board = Cell[10][16]，board[row-1][col-1]；row 1..10 上→下，col 1..16 左→右（R7 起棋盘横向）
-GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, movedArtillery,
-            deployedArtillery, selectedPiece, railPlan, menu, aiming, moving, placingAt,
-            placingType, turning, demolish, message, winner, serials, hasPlaced, history, events }
+        expanded?, gasCells?: Coord[], gasPath?: Coord[], gasBlocked?, gasActive?, gasTurnReady?,
+        upgradedAtTurn? }
+Board = Cell[][]，行列由 configureBoard(rows) 动态设置（rows 5~20，cols=max(8,round(rows*1.6))）
+GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArtillery, movedArtillery,
+            deployedArtillery, turnedArtillery, outOfSupplyArtillery, resupplyLockedArtillery,
+            selectedPiece, railPlan, menu, aiming, moving, placingAt,
+            placingType, turning, demolish, message, winner, serials, hasPlaced, turnNumber, historyTurnStart, history, events }
 ```
 - 屏障 `owner = null`（双方共用）；`gas` 是地形层，可与棋子同格共存。
 - `serial`：每方要塞按建造顺序从 1 累加（显示编号 + 要塞互保比较大小）。
 - 工兵与步兵同属「步兵系」（`isInfantryLike`），接壤建造、铁路延伸、胜负判定都按同一套处理。
-- `history`：每步操作前压入状态快照，悔棋 = 弹出恢复（保留 history 数组本身，才能连续悔）。
+- `history` / `historyTurnStart`：每步操作前压入状态快照，悔棋 = 弹出恢复（保留 history 数组本身，才能连续悔）；`startTurn` 把 `historyTurnStart` 设为当前栈顶，`undo` 只允许在本回合内回退，因此本回合内不限次数、不能跨回合。
 - `hasPlaced`（R10）：双方是否做过任何实质操作，由 `markPlaced` 在 `useAction()` / 铁路结算 / `confirmDemolition()` 三处置真；R11 起补给链路改为恒定流动，该字段只作历史标记与测试断言，不再控制动画。
 
-**初始局面** `createInitialBoard`：模板 `[屏障, 步兵, 步兵, 屏障]` 竖排——红方 col1 / rows 1..4，蓝方 col16 / rows 7..10。`baseInfantryCells`：红 `(2,1)(3,1)`、蓝 `(8,16)(9,16)`。
+**初始局面** `createInitialBoard`：大本营竖排，由 `configureBoard(rows)` 计算 `baseSpan = min(4, max(3, floor(rows/2)))`；两端是中立屏障、中间是己方步兵。标准 10 行时红方 col1 / rows 1..4、蓝方 col16 / rows 7..10，`baseInfantryCells` 各两格；5~7 行时大本营缩成 3 格、只剩一个步兵格。
 
 **补给系统**（`src/game/supply.ts`，R7 新增）
 - 种子：大本营两格上的己方步兵系单位。
@@ -157,12 +156,12 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 - 一轮动作集合：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动 / 升级为工兵 / 工兵拆除，只能选一个；做完不自动换手，必须点「进入下一回合」。
 - 工兵拆除是唯一「不占本回合行动」的动作：用独立的 `demolitionUsed` 标记，拆完仍可建造或开炮。
 - `settle(state)`：双方 `syncGasSupply` + `applyAllGasEffects` + `refreshVictory`；所有改动棋盘的动作末尾都调用。
-- `endTurn`：`railPlan` 非空且未行动 → `canPlaceRailway` 校验后铺轨；随后 settle、清空临时选择、换手、`turnUsed = demolitionUsed = false`。
+- `endTurn`：`railPlan` 非空且未行动 → `canPlaceRailway` 校验后铺轨；随后 settle、清空临时选择、换手并调用 `startTurn`。`startTurn` 清空 `turnUsed / demolitionUsed / firedArtillery / movedArtillery / deployedArtillery / turnedArtillery / resupplyLockedArtillery`，`turnNumber++`、`historyTurnStart = history.length`，先 `decayGasForPlayer`（旧毒气从最先生成的一格消散）再 `spreadGasForPlayer`。
 - `handleCellClick` 顺序：胜负已定→返回；`placingType`/`turning` 等朝向→返回；`demolish` 点选（同类上限 2 格，重复点取消）；`aiming` 选目标；`moving` 选落点；`selectedPiece` 建造 / 铁路点选；否则点棋子开菜单（先判补给，未补给提示「该单位脱离补给，没有行动能力」）。
-- `availableOptions`：步兵→爆炸 + 升级为工兵；工兵→拆除铁路 + 拆除屏障（仅 `!demolitionUsed`）；要塞→展开（`!expanded`）；炮兵→开炮（每门每回合 1 次、未被毒气瘫痪、未移动、非刚部署）/ 转向 / 沿铁路移动（`!turnUsed` 且未开炮）；毒气→转向（`gasTurnReady`）。开炮与工兵拆除不占本回合行动，其余动作要求 `!turnUsed`。
+- `availableOptions`：步兵→爆炸 + 升级为工兵；工兵→混拆（铁路 / 屏障合计 2 格，仅 `!demolitionUsed`）+ 升级后的下一己方回合起可免费爆炸；要塞→展开（`!expanded`）；炮兵→开炮（每门每回合 1 次、未被毒气瘫痪、未移动、非刚部署、未转向、未因重连补给锁定）/ 转向 / 沿铁路移动（`!turnUsed`、未开炮、未转向、有目标）；毒气→转向（`gasTurnReady`）。开炮、工兵拆除、工兵爆炸不占本回合行动，其余动作要求 `!turnUsed`。
 
 **建造判定** `canPlacePiece`（顺序短路）
-1. 越界 / 已有棋子 → 否；
+1. 越界 / 已有棋子 / 有毒气 → 否；
 2. 不在己方补给范围 → 否；
 3. 铁路格只允许步兵 / 炮兵；
 4. 炮兵、毒气发生器各自上限 3（`MAX_ARTILLERY` / `MAX_POISON`）；
@@ -179,18 +178,18 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 
 **爆炸 / 展开 / 毒气**
 - `bombAt`：自身 + 上下左右清棋子，并把途经格 `railway` 置 false（连铁路一起毁）。
-- `expandFortressAt`：清 8 邻域棋子（含己方、含铁路上的步兵，铁路本身保留），`expanded = true`，四方向非铁路空位生成 `barrier(null)`。
+- `expandFortressAt`：清 8 邻域棋子（含己方、含铁路上的步兵，铁路本身保留），`expanded = true`，四方向「非铁路、无棋子、无毒气」的空位生成 `barrier(null)`。
 - `spreadGasOnce`（R16）：以 `gasPath` 的最后一格为起点沿 `facing` 前进 1 格；出界或撞要塞 → 立即 `gasBlocked`；第 5 格写入后也立即 `gasBlocked`（这样下一个己方回合的 `startTurn` 能先把 `gasTurnReady` 置真）。每前进一格同时 push 进 `gasCells`（该发生器生成过的全部毒气，含旧方向）与 `gasPath`（当前方向路径），并 `applyGasOnCell`（步兵系立即移除，炮兵/发生器之后由 `isParalyzedByGas` 判定丧失行动力）。
 - `spreadGasForPlayer`：只处理「在补给内 + 自身格无毒气 + 未 blocked」的发生器，按 `gasPath.length` 判断当前方向是否满 5 格。
-- `syncGasSupply`（规则 8）：失去补给或被毒气瘫痪 → `dissolveGasOf` 清掉该发生器所有毒气（含旧方向）、`gasActive = false`；重新有补给且 `!gasActive` → `gasActive = true` 并**立刻**蔓延 1 格。
-- 发生器转向（R16 改）：`chooseOrientation` 不再调用 `dissolveGasOf`；保留 `gasCells` 与盘面旧毒气，只清空 `gasPath`、复位 `gasBlocked/gasTurnReady = false`、保持 `gasActive = true`（防止随后 `settle → syncGasSupply` 按新方向白送一格），提示「旧毒气保留」。旧毒气不占新方向的 5 格预算；发生器被移除或失去补给时仍由 `dissolveGasOf` 清掉它生成的全部毒气。
+- `syncGasSupply`：失去补给 → `dissolveGasOf` 清掉该发生器所有毒气（含旧方向）、`gasActive = false`；被毒气瘫痪 → `markGasCloudStopped` 把旧毒气标成停止、`gasActive = false`，之后每己方回合由 `decayGasForPlayer` 消散 1 格；重新有补给且 `!gasActive` → 只置 `gasActive = true`，不立刻蔓延，下一个 `startTurn` 才继续。
+- 发生器转向（R16 起，R20 补逐格消散）：`chooseOrientation` 不再调用 `dissolveGasOf`；先把旧毒气 `markGasCloudStopped`，再清空 `gasPath`、复位 `gasBlocked/gasTurnReady = false`、保持 `gasActive = true`（防止随后 `settle → syncGasSupply` 按新方向白送一格）。旧毒气保留在盘面并之后每己方回合从最先生成格消散 1 格，不占新方向的 5 格预算；发生器被移除或失去补给时仍由 `dissolveGasOf` 立刻清掉它生成的全部毒气。
 
-**炮兵开炮不占行动**（R12）
+**炮兵开炮与移动**（R12 起，R20 收紧）
 - 状态：`GameState.firedArtillery: string[]`（本回合已开炮的炮兵格 `coordKey`）与 `movedArtillery: string[]`（本回合已沿铁路移动过的炮兵落点），开局与每次 `startTurn` 都清空，随快照进悔棋栈。
 - 开炮：`handleCellClick` 命中分支执行 `fireAt` 后把炮位压入 `firedArtillery`，用 `markPlaced` 而不是 `useAction`（`turnUsed` 保持 false）；提示「炮击命中！（开炮不占本回合行动）」。
 - 移动：落点压入 `movedArtillery` 并照旧 `useAction`，因此「移动当回合不能炮击」的原限制保留。
-- `availableOptions` 炮兵分支：`fire` 要求「未开炮 + 未移动 + 非刚部署」；`turn`/`move` 仍看 `!turnUsed`，`move` 还要求未开炮；`turnUsed` 且菜单在本格（刚移动完）时仍可免费调炮口。
-- 黄点 `readyActionCells`：不再因 `turnUsed` 整体返回空；炮兵按「未开炮 + 未移动 + 非刚部署 + 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`。
+- `availableOptions` 炮兵分支：`fire` 要求「未开炮 + 未移动 + 非刚部署 + 未转向 + 未因重连补给锁定」；`turn` 要求 `!turnUsed`；`move` 要求 `!turnUsed`、未开炮、未转向、有目标且炮兵**自身站在己方连通铁路上**；`turnUsed` 且菜单在本格（刚移动完）时仍可免费调炮口。
+- 黄点 `readyActionCells`：不再因 `turnUsed` 整体返回空；炮兵按「未开炮 + 未移动 + 非刚部署 + 未转向 + 未锁定 + 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`。
 
 **炮兵射击受阻（R13）**
 - `artilleryZoneCells(board, coord, orientation)` 逐开口判定：该方向正前方一格（距离 1 的中央格）有 `barrier` 时，这一侧的 3×3 整块不生成；另一开口不受影响。
@@ -200,47 +199,42 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 **毒气时序与转向门槛**（R11）
 - 建成当回合不蔓延：放置分支设完 `facing` 后立即 `gasActive = true`，让 `settle → syncGasSupply` 认为「已处于蔓延状态」，不再触发「首次激活白送一格」。真正推进毒气的唯一位置是 `startTurn` 里的 `spreadGasForPlayer`，所以第一格要等到下一个己方回合。
 - 转向门槛：`Piece.gasTurnReady`（R11）表示「上一回合已经停住，本回合允许转向」。`startTurn` 在推进毒气之前先扫己方发生器，`gasBlocked` 已为真 → `gasTurnReady = true`；因此「本回合刚撞要塞 / 刚满 5 格 / 刚出界」只置 `gasBlocked`，要到下一个己方回合才放开转向。`availableOptions` 与 `readyActionCells` 的毒气分支都只看 `gasTurnReady`。
-- 转向成功后（R16 已覆盖 R11 的旧做法）：**不调用 `dissolveGasOf`**，保留 `gasCells` 与盘面旧毒气；只清空 `gasPath`，再 `gasBlocked = false`、`gasTurnReady = false`、`gasActive = true`（复位的 `gasActive` 防止 settle 按新方向白送一格）。
+- 转向成功后（R16 保留旧毒气，R20 加逐格消散）：**不调用 `dissolveGasOf`**，先用 `markGasCloudStopped` 把旧毒气标成「停止」，保留 `gasCells` 与盘面；只清空 `gasPath`，再 `gasBlocked = false`、`gasTurnReady = false`、`gasActive = true`（复位的 `gasActive` 防止 settle 按新方向白送一格）。旧毒气之后每己方回合由 `decayGasForPlayer` 从最先生成格消散 1 格。
 
 **工兵**（R7 新增）
 - 步兵菜单「升级为工兵」→ 换成 `makePiece("sapper")`，占本回合行动。
-- 拆除：`sapperRailTargets` = 自身 + 8 邻域里的铁路格；`sapperBarrierTargets` = 8 邻域里的屏障；同类最多 2 格、只能二选一。`confirmDemolition`：拆铁路只把 `railway = false`（单位留在原地），拆屏障用 `clearPieceAt`；置 `demolitionUsed = true`，不置 `turnUsed`。可拆敌方的屏障与铁路。
+- 拆除：一次可在 `sapperRailTargets`（自身 + 8 邻域的铁路）与 `sapperBarrierTargets`（8 邻域屏障）中混选，**合计最多 2 格**。`confirmDemolition` 对每格同时清 `railway` 与屏障；置 `demolitionUsed = true`，不置 `turnUsed`。可拆敌方的屏障与铁路。
+- 爆炸：`availableOptions` 只在 `upgradedAtTurn !== undefined && turnNumber > upgradedAtTurn` 时给 `bomb`；`chooseAction` 对工兵爆炸不调用 `useAction`，所以升级后的下一个己方回合起随时可爆。
 
 **补给链路**（R8 起，R9 扩展支线）`src/game/supply.ts`
 - 先对双方各算一次 `computeSupplyCells`；再算 `conductorDepths`：从大本营步兵出发、只在「可传导格」里做 8 邻域 BFS，得到每格离补给源的步数。
 - 主干链路 `kind: "supply"`：两个可传导格 8 邻接即一条边，`pairKey` 去重保证同一对只画一次；方向由 `orientLink` 按 `conductorDepths` 决定（近 → 远），同层时按坐标定序，保证每次渲染方向稳定。
 - 分支链路 `kind: "feed"`（R10 修订）：遍历补给范围内的己方棋子，凡「自己不传导」的（炮兵、毒气发生器），只在 8 邻域里挑**离大本营最近**的那一个可传导格（`conductorDepths` 最小，同深度按 `coordKey` 定序），连一条「传导格 → 该单位」；一个单位只有一条淡色支线，指明是谁在给它补给。
 
-**胜负** `checkVictory`：红方 `(2,1)(3,1)`、蓝方 `(8,16)(9,16)`；某方这两格没有己方步兵系棋子 → 对方获胜（重建的也算存在）。
+**胜负** `checkVictory`：遍历 `baseInfantryCells(owner)`；某方这些格全部没有己方步兵系棋子 → 对方获胜（重建的也算存在）。
 
 **人机对决**（R14，`src/ai/` + `src/main.ts`）
 - 引擎不感知「人还是机器人」：机器人的每一步最终都翻译成与界面点击完全相同的引擎调用序列（`selectPiece` → `handleCellClick` → `chooseAction` / `chooseOrientation` / `confirmDemolition` / `endTurn`），规则不会被绕开，也不存在第二套逻辑。
-- 对局状态在 `main.ts` 的 `match`：`phase: "draw" | "playing" | "over"`、`humanSide`、`botSide`、`locked`（机器人回合锁住人类输入）、`botThinking`、`cursor`（红点位置：格子坐标或按钮选择器）。抽签用 `Math.random() < 0.5` 决定机器人是否执红先手；棋局结束切 `over` 显示「再来一局」；重开时 `runToken += 1` 让仍在跑的机器人协程自行退出。
-- 候选枚举 `enumerateCandidates`：`!turnUsed` 时枚举 5 种棋子建造（炮兵 2 朝向、毒气 8 方向，每种最多 14 个落点）与铁路 1~3 格计划（最多 8 个起点，二、三格各取前 3 / 前 2 个延伸）；随后遍历己方棋子，用 `availableOptions` + `artilleryTargets` / `artilleryMoveTargets` / `sapperRailTargets` / `sapperBarrierTargets` 展开 9 种行动；最后永远追加 `endTurn`。候选只包含「合法且真的能执行」的操作，不在机器人层复写规则。
-- 决策 `chooseBotMove`：对每个候选在深拷贝上执行后 `scoreState` 打分，取最高；`mechanicOf` 把候选归到 15 种机制（6 建造 + 9 行动），本局没用过的机制 +18 覆盖奖励，`endTurn` −2，同分取先出现者（确定性）。`scoreState`：胜负 ±100000；子力（要塞 9 / 炮兵 10 / 毒气 9 / 工兵 5 / 步兵 3 / 屏障 2，要塞掉血 ×0.6、被毒气瘫痪 ×0.55）；在补给内 +1.2；向敌方大本营推进每格 +0.15（以 26 为基数）；敌方大本营剩余步兵每个 −30；单位被毒气覆盖按敌我 ∓2；己方炮兵火力区命中敌方 +2.5、误伤己方 −1.5。
-- 回合执行 `runBotTurn`：每轮只走一个候选；把 `BotMove` 展开成 `clicksForMove`（palette / cell / action / orientation / demolishConfirm / endTurn），每步先把红点移到目标元素，按 `BOT_CLICK_DELAY`（R16 起默认 1000ms，`?botms=0` 关闭；整步耗时含搜索约 1.9s）等待，再调用引擎并重绘；单回合最多 80 步。`usedMechanics` 供覆盖奖励与脚本断言；回合结束时更新 `humanUndoFloor`，人类不能悔掉机器人的操作。
-- 验证：`src/ai/bot.test.ts` 19 个用例——15 种机制逐个断言「能枚举 + 在其余机制都已用过时一定会被选中」、`applyBotMove` 与 `clicksForMove` 重放结果逐字段相等、连续 20 步自战不抛错；`scripts/ui-check.mjs` 五个场景覆盖：A 机器人先手（灰化 / 红点 / 深度 5 搜索）、B 人类先手（补给流动 / 规则弹窗 / 落子 / 机器人应答）、C 结束遮罩与再来一局、D 1 秒默认节奏、E 本地双人（模式按钮 / 无灰化 / 双方换手 / 升级工兵）。
+- 对局状态在 `main.ts` 的 `match`：`phase: "draw" | "playing" | "over"`、`mode: "bot" | "local"`、`humanSide`、`botSide`、`locked`（机器人回合锁住人类输入）、`botThinking`、`cursor`（红点位置）、`thinkMs`（1000/2000/3000）、`boardRows`、`fog`。人机模式抽签决定先后手；本地模式红方先手、双方轮流；棋局结束切 `over` 显示「再来一局」；重开时 `runToken += 1` 让仍在跑的机器人协程自行退出。
+- 候选枚举 `enumerateCandidates`：`!turnUsed` 时枚举 5 种棋子建造（炮兵 2 朝向、毒气 8 方向，每种最多 14 个落点，**先按离敌方大本营的距离排序再截断**）与铁路 1~3 格计划（最多 8 个起点，同样先按距离排序）；随后遍历己方棋子，用 `availableOptions` + `artilleryTargets` / `artilleryMoveTargets` / `sapperRailTargets` / `sapperBarrierTargets` 展开行动（毒气转向枚举 8 方向）；最后永远追加 `endTurn`。候选只包含「合法且真的能执行」的操作，不在机器人层复写规则。搜索用的 `enumerateForSearch` 还会按棋子类型进一步截断落点。
+- 一层贪心 `chooseBotMove`：对每个候选在深拷贝上执行后 `scoreState` 打分，取最高；`mechanicOf` 把候选归到 15 种机制（6 建造 + 9 行动），本局没用过的机制 +60（单测契约要求），`endTurn` −2，同分取先出现者。它现在只用于 `depth <= 1` 与搜索超时兜底；正式决策是 3.14 的整回合搜索。
+- 回合执行 `runBotTurn`：每回合只规划一次（`chooseBotTurnPlan`，或优先取后台 Worker 的缓存计划），把整回合的 `BotMove` 队列展开成 `clicksForMove`，每步先把红点移到目标元素，按 `BOT_CLICK_DELAY`（R20 默认 500ms，`?botms=0` 关闭）等待，再调用引擎并重绘；单回合最多 80 步。后台 Worker 在人类回合预演「结束回合后」的局面（`positionKey` 校验），人类悔棋/重开时作废。
+- 验证：`bot.test.ts` 21 个用例（15 种机制覆盖、`applyBotMove` 与 `clicksForMove` 重放逐字段相等、20 步自战）；`search.test.ts` 8 个、`behavior.test.ts` 4 个、`tactics.test.ts` 2 个；`scripts/ui-check.mjs` 覆盖对局前设置、机器人先手、人类先手（悔棋/导出/导入/朝向浮层/按钮配色）、本地双人+迷雾+工兵、默认延迟。
 
-**搜索深度与进攻计划**（R15，`src/ai/plan.ts` + `src/ai/search.ts`）
-- 抽签卡上的「超前搜索」滑块给出 2~5 步（默认 3），存 `match.depth`；`runBotTurn` 改用 `chooseBotMoveWithDepth(state, usedMechanics, match.depth)`，`depth <= 1` 仍回退 1 层贪心。
-- 搜索是近似极小极大：先跑第 2 层拿保底结果，再直接搜目标层（中间层没有排序收益，跳过省预算）；alpha-beta 剪枝，深度按「换手」递减，同方连续免费行动不降深度但最多 `MAX_CHAIN = 3` 步，`MAX_NODES = 60000` 兜底。
-- 束宽：根节点枚举全部候选、按 `scoreState + 未用机制 18` 排序后只展开前 `ROOT_BEAM = 5` 个（目标层为 5 时取 4）；更深层先用 `searchCandidates` 裁剪（每类建造最多 2 个落点、行动最多 16 个、保留 `endTurn`），再排序展开前 `INNER_BEAM = 2` 个。
-- 时间预算 `SEARCH_BUDGET_MS = 1800`：目标层跑完才提交结果，超时抛唯一 `TIMEOUT` 对象被捕获，保留第 2 层保底；`searchStats` 记录 `lastDepth / nodes / elapsedMs`，`clampDepth` 把滑块值夹在 2~5。
-- 进攻计划 `attackPlanScore(state, player, knownSupply?)`：目标为 `baseInfantryCells(敌方)` 两格（曼哈顿距离），权重 `infantryNear 0.5`、`infantryContact 8`、`fortressNear 0.2`、`fortressContact 5`、`artilleryCover 6`、`poisonPath 4`、`gasNearBase 3`、`railwayPush 0.1`；只算在补给内的己方单位，毒气按 `facing` 推演 5 格（遇要塞停）。`scoreState` 末尾按「我方计划分 − 敌方计划分」计入，所有深度都会经过，因此全难度启用。
-- 验证：`src/ai/search.test.ts` 6 个用例（三种局面下进攻计划单调、`depth=1` 与 `chooseBotMove` 完全一致、2~5 层均返回合法着法且 `< 2.6s`、同局面重复调用结果确定）；`scripts/ui-check.mjs` 断言滑块 min/max/默认值、拖动后标签、抽签后 `match.depth` 与 `searchStats.lastDepth`。
-- 本机性能（目标层一次决策）：开局 2/3/4/5 层约 350/777/1038/1180ms，中局约 155/420/619/1212ms；并行跑全部单测时开局 5 层约 1790ms，仍在 1800ms 预算内。
+**搜索与进攻计划（R15 历史，现行实现见 3.14）**
+- R15 的「2~5 步深度 / 1800ms / 根束宽 5」已被 R20 的时间预算搜索替换，具体历史见 3.11 版本表；当前行为以 3.14 为准。
 
-**R16 新增机制**（毒气保留、部署取消、炮兵移动、本地双人、补给动画）
+**R16 新增机制**（毒气保留、部署取消、炮兵移动、本地双人、补给动画；R20 已修正处见下文）
 - 毒气路径与存留：`Piece.gasCells` 记录该发生器生成过的全部毒气格（含转向前的旧方向），用于失去补给/移除时统一清理；`Piece.gasPath` 只记录**当前方向**已蔓延的路径，决定 5 格预算与预览。`spreadGasOnce` 以 `gasPath` 末格为起点前进，第 5 格写入后立即 `gasBlocked`；`gasPathCells` 只按 `gasPath` 画剩余预定格。转向时保留 `gasCells` 与盘面，只清 `gasPath`、复位 `gasBlocked/gasTurnReady` 并保持 `gasActive`。
-- 炮兵铁路移动：`artilleryMoveTargets(state, from)` 若炮兵所在格是己方铁路，则网络从该格起算；否则取四邻己方铁路分别 `collectRailNetwork` 后并集。目标为网络内、非起点、无棋子的铁路格；`collectRailNetwork` 只走 `isOwnRailway`，所以可跨己方单位、敌方单位与敌方铁路自然阻断。`handleCellClick` 移动落点压入 `movedArtillery` 并 `useAction`；`availableOptions` 的 `move` 还要求未开炮，`fire` 要求未移动、非刚部署。
+- 炮兵铁路移动（R20 收紧）：`artilleryMoveTargets(state, from)` **要求炮兵自身站在己方连通铁路上**，从该格 `collectRailNetwork(..., true)` 找出同网络、非起点、无棋子且无毒气的铁路格；不再支持「紧邻铁路」起算。可跨己方单位，敌方单位、敌方铁路与毒气阻断。`handleCellClick` 移动落点压入 `movedArtillery` 并 `useAction`；`availableOptions` 的 `move` 还要求未开炮、未转向，`fire` 要求未移动、非刚部署、未转向、未锁定。
 - 刚部署炮兵：`GameState.deployedArtillery: string[]`，放置时压入 `coordKey`，`startTurn` 清空；`availableOptions` 与 `readyActionCells` 的 `fire` 都排除它，保证新炮兵下一己方回合才能开炮。
 - 部署取消：`selectPiece` 再次选择同一候选会清空 `selectedPiece`/`railPlan` 并提示取消；`handleCellClick` 在非铁路部署状态下点到己方棋子，会先退出部署再打开该棋子的行动菜单（铁路部署不触发，因为铁路可铺在己方步兵上）。
-- 本地双人：`MatchView.mode: "bot" | "local"`，抽签卡顶部两个模式按钮（`data-mode`）。本地模式不抽签、不跑机器人，`humanSide/botSide = null`、`locked = false`，红方先手；`maybeBotTurn/runBotTurn` 直接返回，`humanCanAct` 只看 playing/未锁/未结束；`.match-info` 显示「本地双人 / 当前：红方（先手）」，结束遮罩用「红方获胜」等，不显示「你赢了/机器人获胜」；再来一局回到抽签卡并保留模式与搜索深度。
+- 本地双人：`MatchView.mode: "bot" | "local"`，抽签卡顶部两个模式按钮（`data-mode`）。本地模式不抽签、不跑机器人，`humanSide/botSide = null`、`locked = false`，红方先手；`maybeBotTurn/runBotTurn` 直接返回，`humanCanAct` 只看 playing/未锁/未结束；`.match-info` 显示「本地双人 / 当前：红方（先手）」，结束遮罩用「红方获胜」等，不显示「你赢了/机器人获胜」；再来一局回到抽签卡并保留模式、思考时间、棋盘大小和迷雾开关。
 - 补给线动画：不再用 CSS `animation`，改由 `createSupplyLinks` 收集所有 `line` 后跑 `requestAnimationFrame`，每帧写内联 `stroke-dashoffset`（周期 0.28、速度约 0.42 格/秒，取模防回跳）；`svg.isConnected` 为假时停止循环，重绘后旧循环自然退出。这样不依赖 `prefers-reduced-motion`，任何系统设置下都流动。
 
 ### 3.6 渲染约定
 
-- 棋盘 CSS Grid：16 列 × 10 行；`--cell = min(calc((100dvh - 40px)/10), calc((100vw - 360px)/16), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。实测 1440×900 / 1280×720 / 1024×640 / 800×600 均无滚动条。
+- 棋盘 CSS Grid：行列数由 `state.board` 动态决定，`render()` 把 `--rows` / `--cols` 写到 `.board`；`--cell = min(calc((100dvh - 40px)/var(--rows)), calc((100vw - 360px)/var(--cols)), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。棋盘行数 5~20（对局前滑块），列数 `max(8, round(rows*1.6))`。
 - 棋子一律 SVG 矢量（`src/ui/icons.ts`，viewBox `0 0 100 100`）：步兵空心圆、工兵圆 + 铲子、屏障 X、要塞实心方块 + 居中编号、炮兵两条平行线（横竖同一图形，只换坐标）、毒气 V 形箭头按 `DIRECTION_ANGLE` 旋转（`up = 0` 时箭头朝上）、铁路横线 + 中点。棋盘与候选栏共用 `createPieceIcon` / `createPaletteIcon`，不再用字符。
 - 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}`；四周都没有铁路时补左右两段横轨，避免只剩一个点看不出是铁路；棋子叠在铁路之上，铁路格本身不设底色。
 - 斜线阴影用两个伪元素分层（R10）：`.cell::before` 画炮兵火力区（45°）、`.cell::after` 画毒气（-45°），都 `inset:0; z-index:0; pointer-events:none`，这样能与 `.shield-*` 底色、`.hint`/`.target` 高亮叠加而不用写组合规则。
@@ -248,7 +242,7 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
   - 毒气：`.zone-gas::after` 浅绿斜线 `.28`（还没冒出来的预定路径）、`.gas-filled::after` 深绿斜线 `.5` 且更密（已有毒气）；**不再有绿色底色填充**（R10 去掉 `.gas` 覆盖层）。
   - 要塞保护仍是淡底色（`.14`，无斜线），靠「有没有斜线 + 色度」与火力区区分。
   - 范围只在选中时显示（R11）：`selectedUnit(state)` 依次取 `state.menu.coord` / `state.aiming` / `state.turning.coord`（棋子必须属于当前玩家），`fireZoneCells` / `gasZoneCells` 只算这一个单位，返回 `ZoneView = { cells, player }`；平时棋盘没有任何斜线，点开菜单 / 瞄准 / 选方向时才出现。
-- 补给链路：棋盘内插一层 SVG（`.supply-links`，`viewBox` 用 `0 0 16 10`，一格 = 1 用户单位，随格子缩放），每条链路一个 `<line>`，端点取格中心 `(col-0.5, row-0.5)`，两端各缩进 0.26 格，虚线只落在两枚棋子的空隙里、不戳进图标内部。
+- 补给链路：棋盘内插一层 SVG（`.supply-links`，`viewBox` 用动态的 `0 0 <cols> <rows>`，一格 = 1 用户单位，随格子缩放），每条链路一个 `<line>`，端点取格中心 `(col-0.5, row-0.5)`，两端各缩进 0.26 格，虚线只落在两枚棋子的空隙里、不戳进图标内部。
 - 链路配色与动效（R10 重做配色，R16 改逐帧）：红 `rgba(192,57,43,.9)`、蓝 `rgba(44,95,208,.9)`，**明暗只区分主干 / 支线，不再区分敌我**（删掉 `.active`）。
   - 主干 `.supply-line`：0.09 格、透明度 0.95（R11 由 0.05 → 0.075 → 0.09，肉眼要能明显看出比支线粗）；支线 `.supply-line.feed`：0.026 格、透明度 0.3。
   - 容器仍带 `.animated` 类，但动画不再由 CSS 提供：`createSupplyLinks` 收集所有 `line`，用 `requestAnimationFrame` 每帧写内联 `stroke-dashoffset`，周期 0.28、速度约 0.42 格/秒，取模防回跳；`svg.isConnected` 为假时停止。
@@ -257,15 +251,17 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 - 高亮与状态：`.hint` 可放置、`.target` 炮击目标、`.picked` 已点选、`.piece.paralyzed` 被毒气瘫痪、`.piece.damaged` 要塞掉血（黑 X 线）、`.icon-serial` 要塞编号。
   - 脱离补给 `.piece.cutoff`（R10）：**双方都判**（`!supply[piece.owner].has(key)`），并用颜色区分阵营——红方灰红 `#b98d88`、蓝方灰蓝 `#8e9cc0`、中立灰 `#7d7a74`，不再用 `grayscale` 滤镜。
   - 大本营步兵 `.piece.base::before`：`isInfantryLike` 且坐标 ∈ `baseInfantryCells(owner)` 时加一圈 `2px solid currentColor` 圆角外框，颜色跟随自身阵营。
-  - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 火力区有目标」独立判定（所以本回合建过东西也照样亮），其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
-- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮左侧只有红/蓝圆点（`.turn-dot.red|blue`），顶部状态栏与「本局要塞」字样已删除。
-- 「查看规则」弹窗（R10）：按钮在「悔棋」右侧，内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
+  - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵，R20 补状态）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 非刚部署（`deployedArtillery`）+ 未转向（`turnedArtillery`）+ 未因重连补给锁定（`resupplyLockedArtillery`）+ 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
+- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「进入下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则」，左侧只有红/蓝圆点（`.turn-dot.red|blue`）。
+- 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
-- 人机对局层（R14，R16 加本地模式）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`（`draw` 阶段标题「人机对决 / 本地双人」+ 模式按钮 + 抽签按钮，`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「红方获胜 / 蓝方获胜」+「再来一局」）。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片包含：模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。
-- 抽签卡滑块（R15）：`renderMatchOverlay` 在标题与说明后插入 `.depth-row`（`input.depth-slider`，`type=range`、`min=2`、`max=5`、`step=1`、`value=match.depth`、`data-depth="slider"`，加 `.depth-label`「超前搜索：N 步」），下面一行 `.match-hint`「步数越大越强，思考也越久。」。`input` 事件只调 `handlers.onDepthChange` 改 `match.depth` 与标签文本、不整页重绘（否则拖动会掉焦点）；`startMatch` / `backToDraw` 都先取旧 `match.depth` 再建新对象，所以再来一局保留上次选择。
-- 模式切换（R16）：抽签卡顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.selected`）；本地模式隐藏 `.depth-row` 与提示，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
-- 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（160 格无性能问题）。
+- 对局前设置（R20）：思考时间用三段 `.seg-button`（`data-think` 1000/2000/3000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
+- 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行与「时间越长…」提示，保留棋盘大小、迷雾和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
+- 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（最大 20×32=640 格也无性能问题）。
+- 战争迷雾（R20）：`renderCell` 末参 `fogViewer`，当 `match.fog` 为真时取当前行动方（本地 `state.currentPlayer`，人机 `humanSide`）；`!supply[fogViewer].has(key)` 且该格没有 `fogViewer` 自己的棋子时加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞掉点击。己方断补给的单位仍露出所在格。
+- 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。
 
 
 ### 3.7 后续轮次的实现约定
@@ -333,6 +329,15 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 - **CSS 动画被系统设置杀掉（R16）**：`prefers-reduced-motion: reduce` 下补给线完全静止，用户会认为「动画没做」；改 `requestAnimationFrame` 写内联 `stroke-dashoffset`，不依赖媒体查询。
 - **rAF 循环在重绘后泄漏（R16）**：每次 `render` 都会换新 SVG，旧循环必须检查 `svg.isConnected` 自行退出，否则每帧操作已脱离文档的节点、越跑越多。
 
+- **Worker 是独立 realm，棋盘尺寸不同步（R20）**：主线程 `configureBoard(8)` 后 Worker 里的 `inBounds` 仍按默认 10×16 判断，`computeSupplyCells` 会访问越界行并抛 `Cannot read properties of undefined (reading 'piece')`，搜索直接失败；`botWorker` 收到消息后必须先按 `state.board.length` 再 `configureBoard` 一次。
+- **根候选按行优先截断只会在家门口造兵（R20）**：`getPlaceableCells(...).slice(0, 14)` 留下的是棋盘前 14 个可放置格（都贴着己方大本营），前线落点根本进不了根候选，机器人看起来「不会进攻」；必须先按离敌方大本营的距离排序再截断，铁路起点同理。
+- **瞄准敌人的静态加分高过击杀收益（R20）**：评估里「己方炮兵火力区覆盖敌方单位」曾给 `+2.5 + 价值×1.8`（步兵合计 7.9），比真开炮打死它得到的子力分还高，AI 宁愿一直瞄着；改成潜在收益只 `+1.2`，击杀价值交给子力分，开炮才会真的发生。
+- **毒气转向只看「比旧方向好一点」（R20）**：`best <= current + 1` 才拒绝，若所有新方向都糊到己方单位、但比旧方向略好，AI 仍会转向自伤；必须再加 `best < 0` 直接判负，净收益为负就不转。
+- **炮弹威胁评估必须非对称（R20）**：己方炮兵覆盖己方单位是误伤（−1.5），敌方炮兵覆盖我方单位是威胁（+1.2，且未被要塞保护时按子力价值重罚）；写成对称的「谁瞄谁加分」会让 AI 把炮口对准队友。
+- **矮棋盘的大本营会被压成 1 个步兵格（R20）**：`baseSpan = min(4, max(3, floor(rows/2)))`，5~7 行时只有 3 格，规则书不能再写死「两个步兵格」；胜负与初始局面都必须走 `baseInfantryCells`。
+- **后台预演不能在主线程 `endTurn`（R20）**：预演会改 `gasOrderSeed` 等全局计数，污染真实对局；`botWorker` 在 Worker 的副本里 `endTurn`，主线程只收 `positionKey + moves`，并用 `positionKey` 校验缓存是否仍对应当前局面。
+- **规则书改完必须重新构建（R20）**：`rules.md?raw` 打进 bundle，只改 Markdown 不跑 `pnpm build` 的话，线上「查看规则」还是旧条文。
+
 ### 3.9 部署与公网访问
 
 本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
@@ -386,6 +391,15 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 - **滑块** 10~20（默认 12），含义 = 推演回合数（`render.ts`、`main.ts` clamp 同步）。
 - **自战**（新 h=10 vs R18 旧搜索 d=3，80 回合上限）：新方执红 2/2 胜（47、50 回合），执蓝 2 局平（评估 +122 / −26）。改评估前 4 局全平且常见「两边在家门口堆要塞」。
 
+### 3.14 R20：时间预算搜索、后台预计算与 AI 修复
+
+- **决策入口**：`chooseBotTurnPlan(state, usedMechanics, thinkMs = 1000, rng?)`，`thinkMs` 夹在 1000~3000ms；`budgetFor(thinkMs)` 就是夹取后的预算，`horizonFor(budget) = clamp(round(budget/220), 4, 20)` 只决定推演回合数，不再等于搜索深度。搜索在预算内迭代加深 `2..MAX_SEARCH_DEPTH(12)`，用约 70% 预算；余下预算对前 4 个根计划做长程推演，最终值 `0.65×搜索 + 0.35×推演均值`（截断 ±600）；有 rng 时在最佳 −10 内随机。
+- **根计划**：`generateTurnPlans` 以「整回合」为单位——免费阶段（贪心开炮/拆除，最多 4 次）→ 一个主行动 → 若仍是我方再补免费阶段 → 结束回合；根 `ROOT_WIDTH=12`、`ROOT_EXPAND=24`。根候选已改为按离敌方大本营的距离排序再截断（建造/铁路），避免只在家门口造兵。
+- **后台预计算**：人类回合内，`schedulePrefetch` 在 80ms 防抖后让 `botWorker` 预演「结束回合后」的局面并算好计划；`positionKey(state)` 校验缓存与当前局面一致才复用，人类悔棋、重开、载入进度都会 `cancelPrefetch`。`obtainBotPlan` 依次尝试缓存、已在跑的预取、同步 Worker、主线程 `chooseBotTurnPlan`，全部失败才退回一层贪心。
+- **策略修复**：`rank.ts` 的 `gasPathGain` 沿 8 方向推演 5 格，敌基地 +140、自家大本营 −180、敌子按价值、己子为负、空格 +0.3；`turnGas` 比较当前方向与 8 方向最优，`best < 0` 或 `best <= current + 1` 一律判负，避免自伤、有利时才转。`fire` 对敌基地 140、可打目标 `40 + 价值×4 + 击杀 12`；`bomb` / `expand` 提高对基地与子力的权重。
+- **评估修复**：炮兵火力区改成非对称——己方炮兵覆盖己方单位 −1.5，己方炮兵瞄着敌人只 +1.2（潜在收益，击杀由子力分体现）；敌方炮兵覆盖我方单位 +1.2，若该格未被己方要塞保护再按 `PIECE_VALUE×1.8` 重罚，避免往敌方炮口送兵。前线项与 `attackPlanScore` 保留。
+- **节奏**：`BOT_CLICK_DELAY` 默认 500ms（`?botms=` 可覆盖），每步点击前等待；思考时间三档 1/2/3 秒，人类行动后即开始后台算，悔棋后从头重算；机器人回合开始后仍可用剩余时间继续想。
+- **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 64 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序），共 99 个；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -412,3 +426,4 @@ GameState { board, currentPlayer, turnUsed, demolitionUsed, firedArtillery, move
 | R17 | 架构：RuleCache、快速克隆与局面指纹，候选枚举提速约 3 倍；AI 重写：大本营威胁评估 + 廉价着法排序 + 迭代加深 alpha-beta + 束宽随滑块放大；修复要塞保护补给阵营错用、重叠毒气被误清两处 bug；新增战术探针；78 个单测通过 |
 | R18 | 修复 AI 炮口转向死循环（枚举不再给已移动炮兵强补 turn；`chooseAction` 只执行菜单内选项）；AI 不再把自己的单位列为炮击目标；80 个单测通过 |
 | R19 | AI 重做：整回合计划为搜索节点、迭代加深 + 长程推演、随机源打破固定开局、前线推进评估；滑块改 10~20（默认 12）；81 个单测通过 |
+| R20 | 20 条规则落地：毒气逐格消散与重连延迟、铁路运输禁毒气/炮兵仅铁路上移动、工兵下回合免费爆炸、要塞只保护己方且己方炮兵可打保护圈、屏障中立不接补给线、迷雾、5~20 行动态棋盘、导入导出、棋盘内朝向浮层、本回合无限悔棋、按钮黑/灰字、毒气重叠音效；人机改 1/2/3 秒思考时间、500ms 点击延迟、Web Worker 后台预计算与时间预算搜索，修复根候选只在家门口、毒气自伤、瞄准不开炮、往敌炮口送兵；rules.md 整体重写；99 个单测、构建、本地 ui-check 通过 |

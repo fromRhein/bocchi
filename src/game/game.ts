@@ -1,4 +1,4 @@
-import { coordKey, createInitialBoard, getCell, inBounds, isOwnRailway, makePiece, neighbors4, sameCoord } from "./board";
+import { configureBoard, coordKey, createInitialBoard, getCell, inBounds, isOwnRailway, makePiece, sameCoord } from "./board";
 import {
   applyAllGasEffects,
   artilleryTargets,
@@ -8,9 +8,12 @@ import {
   expandFortressAt,
   fireAt,
   isParalyzedByGas,
+  decayGasForPlayer,
+  markGasCloudStopped,
   pieceAt,
   spreadGasForPlayer,
   syncGasSupply,
+  takeGasOverlapCount,
 } from "./effects";
 import {
   MAX_ARTILLERY,
@@ -49,7 +52,8 @@ export interface PieceMenu {
 
 /** 工兵正在挑选的拆除目标 */
 export interface DemolishPlan {
-  mode: "rail" | "barrier";
+  /** 铁路与屏障可以在一次拆除里混选，合计最多 2 格 */
+  mode: "rail" | "barrier" | "mixed";
   sapper: Coord;
   cells: Coord[];
 }
@@ -67,6 +71,18 @@ export interface GameState {
   movedArtillery: string[];
   /** 本回合刚刚部署的炮兵格（部署当回合不能开炮） */
   deployedArtillery: string[];
+  /** 本回合已经转向过的炮兵格（转向后不能开炮） */
+  turnedArtillery: string[];
+  /** 当前失去补给、等重新接上后要锁一回合开炮的炮兵格 */
+  outOfSupplyArtillery: string[];
+  /** 本回合重新接上补给，因而不能开炮的炮兵格 */
+  resupplyLockedArtillery: string[];
+  /** 本局回合序号：工兵升级后的下一个己方回合才可爆炸 */
+  turnNumber: number;
+  /** 悔棋只能回到本回合开始时的局面 */
+  historyTurnStart: number;
+  /** 开局选择的棋盘行数（导出进度时要带上） */
+  boardRows: number;
   /** 候选栏选中的项目（建造模式，铁路也在其中） */
   selectedPiece: BuildChoice | null;
   /** 本回合已点选的铁路格（1..3，进入下一回合时结算） */
@@ -107,14 +123,17 @@ function snapshot(state: GameState): string {
   return JSON.stringify({ ...state, history: [] });
 }
 
-/** 压入悔棋栈 */
+/** 压入悔棋栈（本回合内不限制步数，只在换回合时清空可悔范围） */
 function pushHistory(state: GameState): void {
   state.history.push(snapshot(state));
-  if (state.history.length > 80) state.history.shift();
 }
 
 /** 悔棋一步 */
 export function undo(state: GameState): boolean {
+  if (state.history.length <= state.historyTurnStart) {
+    state.message = "只能悔棋到本回合开始，换回合后不能再悔";
+    return false;
+  }
   const last = state.history.pop();
   if (!last) {
     state.message = "没有可悔的操作";
@@ -131,7 +150,8 @@ export function undo(state: GameState): boolean {
 }
 
 /** 开局 */
-export function createGame(): GameState {
+export function createGame(rows = 10): GameState {
+  configureBoard(rows);
   const state: GameState = {
     board: createInitialBoard(),
     currentPlayer: "red",
@@ -140,6 +160,12 @@ export function createGame(): GameState {
     firedArtillery: [],
     movedArtillery: [],
     deployedArtillery: [],
+    turnedArtillery: [],
+    outOfSupplyArtillery: [],
+    resupplyLockedArtillery: [],
+    turnNumber: 1,
+    historyTurnStart: 0,
+    boardRows: Math.max(5, Math.min(20, Math.round(rows))),
     selectedPiece: null,
     railPlan: [],
     menu: null,
@@ -209,7 +235,24 @@ function settle(state: GameState): void {
     if (syncGasSupply(state.board, player)) gasChanged = true;
   }
   applyAllGasEffects(state.board);
+  if (takeGasOverlapCount() > 0) gasChanged = true;
   if (gasChanged) emit(state, "gas");
+  // 炮兵断补给/重新接上补给：断供给时记下，接上后本回合不能开炮
+  const supply = computeSupplyCells(state.board, state.currentPlayer);
+  for (let row = 1; row <= state.board.length; row++) {
+    for (let col = 1; col <= state.board[row - 1].length; col++) {
+      const piece = getCell(state.board, row, col).piece;
+      if (!piece || piece.owner !== state.currentPlayer || piece.type !== "artillery") continue;
+      const key = row + "," + col;
+      const supplied = supply.has(key);
+      const missing = state.outOfSupplyArtillery.indexOf(key);
+      if (!supplied && missing < 0) state.outOfSupplyArtillery.push(key);
+      if (supplied && missing >= 0) {
+        state.outOfSupplyArtillery.splice(missing, 1);
+        if (!state.resupplyLockedArtillery.includes(key)) state.resupplyLockedArtillery.push(key);
+      }
+    }
+  }
   refreshVictory(state);
 }
 
@@ -221,8 +264,12 @@ function startTurn(state: GameState, player: Player): void {
   // R12：开炮是每回合一次的免费行动，换手即复位
   state.firedArtillery = [];
   state.movedArtillery = [];
+  state.turnedArtillery = [];
+  state.resupplyLockedArtillery = [];
   // 新部署的炮兵只在这一回合内被限制开炮，换手即失效
   state.deployedArtillery = [];
+  state.turnNumber += 1;
+  state.historyTurnStart = state.history.length;
   state.selectedPiece = null;
   state.railPlan = [];
   clearSelection(state);
@@ -236,9 +283,11 @@ function startTurn(state: GameState, player: Player): void {
       }
     }
   }
+  const decayLog = decayGasForPlayer(state.board, player);
   const logs = spreadGasForPlayer(state.board, player);
+  if (decayLog) logs.unshift(decayLog);
   applyAllGasEffects(state.board);
-  if (logs.length > 0) emit(state, "gas");
+  if (takeGasOverlapCount() > 0 || logs.length > 0) emit(state, "gas");
   refreshVictory(state);
   if (state.winner) return;
   state.message =
@@ -340,9 +389,10 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   // 0) 工兵拆除模式：点选要拆的格子
   if (state.demolish) {
     const plan = state.demolish;
-    const targets = plan.mode === "rail"
-      ? sapperRailTargets(state.board, plan.sapper)
-      : sapperBarrierTargets(state.board, plan.sapper);
+    const targets = [
+      ...sapperRailTargets(state.board, plan.sapper),
+      ...sapperBarrierTargets(state.board, plan.sapper),
+    ];
     if (plan.cells.some((cell) => sameCoord(cell, coord))) {
       plan.cells = plan.cells.filter((cell) => !sameCoord(cell, coord));
       emit(state, "click");
@@ -351,7 +401,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     }
     if (!targets.some((cell) => sameCoord(cell, coord))) {
       emit(state, "invalid");
-      state.message = plan.mode === "rail" ? "该格不是可拆的铁路" : "该格不是可拆的屏障";
+      state.message = "该格不是工兵可拆除的铁路或屏障";
       return;
     }
     if (plan.cells.length >= 2) {
@@ -373,7 +423,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       clearSelection(state);
       return;
     }
-    const targets = artilleryTargets(state.board, from, piece.orientation);
+    const targets = artilleryTargets(state.board, from, piece.orientation, undefined, piece.owner);
     if (targets.some((cell) => sameCoord(cell, coord))) {
       pushHistory(state);
       fireAt(state.board, coord);
@@ -534,6 +584,10 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
       options.push("demolishRail");
       options.push("demolishBarrier");
     }
+    // 升级后的下一个己方回合起，工兵可以随时爆炸（不消耗本回合行动）
+    if (piece.upgradedAtTurn !== undefined && state.turnNumber > piece.upgradedAtTurn) {
+      options.push("bomb");
+    }
   }
   if (piece.type === "fortress") {
     if (!state.turnUsed && !piece.expanded) options.push("expand");
@@ -546,14 +600,20 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
     if (
       !state.firedArtillery.includes(key) &&
       !state.movedArtillery.includes(key) &&
-      !state.deployedArtillery.includes(key)
+      !state.deployedArtillery.includes(key) &&
+      !state.turnedArtillery.includes(key) &&
+      !state.resupplyLockedArtillery.includes(key)
     ) {
       options.push("fire");
     }
     if (!state.turnUsed) {
       options.push("turn");
-      // R16：铁路上或紧邻己方铁路的炮兵可以沿铁路移动；开过炮的当回合不能移动
-      if (!state.firedArtillery.includes(key) && artilleryMoveTargets(state, coord).length > 0) {
+      // 只有炮兵自己站在己方铁路上才能沿铁路运输；开过炮的当回合不能移动
+      if (
+        !state.firedArtillery.includes(key) &&
+        !state.turnedArtillery.includes(key) &&
+        artilleryMoveTargets(state, coord).length > 0
+      ) {
         options.push("move");
       }
     } else if (state.menu && state.menu.coord.row === coord.row && state.menu.coord.col === coord.col) {
@@ -583,13 +643,19 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
   }
 
   if (kind === "bomb") {
+    const isSapperBomb = piece.type === "sapper";
     pushHistory(state);
     bombAt(state.board, coord);
     clearSelection(state);
-    useAction(state);
+    // 工兵升级后的爆炸不消耗本回合行动
+    if (!isSapperBomb) useAction(state);
     settle(state);
     emit(state, "bomb");
-    if (!state.winner) state.message = "爆炸完成，请点「进入下一回合」";
+    if (!state.winner) {
+      state.message = isSapperBomb
+        ? "工兵爆炸完成（不消耗本回合行动）"
+        : "爆炸完成，请点「进入下一回合」";
+    }
     return;
   }
 
@@ -606,7 +672,9 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
 
   if (kind === "upgrade") {
     pushHistory(state);
-    cell.piece = makePiece("sapper", state.currentPlayer);
+    const sapper = makePiece("sapper", state.currentPlayer);
+    sapper.upgradedAtTurn = state.turnNumber;
+    cell.piece = sapper;
     clearSelection(state);
     useAction(state);
     settle(state);
@@ -619,16 +687,10 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     state.menu = null;
     state.aiming = null;
     state.moving = null;
-    state.demolish = {
-      mode: kind === "demolishRail" ? "rail" : "barrier",
-      sapper: coord,
-      cells: [],
-    };
+    state.demolish = { mode: "mixed", sapper: coord, cells: [] };
     emit(state, "click");
     state.message =
-      kind === "demolishRail"
-        ? "点选要拆的铁路（自身及其周围 8 格内，最多 2 格）"
-        : "点选要拆的屏障（自身周围 8 格内，最多 2 个）";
+      "点选要拆的铁路或屏障（合计最多 2 格，可混搭）";
     return;
   }
 
@@ -665,11 +727,11 @@ export function confirmDemolition(state: GameState): void {
     return;
   }
   pushHistory(state);
-  if (plan.mode === "rail") {
-    // 规则：拆铁路只是移走地形，单位留在原地
-    for (const cell of plan.cells) getCell(state.board, cell.row, cell.col).railway = false;
-  } else {
-    for (const cell of plan.cells) clearPieceAt(state.board, cell);
+  // 铁路与屏障混拆：铁路只拆地形，屏障则移除棋子
+  for (const cell of plan.cells) {
+    const target = getCell(state.board, cell.row, cell.col);
+    if (target.railway) target.railway = false;
+    if (target.piece && target.piece.type === "barrier") clearPieceAt(state.board, cell);
   }
   state.demolitionUsed = true;
   markPlaced(state);
@@ -685,23 +747,16 @@ export function artilleryMoveTargets(state: GameState, from: Coord): Coord[] {
   if (!cell.piece || cell.piece.type !== "artillery" || cell.piece.owner !== state.currentPlayer) {
     return [];
   }
-  // R16：炮兵可以在铁路上，也可以在铁路旁边（上下左右紧邻己方铁路）。
-  // 从这些铁路格出发，各自取一次连通网络，再合并去重。
-  const starts: Coord[] = [];
-  if (isOwnRailway(cell, state.currentPlayer)) starts.push(from);
-  for (const near of neighbors4(from)) {
-    if (isOwnRailway(getCell(state.board, near.row, near.col), state.currentPlayer)) starts.push(near);
-  }
+  // R20：炮兵必须自己站在己方铁路上才能沿铁路运输，且不能穿过毒气
+  if (!isOwnRailway(cell, state.currentPlayer)) return [];
   const seen = new Set<string>();
   const targets: Coord[] = [];
-  for (const start of starts) {
-    for (const candidate of collectRailNetwork(state.board, state.currentPlayer, start)) {
+  for (const candidate of collectRailNetwork(state.board, state.currentPlayer, from, true)) {
       const key = coordKey(candidate);
       if (seen.has(key) || sameCoord(candidate, from)) continue;
       seen.add(key);
       const target = getCell(state.board, candidate.row, candidate.col);
-      if (target.railway && target.piece === null) targets.push(candidate);
-    }
+      if (target.railway && target.piece === null && !target.gas) targets.push(candidate);
   }
   return targets;
 }
@@ -758,19 +813,23 @@ export function chooseOrientation(state: GameState, value: Orientation | Directi
     pushHistory(state);
     const wasUsed = state.turnUsed;
     piece.orientation = value;
+    if (!state.turnedArtillery.includes(coordKey(coord))) {
+      state.turnedArtillery.push(coordKey(coord));
+    }
     clearSelection(state);
     if (!wasUsed) useAction(state);
     settle(state);
     emit(state, "turn");
-    if (!state.winner) state.message = "炮口已转向，请点「进入下一回合」";
+    if (!state.winner) state.message = "炮口已转向，本回合不能再开炮";
     return;
   }
   if (kind === "poison" && value !== "horizontal" && value !== "vertical") {
     pushHistory(state);
     const wasUsed = state.turnUsed;
+    // R20：转向时旧毒气全部转为「停止蔓延」，从下个己方回合起逐格消散；
+    // 新方向的毒气重新开始，旧格仍留在 gasCells 里供记录。
+    markGasCloudStopped(state.board, piece);
     piece.facing = value;
-    // R16：转向只重置「当前方向的蔓延路径」，之前已经冒出来的毒气格保留。
-    // gasCells 仍记着全部旧格，失去补给/被移除时统一清掉。
     piece.gasPath = [];
     piece.gasBlocked = false;
     // 转向之后要重新从「还没蔓延」开始算，下一次停住才会再次放开转向
@@ -795,7 +854,7 @@ export function getHighlightCells(state: GameState): Coord[] {
   }
   if (state.aiming) {
     const piece = pieceAt(state.board, state.aiming);
-    if (piece) return artilleryTargets(state.board, state.aiming, piece.orientation);
+    if (piece) return artilleryTargets(state.board, state.aiming, piece.orientation, undefined, piece.owner);
     return [];
   }
   if (state.moving) return artilleryMoveTargets(state, state.moving);
@@ -893,6 +952,9 @@ export function fastCloneState(state: GameState): GameState {
     firedArtillery: state.firedArtillery.slice(),
     movedArtillery: state.movedArtillery.slice(),
     deployedArtillery: state.deployedArtillery.slice(),
+    turnedArtillery: state.turnedArtillery.slice(),
+    outOfSupplyArtillery: state.outOfSupplyArtillery.slice(),
+    resupplyLockedArtillery: state.resupplyLockedArtillery.slice(),
     railPlan: state.railPlan.map((coord: Coord) => ({ ...coord })),
     serials: { ...state.serials },
     history: [],

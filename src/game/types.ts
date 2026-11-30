@@ -46,6 +46,8 @@ export interface Piece {
   gasActive?: boolean;
   /** 蔓延已经停住（满格 / 撞要塞 / 出界）后的下一个己方回合才为真：此时才允许转向 */
   gasTurnReady?: boolean;
+  /** 工兵升级发生的回合数：升级后的下一个己方回合才能随时爆炸 */
+  upgradedAtTurn?: number;
 }
 
 /** 棋盘格：铁路是地形，可与棋子共存；毒气也是地形层 */
@@ -54,6 +56,12 @@ export interface Cell {
   piece: Piece | null;
   /** 该格毒气由谁释放；null 表示没有毒气 */
   gas: Player | null;
+  /** 毒气来自哪个发生器（"行,列"），用于转向/被毁后单独老化 */
+  gasSource?: string;
+  /** 毒气生成的全局顺序，越大越新；消散时先清最小的 */
+  gasOrder?: number;
+  /** 这团毒气已经「停止蔓延」（发生器转向、瘫痪或被毁），会按回合逐格消散 */
+  gasStopped?: boolean;
 }
 
 export interface Coord {

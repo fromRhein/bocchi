@@ -1,6 +1,5 @@
 import {
   BOARD_COLS,
-  BOARD_ROWS,
   DIRECTION_DELTA,
   baseInfantryCells,
   coordKey,
@@ -79,10 +78,18 @@ export interface GameHandlers {
   onDraw: () => void;
   /** 再来一局：回到抽签界面 */
   onRestart: () => void;
-  /** 抽签前调节超前搜索步数（10~20） */
-  onDepthChange: (depth: number) => void;
+  /** 抽签前选择机器人思考时间（1 / 2 / 3 秒） */
+  onThinkChange: (ms: number) => void;
+  /** 抽签前调整棋盘行数（5~20，列按比例） */
+  onBoardRowsChange: (rows: number) => void;
+  /** 抽签前开关战争迷雾 */
+  onFogChange: (enabled: boolean) => void;
   /** 抽签前切换人机对决 / 本地双人 */
   onModeChange: (mode: "bot" | "local") => void;
+  /** 把当前进度导出成文件 */
+  onExport: () => void;
+  /** 从文件恢复进度 */
+  onImport: (file: File) => void;
 }
 
 /** 对局阶段：抽签 / 对弈中 / 已结束 */
@@ -103,8 +110,12 @@ export interface MatchView {
   /** 机器人正在思考 / 操作 */
   botThinking: boolean;
   cursor: BotCursor | null;
-  /** 机器人超前搜索步数（10~20），抽签前用滑块调整 */
-  depth: number;
+  /** 机器人单回合思考时间（毫秒），抽签前三档选择 */
+  thinkMs: number;
+  /** 对局前选择的棋盘行数（5~20），列数按比例自动算 */
+  boardRows: number;
+  /** 战争迷雾：只显示当前观察者补给范围内的信息 */
+  fog: boolean;
 }
 
 export type GameView = { render: (state: GameState, match: MatchView) => void };
@@ -199,8 +210,8 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
   const result = new Set<string>();
   if (state.winner) return result;
   const lit = supply[state.currentPlayer];
-  for (let row = 1; row <= BOARD_ROWS; row++) {
-    for (let col = 1; col <= BOARD_COLS; col++) {
+  for (let row = 1; row <= state.board.length; row++) {
+    for (let col = 1; col <= (state.board[0]?.length ?? BOARD_COLS); col++) {
       const coord = { row, col };
       const cell = getCell(state.board, row, col);
       const piece = cell.piece;
@@ -213,7 +224,9 @@ function readyActionCells(state: GameState, supply: Record<Player, Set<string>>)
         if (
           state.firedArtillery.includes(key) ||
           state.movedArtillery.includes(key) ||
-          state.deployedArtillery.includes(key)
+          state.deployedArtillery.includes(key) ||
+          state.turnedArtillery.includes(key) ||
+          state.resupplyLockedArtillery.includes(key)
         ) {
           continue;
         }
@@ -243,7 +256,9 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   // 补给链路始终流动（R11：用户要求任何时候都能看出补给在传导）
   svg.setAttribute("class", "supply-links animated");
-  svg.setAttribute("viewBox", "0 0 " + BOARD_COLS + " " + BOARD_ROWS);
+  const rows = state.board.length;
+  const cols = state.board[0]?.length ?? BOARD_COLS;
+  svg.setAttribute("viewBox", "0 0 " + cols + " " + rows);
   // 线的两端各缩进一点，让虚线只出现在两枚棋子的空隙里，不会戳进图标内部
   const trim = 0.26;
   const lines: SVGLineElement[] = [];
@@ -303,12 +318,25 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     gas: ZoneView,
     supply: Record<Player, Set<string>>,
     ready: Set<string>,
+    fogViewer: Player | null,
   ): HTMLElement {
     const cell: Cell = getCell(state.board, coord.row, coord.col);
     const key = coordKey(coord);
     const node = element("div", "cell");
     node.dataset.row = String(coord.row);
     node.dataset.col = String(coord.col);
+
+    // 战争迷雾：观察者补给范围外全部遮住；但自己断补给的棋子仍露出脚下这一格
+    const fogged =
+      fogViewer !== null &&
+      !supply[fogViewer].has(key) &&
+      !(cell.piece !== null && cell.piece.owner === fogViewer);
+    if (fogged) {
+      node.classList.add("fog");
+      node.append(element("div", "fog-cover"));
+      node.addEventListener("click", () => handlers.onCellClick(coord));
+      return node;
+    }
 
     // 毒气：预定路径是浅绿斜线，已经冒出来的毒气格是更深的绿斜线（都不铺底色）
     if (gas.player !== null && gas.cells.has(key)) node.classList.add("zone-gas");
@@ -428,51 +456,61 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return box;
   }
 
-  /** 朝向选择 */
-  function renderOrientation(state: GameState): HTMLElement | null {
-    const placing = state.placingType;
-    const turning = state.turning;
-    if (!placing && !turning) return null;
-    const kind = placing ?? turning!.kind;
-    const box = element("div", "panel");
-    box.append(
-      element(
-        "div",
-        "panel-title",
-        placing
-          ? kind === "artillery"
-            ? "选择炮口朝向"
-            : "选择毒气蔓延方向"
-          : kind === "artillery"
-            ? "选择新的炮口朝向"
-            : "选择新的毒气方向",
-      ),
-    );
-    const row = element("div", "panel-row");
-    if (kind === "artillery") {
-      const options: { value: Orientation; label: string }[] = [
-        { value: "horizontal", label: "横" },
-        { value: "vertical", label: "竖" },
-      ];
-      for (const option of options) {
-        const button = element("button", "action-button", option.label);
-        button.dataset.orientation = option.value;
-        button.addEventListener("click", () => handlers.onOrientation(option.value));
-        row.append(button);
+  /**
+   * 朝向选择浮层：不再占用侧栏，直接把箭头画在棋盘上、围着要操作的单位。
+   * 炮兵只给横向 / 纵向两种；毒气给八个方向。data-orientation 保留给红点与自动化。
+   */
+  function renderOrientationOverlay(state: GameState): HTMLElement | null {
+    const anchor = state.placingAt ?? state.turning?.coord ?? null;
+    if (anchor === null) return null;
+    const kind = state.placingType ?? state.turning!.kind;
+    const rows = state.board.length;
+    const cols = state.board[0]?.length ?? BOARD_COLS;
+    const layer = element("div", "orient-layer");
+    layer.append(element("div", "orient-tip", "选择朝向"));
+
+    const put = (
+      dr: number,
+      dc: number,
+      label: string,
+      value: Orientation | Direction8,
+      title: string,
+    ): void => {
+      // 贴边时把箭头翻到另一侧，保证按钮一定落在棋盘内
+      let row = anchor.row + dr;
+      let col = anchor.col + dc;
+      if (!inBounds(row, col)) {
+        row = anchor.row - dr;
+        col = anchor.col - dc;
       }
+      const button = element("button", "orient-arrow", label);
+      button.dataset.orientation = value;
+      button.title = title;
+      button.style.left = ((col - 0.5) / cols) * 100 + "%";
+      button.style.top = ((row - 0.5) / rows) * 100 + "%";
+      button.addEventListener("click", () => handlers.onOrientation(value));
+      layer.append(button);
+    };
+
+    if (kind === "artillery") {
+      put(0, -1, "↔", "horizontal", "横向：左右开火");
+      put(0, 1, "↔", "horizontal", "横向：左右开火");
+      put(-1, 0, "↕", "vertical", "纵向：上下开火");
+      put(1, 0, "↕", "vertical", "纵向：上下开火");
     } else {
-      for (const key of Object.keys(DIRECTION_LABEL) as Direction8[]) {
-        const button = element("button", "action-button direction", DIRECTION_LABEL[key]);
-        button.dataset.orientation = key;
-        button.addEventListener("click", () => handlers.onOrientation(key));
-        row.append(button);
+      for (const key of Object.keys(DIRECTION_DELTA) as Direction8[]) {
+        const delta = DIRECTION_DELTA[key];
+        put(delta.dr, delta.dc, DIRECTION_LABEL[key], key, "向这个方向蔓延");
       }
     }
-    const cancel = element("button", "action-button ghost", "取消");
+
+    const cancel = element("button", "orient-cancel", "×");
+    cancel.title = "取消朝向选择";
+    cancel.style.left = ((anchor.col - 0.5) / cols) * 100 + "%";
+    cancel.style.top = ((anchor.row - 0.5) / rows) * 100 + "%";
     cancel.addEventListener("click", () => handlers.onCancel());
-    row.append(cancel);
-    box.append(row);
-    return box;
+    layer.append(cancel);
+    return layer;
   }
 
   /** 工兵拆除确认 */
@@ -561,30 +599,82 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       );
 
       if (!isLocal) {
-        // 超前搜索步数：拖动时只更新标签和 match.depth，不整页重绘，
-        // 否则滑块会被重建、拖到一半就丢失焦点。
-        const depthRow = element("div", "depth-row");
-        const depthLabel = element("span", "depth-label", "超前搜索：" + match.depth + " 步");
-        const slider = document.createElement("input");
-        slider.type = "range";
-        slider.className = "depth-slider";
-        slider.min = "10";
-        slider.max = "20";
-        slider.step = "1";
-        slider.value = String(match.depth);
-        slider.dataset.depth = "slider";
-        slider.addEventListener("input", () => {
-          const value = Number(slider.value);
-          handlers.onDepthChange(value);
-          depthLabel.textContent = "超前搜索：" + value + " 步";
-        });
-        depthRow.append(slider, depthLabel);
-        card.append(depthRow, element("p", "match-hint", "步数越大越强，思考也越久。"));
+        const thinkRow = element("div", "config-row");
+        thinkRow.append(element("span", "config-label", "思考时间"));
+        const seg = element("div", "seg-row");
+        for (const ms of [1000, 2000, 3000]) {
+          const button = element(
+            "button",
+            "seg-button" + (match.thinkMs === ms ? " active" : ""),
+            ms / 1000 + " 秒",
+          );
+          button.dataset.think = String(ms);
+          button.addEventListener("click", () => {
+            handlers.onThinkChange(ms);
+            for (const child of seg.children) child.classList.toggle("active", child === button);
+          });
+          seg.append(button);
+        }
+        thinkRow.append(seg);
+        card.append(thinkRow, element("p", "match-hint", "时间越长算得越深，机器人每回合最多想这么久。"));
       } else {
         card.append(element("p", "match-hint", "同一台设备上轮流操作，不需要机器人。"));
       }
 
-      const draw = element("button", "action-button primary", isLocal ? "开始对局" : "抽签");
+      // 棋盘大小：只选行数，列数按 1.6 倍自动算；拖动时不整页重绘，避免滑块丢焦点
+      const boardRow = element("div", "config-row");
+      const boardLabel = element(
+        "span",
+        "config-label",
+        match.boardRows + " 行 × " + Math.max(8, Math.round(match.boardRows * 1.6)) + " 列",
+      );
+      const boardSlider = document.createElement("input");
+      boardSlider.type = "range";
+      boardSlider.className = "config-slider";
+      boardSlider.min = "5";
+      boardSlider.max = "20";
+      boardSlider.step = "1";
+      boardSlider.value = String(match.boardRows);
+      boardSlider.dataset.boardRows = "slider";
+      boardSlider.addEventListener("input", () => {
+        const value = Number(boardSlider.value);
+        handlers.onBoardRowsChange(value);
+        boardLabel.textContent =
+          value + " 行 × " + Math.max(8, Math.round(value * 1.6)) + " 列";
+      });
+      boardRow.append(element("span", "config-label", "棋盘大小"), boardSlider, boardLabel);
+      card.append(boardRow);
+
+      // 战争迷雾开关
+      const fogRow = element("div", "config-row");
+      const fogLabel = element("label", "fog-toggle");
+      const fogInput = document.createElement("input");
+      fogInput.type = "checkbox";
+      fogInput.checked = match.fog;
+      fogInput.dataset.fog = "toggle";
+      fogInput.addEventListener("change", () => handlers.onFogChange(fogInput.checked));
+      fogLabel.append(fogInput, element("span", "", "战争迷雾（看不到补给外的敌情）"));
+      fogRow.append(fogLabel);
+      card.append(fogRow);
+
+      // 载入进度：文件选择框藏在按钮后面
+      const importRow = element("div", "config-row");
+      const importButton = element("button", "action-button ghost", "载入进度");
+      importButton.dataset.action = "import";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = ".json,application/json";
+      fileInput.className = "hidden-file";
+      importButton.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => {
+        const file = fileInput.files?.[0];
+        if (file) handlers.onImport(file);
+        fileInput.value = "";
+      });
+      importRow.append(importButton, fileInput);
+      card.append(importRow);
+
+      const draw = element("button", "action-button primary", "开始对局");
       draw.dataset.action = "draw";
       draw.addEventListener("click", () => handlers.onDraw());
       card.append(draw);
@@ -671,9 +761,12 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const undoButton = element("button", "action-button ghost", "悔棋");
     undoButton.dataset.action = "undo";
     undoButton.addEventListener("click", () => handlers.onUndo());
+    const exportButton = element("button", "action-button ghost", "导出进度");
+    exportButton.dataset.action = "export";
+    exportButton.addEventListener("click", () => handlers.onExport());
     const rulesButton = element("button", "action-button ghost", "查看规则");
     rulesButton.addEventListener("click", () => openRules());
-    row.append(dot, endTurn, undoButton, rulesButton);
+    row.append(dot, endTurn, undoButton, exportButton, rulesButton);
     box.append(row);
     if (state.winner) {
       box.append(element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"));
@@ -693,11 +786,22 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const gas = gasZoneCells(state);
     const ready = readyActionCells(state, supply);
 
+    const rows = state.board.length;
+    const cols = state.board[0]?.length ?? BOARD_COLS;
+    // 棋盘格数写进 CSS 变量，格子尺寸和列数都随所选棋盘大小变化
+    boardEl.style.setProperty("--rows", String(rows));
+    boardEl.style.setProperty("--cols", String(cols));
+    // 战争迷雾：人机模式站在人类一侧，本地双人站在当前行动方一侧
+    let fogViewer: Player | null = null;
+    if (match.fog) {
+      fogViewer = match.mode === "local" ? state.currentPlayer : match.humanSide ?? state.currentPlayer;
+    }
+
     boardEl.innerHTML = "";
     // 补给链路铺在棋格底纹之上、棋子之下
     boardEl.append(createSupplyLinks(state));
-    for (let row = 1; row <= BOARD_ROWS; row++) {
-      for (let col = 1; col <= BOARD_COLS; col++) {
+    for (let row = 1; row <= rows; row++) {
+      for (let col = 1; col <= cols; col++) {
         boardEl.append(
           renderCell(
             state,
@@ -708,17 +812,19 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
             gas,
             supply,
             ready,
+            fogViewer,
           ),
         );
       }
     }
+    // 朝向箭头浮在棋盘上，围着正在放置 / 转向的单位
+    const orientation = renderOrientationOverlay(state);
+    if (orientation) boardEl.append(orientation);
 
     side.innerHTML = "";
     side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match, state));
     const menu = renderMenu(state);
     if (menu) side.append(menu);
-    const orientation = renderOrientation(state);
-    if (orientation) side.append(orientation);
     const demolish = renderDemolish(state);
     if (demolish) side.append(demolish);
     side.append(renderTurnBox(state));
