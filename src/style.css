@@ -494,7 +494,7 @@ body {
 
 .action-button.ghost {
   background: transparent;
-  color: #3a332b;
+  color: #242424;
 }
 
 .action-button.direction {
@@ -734,7 +734,7 @@ body {
   border: 1px solid #c9bfa8;
   border-radius: 6px;
   background: #f4eedf;
-  color: #3a332b;
+  color: #242424;
   font-size: 13px;
   cursor: pointer;
 }
@@ -742,7 +742,7 @@ body {
 .mode-button.active {
   border-color: #b5483c;
   background: #f6ded8;
-  color: #8f2f22;
+  color: #242424;
   font-weight: 600;
 }
 
@@ -790,7 +790,7 @@ body {
 .seg-button.active {
   border-color: #b5483c;
   background: #f6ded8;
-  color: #8f2f22;
+  color: #242424;
   font-weight: 700;
 }
 
@@ -866,7 +866,7 @@ body {
   border: 1px solid rgba(109, 98, 80, 0.75);
   border-radius: 50%;
   background: rgba(255, 253, 247, 0.85);
-  color: #6a6155;
+  color: #242424;
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
