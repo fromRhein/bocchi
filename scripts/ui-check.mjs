@@ -59,6 +59,9 @@ try {
   log("拖到 8 行后的 match", await page.evaluate(() => window.__bocchi.getMatch().boardRows));
   log("战争迷雾开关", await page.locator('[data-fog="toggle"]').count());
   log("载入进度按钮", await page.locator('[data-action="import"]').count());
+  // R21：人机模式开启阴影，机器人先手时验证提示与敌方补给线被藏起来
+  await page.check('[data-fog="toggle"]');
+  log("开启战争迷雾", await page.evaluate(() => window.__bocchi.getMatch().fog));
 
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
@@ -69,7 +72,10 @@ try {
     return { rows: state.board.length, cols: state.board[0].length };
   }));
   log("机器人回合锁定类", await page.locator(".app.bot-turn").count());
-  log("机器人红点", await page.locator(".bot-cursor").count());
+  log("机器人思考中", await page.evaluate(() => window.__bocchi.getMatch().botThinking));
+  log("阴影下机器人红点", await page.locator(".bot-cursor").count());
+  log("阴影下机器人思考提示", await page.locator(".match-info .bot-thinking").count());
+  log("阴影下迷雾格数", await page.locator(".cell.fog").count());
   await page.screenshot({ path: ".tmp/bot-turn.png" });
   await waitHumanTurn();
   const botResult = await page.evaluate(() => {
@@ -89,6 +95,27 @@ try {
   log("轮到我方", botResult.current === botResult.match.humanSide);
   log("搜索真的跑了多层", botResult.stats.lastDepth >= 2 && botResult.stats.elapsedMs < 2500);
   log("后台搜索错误", await page.evaluate(() => window.__bocchi.getLastPlanError?.() ?? null));
+  log("阴影下右栏提示数", await page.locator(".message").count());
+  log("阴影下敌方补给线数", await page.locator(".supply-line.red").count());
+  log("阴影下我方补给线数", await page.locator(".supply-line.blue").count());
+
+  // R21：铁路建造范围穿透阴影；点到毒气格出现棋盘浮层提示
+  await page.locator('[data-choice="railway"]').click();
+  await (await cellAt(6, 12)).click();
+  log("铁路已选格数", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
+  log("阴影里的铁路范围格数", await page.locator(".cell.fog .fog-range").count());
+  await (await cellAt(6, 11)).click();
+  log("点阴影范围后的已选格", await page.evaluate(() => window.__bocchi.getState().railPlan));
+  log("阴影里的已选标记数", await page.locator(".cell.fog .fog-range-picked").count());
+  await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    state.board[5][9].gas = "red";
+    window.__bocchi.redraw();
+  });
+  await (await cellAt(6, 10)).click();
+  log("阴影下建造错误文字", await page.locator(".fog-notice").textContent());
+  log("阴影下建造错误状态", await page.evaluate(() => window.__bocchi.getState().buildNotice));
+  await page.screenshot({ path: ".tmp/fog-rail.png" });
 
   // ---------- 场景 B：人类先手 + 朝向浮层 + 悔棋 + 导出导入 ----------
   await page.goto(withParams({ first: "human", botms: "0" }), { waitUntil: "load" });
@@ -166,8 +193,8 @@ try {
   await page.waitForTimeout(100);
   log("本地模式标题", await page.locator(".match-title").textContent());
   log("本地隐藏思考时间", await page.locator(".seg-button").count());
+  log("本地隐藏迷雾开关", await page.locator('[data-fog="toggle"]').count());
   log("本地开始按钮", await page.locator('[data-action="draw"]').textContent());
-  await page.check('[data-fog="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   log("本地开局状态", await page.evaluate(() => {
@@ -175,9 +202,11 @@ try {
     const state = window.__bocchi.getState();
     return { phase: match.phase, mode: match.mode, fog: match.fog, humanSide: match.humanSide, current: state.currentPlayer };
   }));
-  log("迷雾格数", await page.locator(".cell.fog").count());
-  log("己方大本营暴露", await page.locator('.cell[data-row="2"][data-col="1"]').evaluate((el) => el.classList.contains("fog")));
-  log("敌方大本营被雾", await page.locator('.cell[data-row="8"][data-col="16"]').evaluate((el) => el.classList.contains("fog")));
+  log("本地迷雾格数", await page.locator(".cell.fog").count());
+  log("本地己方大本营不雾", await page.locator('.cell[data-row="2"][data-col="1"]').evaluate((el) => el.classList.contains("fog")));
+  log("本地敌方大本营不雾", await page.locator('.cell[data-row="8"][data-col="16"]').evaluate((el) => el.classList.contains("fog")));
+  log("本地红方补给线", await page.locator(".supply-line.red").count());
+  log("本地蓝方补给线", await page.locator(".supply-line.blue").count());
   await page.screenshot({ path: ".tmp/fog.png" });
 
   await page.locator(".palette-item").first().click();

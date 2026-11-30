@@ -82,6 +82,48 @@ body {
   pointer-events: none;
 }
 
+/* 阴影里的铁路可建范围：阴影保留，只在上面叠一层半透明框 */
+.cell.fog-buildable {
+  cursor: pointer;
+}
+
+.fog-range,
+.fog-range-picked {
+  position: absolute;
+  inset: 3px;
+  z-index: 6;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.fog-range {
+  border: 2px dashed rgba(156, 123, 35, 0.95);
+  background: rgba(255, 233, 168, 0.32);
+}
+
+.fog-range-picked {
+  border: 2px solid #9c7b23;
+  background: rgba(255, 214, 92, 0.5);
+}
+
+/* 阴影下建造失败的文字提示：浮在棋盘顶部，不占用右侧提示栏 */
+.fog-notice {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 20;
+  max-width: 88%;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(58, 51, 43, 0.94);
+  color: #fff8ea;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 /* 铁路：只画轨道，不改变格子底色（避免看起来像荧光） */
 .rail-seg {
   position: absolute;

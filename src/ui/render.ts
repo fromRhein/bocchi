@@ -249,10 +249,10 @@ function cellCenter(coord: Coord): { x: number; y: number } {
 
 /**
  * 补给链路：把补给怎么从大本营传导下去画成棋子/铁路之间的动态虚线。
- * 棋盘是 16×10 格等大的正方形格，所以 viewBox 直接用 16×10，一格一个单位，
+ * 棋盘是等大的正方形格，viewBox 直接用当前行 / 列数，一格一个单位，
  * 换分辨率时线宽会自动跟着格子缩放。
  */
-function createSupplyLinks(state: GameState): SVGSVGElement {
+function createSupplyLinks(state: GameState, viewer: Player | null): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   // 补给链路始终流动（R11：用户要求任何时候都能看出补给在传导）
   svg.setAttribute("class", "supply-links animated");
@@ -263,6 +263,8 @@ function createSupplyLinks(state: GameState): SVGSVGElement {
   const trim = 0.26;
   const lines: SVGLineElement[] = [];
   for (const link of computeSupplyLinks(state.board)) {
+    // 阴影模式只画玩家自己的补给线，敌人的补给线藏起来
+    if (viewer !== null && link.player !== viewer) continue;
     const from = cellCenter(link.from);
     const to = cellCenter(link.to);
     const dx = to.x - from.x;
@@ -334,6 +336,15 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (fogged) {
       node.classList.add("fog");
       node.append(element("div", "fog-cover"));
+      // 铁路建造时，可建范围和已选格要能穿透阴影显示；阴影底本身仍保留
+      if (state.selectedPiece === "railway") {
+        const picked = state.railPlan.some((item) => sameCoord(item, coord));
+        const buildable = highlights.some((item) => sameCoord(item, coord));
+        if (picked || buildable) {
+          node.classList.add("fog-buildable");
+          node.append(element("div", picked ? "fog-range-picked" : "fog-range"));
+        }
+      }
       node.addEventListener("click", () => handlers.onCellClick(coord));
       return node;
     }
@@ -543,7 +554,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   let matchOverlay: HTMLElement | null = null;
 
   /** 顶部对局信息：谁执哪一方、机器人是否正在操作 / 本地模式当前轮到谁 */
-  function renderMatchInfo(match: MatchView, state: GameState): HTMLElement {
+  function renderMatchInfo(match: MatchView, state: GameState, fogActive: boolean): HTMLElement {
     const box = element("div", "match-info");
     const sideName = (player: Player): string => {
       const color = player === "red" ? "红方" : "蓝方";
@@ -568,7 +579,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       element("div", "match-line", "你：" + sideName(match.humanSide)),
       element("div", "match-line", "机器人：" + sideName(match.botSide)),
     );
-    if (match.botThinking) box.append(element("div", "match-line bot-thinking", "机器人正在操作…"));
+    if (match.botThinking && !fogActive) {
+      box.append(element("div", "match-line bot-thinking", "机器人正在操作…"));
+    }
     return box;
   }
 
@@ -645,17 +658,19 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       boardRow.append(element("span", "config-label", "棋盘大小"), boardSlider, boardLabel);
       card.append(boardRow);
 
-      // 战争迷雾开关
-      const fogRow = element("div", "config-row");
-      const fogLabel = element("label", "fog-toggle");
-      const fogInput = document.createElement("input");
-      fogInput.type = "checkbox";
-      fogInput.checked = match.fog;
-      fogInput.dataset.fog = "toggle";
-      fogInput.addEventListener("change", () => handlers.onFogChange(fogInput.checked));
-      fogLabel.append(fogInput, element("span", "", "战争迷雾（看不到补给外的敌情）"));
-      fogRow.append(fogLabel);
-      card.append(fogRow);
+      // 战争迷雾只在人机模式可选；本地双人没有阴影
+      if (!isLocal) {
+        const fogRow = element("div", "config-row");
+        const fogLabel = element("label", "fog-toggle");
+        const fogInput = document.createElement("input");
+        fogInput.type = "checkbox";
+        fogInput.checked = match.fog;
+        fogInput.dataset.fog = "toggle";
+        fogInput.addEventListener("change", () => handlers.onFogChange(fogInput.checked));
+        fogLabel.append(fogInput, element("span", "", "战争迷雾（看不到补给外的敌情）"));
+        fogRow.append(fogLabel);
+        card.append(fogRow);
+      }
 
       // 载入进度：文件选择框藏在按钮后面
       const importRow = element("div", "config-row");
@@ -791,15 +806,14 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     // 棋盘格数写进 CSS 变量，格子尺寸和列数都随所选棋盘大小变化
     boardEl.style.setProperty("--rows", String(rows));
     boardEl.style.setProperty("--cols", String(cols));
-    // 战争迷雾：人机模式站在人类一侧，本地双人站在当前行动方一侧
+    // 战争迷雾只在人机模式生效，并且站在人类玩家一侧
+    const fogActive = match.fog && match.mode === "bot";
     let fogViewer: Player | null = null;
-    if (match.fog) {
-      fogViewer = match.mode === "local" ? state.currentPlayer : match.humanSide ?? state.currentPlayer;
-    }
+    if (fogActive) fogViewer = match.humanSide ?? state.currentPlayer;
 
     boardEl.innerHTML = "";
     // 补给链路铺在棋格底纹之上、棋子之下
-    boardEl.append(createSupplyLinks(state));
+    boardEl.append(createSupplyLinks(state, fogViewer));
     for (let row = 1; row <= rows; row++) {
       for (let col = 1; col <= cols; col++) {
         boardEl.append(
@@ -817,19 +831,24 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         );
       }
     }
+    // 阴影下右栏文字被隐藏，建造失败的原因改为浮在棋盘顶部
+    if (fogActive && state.buildNotice) {
+      boardEl.append(element("div", "fog-notice", state.buildNotice));
+    }
     // 朝向箭头浮在棋盘上，围着正在放置 / 转向的单位
     const orientation = renderOrientationOverlay(state);
     if (orientation) boardEl.append(orientation);
 
     side.innerHTML = "";
-    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match, state));
+    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match, state, fogActive));
     const menu = renderMenu(state);
     if (menu) side.append(menu);
     const demolish = renderDemolish(state);
     if (demolish) side.append(demolish);
     side.append(renderTurnBox(state));
-    // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示
-    if (!state.winner) side.append(element("div", "message", state.message));
+    // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示；
+    // 阴影模式下连普通操作提示也隐藏，只保留棋盘上的建造错误浮层
+    if (!state.winner && !fogActive) side.append(element("div", "message", state.message));
 
     // 人机对决：输入锁（机器人操作时人类不能点）+ 抽签/结束遮罩 + 机器人红点
     wrapper.classList.toggle("bot-turn", match.locked);
@@ -841,7 +860,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (matchOverlay !== null) wrapper.append(matchOverlay);
     const previousCursor = wrapper.querySelector(".bot-cursor");
     if (previousCursor !== null) previousCursor.remove();
-    if (match.cursor !== null) wrapper.append(placeCursor(match.cursor));
+    // 阴影模式下不暴露机器人的点击位置（红点与红框都不画）
+    if (match.cursor !== null && !fogActive) wrapper.append(placeCursor(match.cursor));
   }
 
   return { render };

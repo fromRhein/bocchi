@@ -21,7 +21,6 @@
 
 （暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
-
 ## 三、项目综合算法实现说明
 
 ### 3.1 技术栈
@@ -130,7 +129,7 @@ Board = Cell[][]，行列由 configureBoard(rows) 动态设置（rows 5~20，col
 GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArtillery, movedArtillery,
             deployedArtillery, turnedArtillery, outOfSupplyArtillery, resupplyLockedArtillery,
             selectedPiece, railPlan, menu, aiming, moving, placingAt,
-            placingType, turning, demolish, message, winner, serials, hasPlaced, turnNumber, historyTurnStart, history, events }
+            placingType, turning, demolish, message, buildNotice?, winner, serials, hasPlaced, turnNumber, historyTurnStart, history, events }
 ```
 - 屏障 `owner = null`（双方共用）；`gas` 是地形层，可与棋子同格共存。
 - `serial`：每方要塞按建造顺序从 1 累加（显示编号 + 要塞互保比较大小）。
@@ -257,10 +256,10 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
 - 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片包含：模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。
-- 对局前设置（R20）：思考时间用三段 `.seg-button`（`data-think` 1000/2000/3000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
-- 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行与「时间越长…」提示，保留棋盘大小、迷雾和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
+- 对局前设置（R20）：思考时间用三段 `.seg-button`（`data-think` 1000/2000/3000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，只在人机模式显示）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
+- 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行、「时间越长…」提示与战争迷雾开关，保留棋盘大小和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（最大 20×32=640 格也无性能问题）。
-- 战争迷雾（R20）：`renderCell` 末参 `fogViewer`，当 `match.fog` 为真时取当前行动方（本地 `state.currentPlayer`，人机 `humanSide`）；`!supply[fogViewer].has(key)` 且该格没有 `fogViewer` 自己的棋子时加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞掉点击。己方断补给的单位仍露出所在格。
+- 战争迷雾（R20 起，R21 收紧）：只在 `match.mode === "bot"` 且 `match.fog` 为真时生效（`fogActive`），`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线）、已选格叠 `.fog-range-picked`（实线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。本地模式无迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都强制 `fog=false`。
 - 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。
 
 
@@ -337,6 +336,10 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **矮棋盘的大本营会被压成 1 个步兵格（R20）**：`baseSpan = min(4, max(3, floor(rows/2)))`，5~7 行时只有 3 格，规则书不能再写死「两个步兵格」；胜负与初始局面都必须走 `baseInfantryCells`。
 - **后台预演不能在主线程 `endTurn`（R20）**：预演会改 `gasOrderSeed` 等全局计数，污染真实对局；`botWorker` 在 Worker 的副本里 `endTurn`，主线程只收 `positionKey + moves`，并用 `positionKey` 校验缓存是否仍对应当前局面。
 - **规则书改完必须重新构建（R20）**：`rules.md?raw` 打进 bundle，只改 Markdown 不跑 `pnpm build` 的话，线上「查看规则」还是旧条文。
+- **隐藏右栏提示会连带藏掉错误原因（R21）**：非法铁路/建造原来只写 `state.message`，阴影下侧栏按要求被隐藏，玩家就看不到为什么点不动；新增 `GameState.buildNotice` 与棋盘顶部 `.fog-notice`，文字与 `invalid` 音效同时保留。
+- **buildNotice 会跨回合残留（R21）**：只在 `handleCellClick` 清不够，`undo` / `endTurn` / `selectPiece` / `chooseAction` 都要清，否则上一回合的错误提示会跟着新回合继续显示。
+- **迷雾上的范围标记会被盖住（R21）**：`.fog-cover` 是 z-index 5，铁路范围 `.fog-range` / `.fog-range-picked` 必须放到 6，并加 `pointer-events:none`，否则虚线看不见或挡住格子的点击。
+- **本地模式导入旧存档会带雾（R21）**：`importProgress` 只接受 `mode === "bot" && parsed.fog`；否则本地双人会出现「没有迷雾开关却开着雾」的状态。
 
 ### 3.9 部署与公网访问
 
@@ -400,6 +403,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **评估修复**：炮兵火力区改成非对称——己方炮兵覆盖己方单位 −1.5，己方炮兵瞄着敌人只 +1.2（潜在收益，击杀由子力分体现）；敌方炮兵覆盖我方单位 +1.2，若该格未被己方要塞保护再按 `PIECE_VALUE×1.8` 重罚，避免往敌方炮口送兵。前线项与 `attackPlanScore` 保留。
 - **节奏**：`BOT_CLICK_DELAY` 默认 500ms（`?botms=` 可覆盖），每步点击前等待；思考时间三档 1/2/3 秒，人类行动后即开始后台算，悔棋后从头重算；机器人回合开始后仍可用剩余时间继续想。
 - **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 65 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序、炮兵沿铁路移动敌方挡路），共 100 个；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
+### 3.15 R21：阴影模式与铁路建造范围
+
+- **阴影只属于人机**：`fogActive = match.fog && match.mode === "bot"`；本地模式不显示迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都把 `fog` 置假。`MatchView` 仍保留 `fog` 字段，导入旧存档时只在人机模式恢复。
+- **看不见的东西真的不画**：`createSupplyLinks(state, viewer)` 收玩家方后跳过敌方链路；`renderCell` 的迷雾格不画铁路/毒气/棋子，机器人光标 `.bot-cursor` 与侧栏 `.message`、`机器人正在操作…` 都不渲染；音效走 `flushSounds`，不受显示与否影响。
+- **铁路范围穿透迷雾**：选铁路时，`highlights`（`getRailwayNextCells`）里的迷雾格叠 `.fog-range` 虚线，`railPlan` 里的叠 `.fog-range-picked` 实线，并加 `.fog-buildable` 恢复可点；两者 z-index 6，高于 `.fog-cover` 的 5，阴影底仍保留。
+- **错误提示改到棋盘顶部**：`GameState` 新增 `buildNotice?: string | null`；`handleCellClick` 每次点击先清空，铁路/建造失败时按目标格写入具体原因（毒气 / 敌方单位 / 已有单位 / 已有铁路 / 不在范围），同时照常 `emit(state,"invalid")` 和写 `state.message`。`undo` / `endTurn` / `selectPiece` / `chooseAction` 也清空，避免残留。阴影下由棋盘顶部 `.fog-notice` 显示该文字。
+- **验证**：`pnpm test` 5 文件 102 passed（rules 67 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 与 `pnpm build` 通过（`botWorker-ow7aE-Vy.js` 37.62kB、`index-SHVC058d.css` 10.29kB、`index-Be0fGzbH.js` 80.18kB）；本地 `pnpm ui-check` exit 0、pageErrors []。UI 断言：8 行 104 格、10 行 160 格、阴影下 `.fog` 96 格、机器人回合无 `.bot-cursor` / 无侧栏 message、敌方补给线 0 条己方 1 条、`.fog-range` 与 `.fog-range-picked` 各 1、毒气格提示「该格被毒气覆盖，不能铺铁路」、本地模式无迷雾开关且红蓝补给线都在、默认首步延迟 1381ms。
+- **涉及文件**：`src/game/game.ts`、`src/game/rules.test.ts`、`src/ui/render.ts`、`src/main.ts`、`src/style.css`、`scripts/ui-check.mjs`、`rules.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -427,3 +439,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R18 | 修复 AI 炮口转向死循环（枚举不再给已移动炮兵强补 turn；`chooseAction` 只执行菜单内选项）；AI 不再把自己的单位列为炮击目标；80 个单测通过 |
 | R19 | AI 重做：整回合计划为搜索节点、迭代加深 + 长程推演、随机源打破固定开局、前线推进评估；滑块改 10~20（默认 12）；81 个单测通过 |
 | R20 | 20 条规则落地：毒气逐格消散与重连延迟、铁路运输禁毒气/炮兵仅铁路上移动、工兵下回合免费爆炸、要塞只保护己方且己方炮兵可打保护圈、屏障中立不接补给线、迷雾、5~20 行动态棋盘、导入导出、棋盘内朝向浮层、本回合无限悔棋、按钮黑/灰字、毒气重叠音效；人机改 1/2/3 秒思考时间、500ms 点击延迟、Web Worker 后台预计算与时间预算搜索，修复根候选只在家门口、毒气自伤、瞄准不开炮、往敌炮口送兵；rules.md 整体重写；100 个单测、构建、本地 ui-check 通过 |
+| R21 | 阴影模式只保留在人机模式：本地无迷雾开关并强制关雾；阴影下隐藏敌方补给线、机器人光标与侧栏文字提示（音效照常）；铁路建造时在迷雾格上叠可建/已选范围，点到毒气或敌方单位时棋盘顶部浮层显示具体原因并保留 invalid 音效；本地与公网 ui-check、102 个单测通过 |

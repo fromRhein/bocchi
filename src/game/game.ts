@@ -102,6 +102,8 @@ export interface GameState {
   demolish: DemolishPlan | null;
   /** 状态栏提示 */
   message: string;
+  /** 阴影模式下仍要显示在棋盘上的错误提示（建造失败原因） */
+  buildNotice?: string | null;
   winner: Player | null;
   /** 双方各自本局要塞计数 */
   serials: Record<Player, number>;
@@ -144,6 +146,7 @@ export function undo(state: GameState): boolean {
   Object.assign(state, restored);
   state.history = stack;
   state.events = [];
+  state.buildNotice = null;
   state.message = "已悔棋，请继续操作";
   emit(state, "undo");
   return true;
@@ -176,6 +179,7 @@ export function createGame(rows = 10): GameState {
     turning: null,
     demolish: null,
     message: "红方先行：选中棋子后点击棋盘落子",
+    buildNotice: null,
     winner: null,
     serials: { red: 0, blue: 0 },
     hasPlaced: false,
@@ -299,6 +303,7 @@ function startTurn(state: GameState, player: Player): void {
 /** 结算铁路并换手 */
 export function endTurn(state: GameState): void {
   if (state.winner) return;
+  state.buildNotice = null;
   if (!state.turnUsed && state.railPlan.length > 0) {
     if (!canPlaceRailway(state.board, state.currentPlayer, state.railPlan)) {
       state.message = "这些铁路格不合法，请重新点选或清空";
@@ -326,6 +331,7 @@ export function endTurn(state: GameState): void {
 /** 候选栏选择棋子 */
 export function selectPiece(state: GameState, choice: BuildChoice | null): void {
   if (state.winner) return;
+  state.buildNotice = null;
   // 再次点击同一个候选栏：退出部署模式（R16）
   if (choice !== null && state.selectedPiece === choice) {
     clearSelection(state);
@@ -372,6 +378,8 @@ function placePiece(state: GameState, type: PieceType, coord: Coord): void {
 /** 点「进入下一回合」之外的所有棋盘点击 */
 export function handleCellClick(state: GameState, coord: Coord): void {
   if (state.winner) return;
+  // 上一次建造失败的文字提示只保留到下一次点击
+  state.buildNotice = null;
   if (!inBounds(coord.row, coord.col)) return;
   if (state.placingType || state.turning) return; // 等待选朝向，忽略格子点击
 
@@ -481,8 +489,18 @@ export function handleCellClick(state: GameState, coord: Coord): void {
         return;
       }
       if (!nextCells.some((cell) => sameCoord(cell, coord))) {
+        // 点到了不可建造的格子：尽量说清原因，阴影模式下这条提示会浮在棋盘上
+        const target = getCell(state.board, coord.row, coord.col);
+        let reason = "该格不在可铺铁路的范围内";
+        if (target.gas) reason = "该格被毒气覆盖，不能铺铁路";
+        else if (target.piece && target.piece.owner !== state.currentPlayer) {
+          reason = "该格有敌方单位，不能铺铁路";
+        } else if (target.railway) {
+          reason = "该格已经有铁路了";
+        }
         emit(state, "invalid");
-        state.message = "该格不能铺铁路（需接壤己方步兵、在补给内且可点选）";
+        state.message = reason;
+        state.buildNotice = reason;
         return;
       }
       state.railPlan.push(coord);
@@ -492,8 +510,19 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     }
     const type = state.selectedPiece;
     if (!canPlacePiece(state.board, state.currentPlayer, type, coord, ruleCache)) {
+      const target = getCell(state.board, coord.row, coord.col);
+      let reason = "该格不能放置" + pieceName(type);
+      if (target.gas) reason = "该格被毒气覆盖，不能建造";
+      else if (target.piece && target.piece.owner !== state.currentPlayer) {
+        reason = "该格有敌方单位，不能建造";
+      } else if (target.piece) {
+        reason = "该格已有单位，不能建造";
+      } else if (target.railway && type !== "infantry" && type !== "artillery") {
+        reason = "铁路上只能建造步兵或炮兵";
+      }
       emit(state, "invalid");
-      state.message = "该格不能放置" + pieceName(type);
+      state.message = reason;
+      state.buildNotice = reason;
       return;
     }
     if (type === "artillery" || type === "poison") {
@@ -632,6 +661,7 @@ export function availableOptions(state: GameState, coord: Coord): ActionKind[] {
 /** 点菜单里的行动 */
 export function chooseAction(state: GameState, kind: ActionKind): void {
   if (!state.menu || state.winner) return;
+  state.buildNotice = null;
   // 只能执行菜单里真正给出的行动（防止绕过「每回合一次」等限制）
   if (!state.menu.options.includes(kind)) return;
   const coord = state.menu.coord;

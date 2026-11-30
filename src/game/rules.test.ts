@@ -898,3 +898,44 @@ describe("R20 规则回归", () => {
     expect(open.some((cell) => cell.row === 2 && cell.col === 4)).toBe(true);
   });
 });
+
+describe("R21 阴影与建造提示", () => {
+  it("铁路建造点到毒气或敌方单位时给出具体文字，并照常发出非法音效", () => {
+    const state = createGame();
+    getCell(state.board, 3, 2).gas = "red";
+    selectPiece(state, "railway");
+    const before = state.events.filter((event) => event === "invalid").length;
+    handleCellClick(state, { row: 3, col: 2 });
+    expect(state.buildNotice).toContain("毒气");
+    expect(state.events.filter((event) => event === "invalid").length).toBe(before + 1);
+    expect(getCell(state.board, 3, 2).railway).toBe(false);
+    // 下一次点击会清掉上一次的提示
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.buildNotice).toBeNull();
+
+    // 直接结束回合也不能把旧提示带到下一回合
+    state.buildNotice = "旧提示";
+    endTurn(state);
+    expect(state.buildNotice).toBeNull();
+
+    const enemy = createGame();
+    put(enemy.board, 3, 2, "infantry", "blue");
+    selectPiece(enemy, "railway");
+    handleCellClick(enemy, { row: 3, col: 2 });
+    expect(enemy.buildNotice).toContain("敌方单位");
+  });
+
+  it("普通建造点到毒气或敌方单位时也给出具体文字", () => {
+    const state = createGame();
+    getCell(state.board, 3, 2).gas = "red";
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 3, col: 2 });
+    expect(state.buildNotice).toContain("毒气");
+
+    const enemy = createGame();
+    put(enemy.board, 3, 2, "infantry", "blue");
+    selectPiece(enemy, "infantry");
+    handleCellClick(enemy, { row: 3, col: 2 });
+    expect(enemy.buildNotice).toContain("敌方单位");
+  });
+});

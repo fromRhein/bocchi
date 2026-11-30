@@ -146,7 +146,8 @@ function startMatch(): void {
       cursor: null,
       thinkMs,
       boardRows,
-      fog,
+      // 本地双人没有阴影模式
+      fog: false,
     };
     redraw();
     return;
@@ -189,7 +190,8 @@ function backToDraw(): void {
     cursor: null,
     thinkMs,
     boardRows,
-    fog,
+    // 本地双人没有阴影模式；人机模式沿用设置
+    fog: mode === "local" ? false : fog,
   };
   redraw();
 }
@@ -495,7 +497,8 @@ async function importProgress(file: File): Promise<void> {
       cursor: null,
       thinkMs: Math.max(1000, Math.min(3000, Math.round(parsed.thinkMs ?? 1000))),
       boardRows: state.board.length,
-      fog: Boolean(parsed.fog),
+      // 旧存档可能带着本地模式 + 迷雾，载入时按本地无阴影处理
+      fog: mode === "bot" && Boolean(parsed.fog),
     };
     state.message = "已载入进度";
     redraw();
@@ -590,6 +593,7 @@ view = mountGame(app, {
     state = createGame(value);
   },
   onFogChange(enabled) {
+    if (match.mode !== "bot") return;
     match.fog = enabled;
     redraw();
   },
@@ -602,6 +606,8 @@ view = mountGame(app, {
   onModeChange(mode) {
     if (match.phase !== "draw") return;
     match.mode = mode;
+    // 切到本地双人时关掉阴影，切回人机不自动打开
+    if (mode === "local") match.fog = false;
     redraw();
   },
 });
