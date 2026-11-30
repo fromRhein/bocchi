@@ -80,10 +80,14 @@ D:/bocchi
 │  │  ├─ moves.ts      机器人候选枚举 / 推演执行 / 点击序列展开（15 种机制）
 │  │  ├─ evaluate.ts   局面打分（子力、补给、推进、毒气、火力区、大本营）
 │  │  ├─ bot.ts        1 层贪心选择 + 未用机制覆盖奖励
+│  │  ├─ rank.ts       廉价着法排序（几何 / 毒气方向 / 攻击收益）
+│  │  ├─ threats.ts    大本营威胁统计（爆炸 / 炮击 / 展开 / 毒气）
 │  │  ├─ plan.ts       进攻计划评分（向敌方大本营施压的进度）
-│  │  ├─ search.ts     alpha-beta 束宽搜索 + 时间预算（2~5 层）
+│  │  ├─ search.ts     整回合计划迭代加深 + 时间预算 + 长程推演
+│  │  ├─ botWorker.ts  后台搜索 Worker（预演结束回合后的局面）
 │  │  ├─ bot.test.ts   机制覆盖 / 点击等价 / 自战冒烟单测
-│  │  └─ search.test.ts 进攻计划 / 搜索确定性与耗时单测
+│  │  ├─ behavior.test.ts 根候选排序 / 毒气转向 / 开炮行为回归
+│  │  └─ search.test.ts 搜索合法性 / 时间预算 / 确定性单测
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ markdown.ts   极简 Markdown → DOM（规则弹窗用，全走 textContent）
@@ -190,6 +194,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - 移动：落点压入 `movedArtillery` 并照旧 `useAction`，因此「移动当回合不能炮击」的原限制保留。
 - `availableOptions` 炮兵分支：`fire` 要求「未开炮 + 未移动 + 非刚部署 + 未转向 + 未因重连补给锁定」；`turn` 要求 `!turnUsed`；`move` 要求 `!turnUsed`、未开炮、未转向、有目标且炮兵**自身站在己方连通铁路上**；`turnUsed` 且菜单在本格（刚移动完）时仍可免费调炮口。
 - 黄点 `readyActionCells`：不再因 `turnUsed` 整体返回空；炮兵按「未开炮 + 未移动 + 非刚部署 + 未转向 + 未锁定 + 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`。
+- 补给状态同步（R24）：`syncArtillerySupply(state)` 在每次 `settle` 和 `startTurn` 都跑；断补给时把炮位记进 `outOfSupplyArtillery`，恢复时移出并压入 `resupplyLockedArtillery`（当回合不能开炮，下回合才解）。只清掉「棋盘上已经没有炮兵」的坐标，对手的记录留到他的回合再判。
 
 **炮兵射击受阻（R13）**
 - `artilleryZoneCells(board, coord, orientation)` 逐开口判定：该方向正前方一格（距离 1 的中央格）有 `barrier` 时，这一侧的 3×3 整块不生成；另一开口不受影响。
@@ -344,6 +349,12 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **推演预留太少会只采到一半候选（R22）**：预留 12% 时一次 `rollout` 就可能吃掉全部余量，前 4 个候选只采到 1~2 个；预留至少 250ms 且占 30%，并让未采样的候选仍用搜索分参与比较，避免在残缺样本里挑。
 - **迷雾上的范围标记会被盖住（R21）**：`.fog-cover` 是 z-index 5，铁路范围 `.fog-range` / `.fog-range-picked` 必须放到 6，并加 `pointer-events:none`，否则虚线看不见或挡住格子的点击。
 - **本地模式导入旧存档会带雾（R21）**：`importProgress` 只接受 `mode === "bot" && parsed.fog`；否则本地双人会出现「没有迷雾开关却开着雾」的状态。
+- **正常毒气蔓延被当成静默（R23）**：旧条件只统计重叠次数与日志，正常向前铺一格时两者都为空，所以没有声音；`spreadGasOnce` 每写一格就累加独立计数，`startTurn` 汇总后每回合最多发一次 `gas`，不改变蔓延规则。
+- **全局按钮音会与游戏音双响（R24）**：文档级 click 会同时命中游戏按钮和动作本身；在 `SoundEngine.play` 加同 Id 40ms 冷却去重，按钮只补「原本完全静音」的点击，棋盘动作仍由规则层 `emit`。
+- **静默操作分支（R24）**：悔棋失败、同候选取消、`turnUsed` 拦截、空点、无行动信息菜单、进入瞄准/转向、0 格拆除、非法铁路结算原来都不出声；分别补 `invalid` 或 `click`，与已有文字提示成对出现。
+- **炮兵断补给只同步当前行动方（R24）**：对手回合切断的炮兵要等到自己回合才被记录，重连判定会晚一轮；`syncArtillerySupply` 遍历全盘、保留对手记录，并在 `startTurn` 的毒气结算前后各调一次。
+- **旧悔棋快照里的屏障仍带阵营（R24）**：只归一当前棋盘时，载入旧档再悔棋会把带 owner 的快照恢复回来；`normalizeBarrierOwners` 现在连 `state.history` 一起遍历归一。
+- **导入旧档会把历史音效重播（R24）**：存档里的 `events` 可能残留声音事件，载入后 `flushSounds` 会补响；导入成功时清空 `events`、`buildNotice` 与 `lastPlanError`。
 
 ### 3.9 部署与公网访问
 
@@ -370,13 +381,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 ### 3.10 音频系统（R4）
 
 - **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
-- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 18 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
+- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 18 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却（R24：按钮音与动作音同帧命中时只响一次）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
-- **映射（18 种）**：click 选棋子/点格、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
+- **全局按钮音（R24）**：文档级冒泡 `click` 命中 `button, [data-ui-sound]` 就播 `click`，`change` 命中 `range/checkbox/file` 也播一次（滑块只在松手时响）；规则弹窗的遮罩带 `data-ui-sound`，点空白关闭同样有声。设置类按钮因此不必逐个接 `emit`，棋盘动作仍由规则层负责。
+- **映射（18 种）**：click 选棋子/点格/任意按钮与设置项、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
 - **长音轨流式播放（R9）**：`theme.ogg`（8.7MB / 1000 秒）与 `open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `musicGain` / `ambientGain`，元素 `loop = true`、`preload = "auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
@@ -418,11 +430,20 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.16 R22：屏障中立化与机器人思考时间用满
 
-- **屏障归属**：`placePiece` 对 `barrier` 固定 `makePiece(type, null)`，不再继承当前玩家；`computeSupplyLinks` 的 `feed` 支线显式跳过 `barrier`；`renderPiece` 对屏障强制 `neutral` 类且不加 `cutoff`。导入旧进度后调用 `normalizeBarrierOwners(state)`，把棋盘上残留 owner 的屏障改回 `null`。
+- **屏障归属**：`placePiece` 对 `barrier` 固定 `makePiece(type, null)`，不再继承当前玩家；`computeSupplyLinks` 的 `feed` 支线显式跳过 `barrier`；`renderPiece` 对屏障强制 `neutral` 类且不加 `cutoff`。导入旧进度后调用 `normalizeBarrierOwners(state)`，把棋盘上残留 owner 的屏障改回 `null`；R24 起连 `state.history` 悔棋快照里的屏障也一起归一，避免载入后一悔棋又染色。
 - **搜索时间分配**：`chooseBotTurnPlan` 的搜索阶段 deadline 由 `70%` 改为 `budget - reserve`，`reserve = max(250, round(budget * 0.3))`；删除层末 `cost * 4` 提前 break，让迭代加深一直跑到 deadline，未完成的层丢弃、已完成的最深层保留。推演阶段有 rng 时最多 6 轮，每轮前检查总 deadline；样本不足的候选仍用搜索分参与最终比较。
 - **实测**：3 秒档连续 6 个机器人回合，`searchStats.elapsedMs` 从 2167/2811/1855/1855/1944/2715 变为 3004/3005/3001/3000/3005/3002，节点数 1.1k~2.2k，未触节点上限；1 秒档 ui-check 的 `elapsedMs` 为 1013。
 - **验证**：`pnpm test` 5 文件 104 passed（rules 69 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit`、`pnpm build` 通过；本地 `pnpm ui-check` exit 0、pageErrors []，新增「旧存档屏障归属 owner=null、样式 `piece neutral`」。
 - **涉及文件**：`src/game/game.ts`、`src/game/supply.ts`、`src/ui/render.ts`、`src/main.ts`、`src/ai/search.ts`、`src/ai/search.test.ts`、`src/game/rules.test.ts`、`scripts/ui-check.mjs`。
+
+### 3.17 R23/R24：正常毒气音效与全量操作反馈
+
+- **正常蔓延也发声（R23）**：`spreadGasOnce` 每成功写一格就累加 `gasSpreadCount`，`startTurn` 蔓延前清零旧计数，蔓延后按「正常蔓延 / 重叠 / 日志」任一条件发一次 `gas`。不改变蔓延规则，也不会每格都响。
+- **按钮音全覆盖（R24）**：文档级 `click` 覆盖所有 `button` 与 `[data-ui-sound]`，`change` 覆盖滑块/复选框/文件选择；规则弹窗遮罩可点空白关闭并发声。引擎对同一 `SoundId` 做 40ms 去重，避免按钮音与动作音双响。棋盘内的合法动作仍由规则层 `emit`，两条通道不互相替代。
+- **静默分支补齐（R24）**：悔棋失败、同候选取消、`turnUsed` 拦截、空点、无行动信息菜单、进入瞄准/转向、0 格拆除、非法铁路结算都补了 `invalid` 或 `click`，与既有文字提示成对。
+- **同类状态清理（R24）**：导入进度清空 `events`/`buildNotice`/`lastPlanError`，载入失败播 `invalid`；`startMatch`/`backToDraw` 清 `lastPlanError`；旧档屏障连同 `state.history` 快照一起归一；`syncArtillerySupply` 在 `settle` 与 `startTurn`（毒气结算前后）同步全盘炮兵补给，保留对手记录并清掉已消失坐标。
+- **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit`、`pnpm build` 通过（`botWorker-DOagfG1l.js` 38.05kB、`index-SHVC058d.css` 10.29kB、`index-CkdLrC2-.js` 81.53kB）；本地 `pnpm ui-check` exit 0、pageErrors []，覆盖阴影、铁路范围、旧档屏障与搜索耗时。`kill` 仍未单独发声，毒气击杀统一由 `gas` 提示，避免双响。
+- **涉及文件**：`src/audio/engine.ts`、`src/main.ts`、`src/ui/render.ts`、`src/game/effects.ts`、`src/game/game.ts`、`src/game/rules.test.ts`。
 
 ### 3.11 版本记录
 
@@ -453,3 +474,5 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R20 | 20 条规则落地：毒气逐格消散与重连延迟、铁路运输禁毒气/炮兵仅铁路上移动、工兵下回合免费爆炸、要塞只保护己方且己方炮兵可打保护圈、屏障中立不接补给线、迷雾、5~20 行动态棋盘、导入导出、棋盘内朝向浮层、本回合无限悔棋、按钮黑/灰字、毒气重叠音效；人机改 1/2/3 秒思考时间、500ms 点击延迟、Web Worker 后台预计算与时间预算搜索，修复根候选只在家门口、毒气自伤、瞄准不开炮、往敌炮口送兵；rules.md 整体重写；100 个单测、构建、本地 ui-check 通过 |
 | R21 | 阴影模式只保留在人机模式：本地无迷雾开关并强制关雾；阴影下隐藏敌方补给线、机器人光标与侧栏文字提示（音效照常）；铁路建造时在迷雾格上叠可建/已选范围，点到毒气或敌方单位时棋盘顶部浮层显示具体原因并保留 invalid 音效；本地与公网 ui-check、102 个单测通过 |
 | R22 | 玩家建造的屏障固定为中立：不再染色、不再接补给支线，旧存档导入时归一；机器人搜索改用 `budget - 30% 预留` 并取消提前收手，推演按总 deadline 多轮采样，3 秒档连续 6 个回合实测都跑满 3.00 秒；104 个单测、构建、本地 ui-check 通过 |
+| R23 | 正常毒气蔓延补 `gas` 音效：每回合最多一次，与重叠/撞墙提示共用事件；与 R24 一并验证 |
+| R24 | 全量操作音效：文档级按钮/滑块/复选框/文件选择播放 `click`，引擎同 Id 40ms 去重；补齐悔棋失败、空点、取消、拦截、瞄准/转向、非法铁路等静默分支；导入清事件、旧档屏障连悔棋快照归一、全盘炮兵补给同步；109 个单测、构建、本地 ui-check 通过 |

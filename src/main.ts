@@ -110,6 +110,27 @@ function unlockAudio(): void {
 
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
+/**
+ * 所有按钮都补一个点击音。
+ * 游戏动作自己也会发事件音；同一种音效在音频引擎里 40ms 内只响一次，不会双响。
+ * 设置类按钮（模式、思考时间、载入、开始、再来一局、规则等）就靠这里出声。
+ */
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (!target.closest("button, [data-ui-sound]")) return;
+  audio.play("click");
+});
+
+/** 滑块、复选框、载入文件这类不是点击触发的控件也在操作完成时响一声 */
+document.addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  if (target.type === "range" || target.type === "checkbox" || target.type === "file") {
+    audio.play("click");
+  }
+});
+
 /** 人类现在能否操作：必须是自己的回合、没被锁、棋局没结束 */
 function humanCanAct(): boolean {
   if (match.phase !== "playing" || match.locked || state.winner !== null) return false;
@@ -130,6 +151,7 @@ function finishIfWon(): void {
 /** 抽签：随机决定谁先手（先手执红方），然后开局 */
 function startMatch(): void {
   runToken += 1;
+  lastPlanError = null;
   cancelPrefetch();
   // 对局前的设置带进本局，再来一局也沿用
   const { thinkMs, boardRows, fog, mode } = match;
@@ -177,6 +199,7 @@ function startMatch(): void {
 /** 再来一局：回到抽签界面 */
 function backToDraw(): void {
   runToken += 1;
+  lastPlanError = null;
   cancelPrefetch();
   const { thinkMs, boardRows, fog, mode } = match;
   state = createGame(boardRows);
@@ -466,6 +489,10 @@ async function importProgress(file: File): Promise<void> {
     configureBoard(saved.board.length);
     state = saved;
     normalizeBarrierOwners(state);
+    // 存档里可能残留着尚未播放的音效/错误提示，载入时一律清掉
+    state.events = [];
+    state.buildNotice = null;
+    lastPlanError = null;
     state.turnedArtillery ??= [];
     state.outOfSupplyArtillery ??= [];
     state.resupplyLockedArtillery ??= [];
@@ -506,6 +533,7 @@ async function importProgress(file: File): Promise<void> {
     redraw();
     maybeBotTurn();
   } catch (error) {
+    audio.play("invalid");
     state.message = "载入失败：" + (error instanceof Error ? error.message : "文件格式不对");
     redraw();
   }

@@ -109,6 +109,8 @@ class SoundEngine {
   /** WebAudio 不可用时的退化播放器 */
   private fallback: { music: HTMLAudioElement; ambient: HTMLAudioElement } | null = null;
   private visibilityBound = false;
+  /** 最近一次播放各音效的时间，用来压掉同一次点击产生的重复音 */
+  private lastPlayed = new Map<SoundId, number>();
 
   /** 引擎是否真的在跑（上下文存在且为 running，这时播放一定有声音） */
   isRunning(): boolean {
@@ -155,6 +157,12 @@ class SoundEngine {
 
   /** 播放一次音效（每次新建 source，允许快速连续触发叠音） */
   play(id: SoundId): void {
+    // 按钮的全局点击音和游戏内动作音可能在同一帧先后触发，
+    // 同一种音效 40ms 内只播一次，避免出现明显的双响。
+    const now = Date.now();
+    const last = this.lastPlayed.get(id);
+    if (last !== undefined && now - last < 40) return;
+    this.lastPlayed.set(id, now);
     const relative = "sfx/" + SFX_FILE[id];
     const volume = SFX_VOLUME[id] ?? DEFAULT_SFX_VOLUME;
     if (this.ctx !== null && this.sfxGain !== null) {

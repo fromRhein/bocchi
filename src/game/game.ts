@@ -14,6 +14,7 @@ import {
   spreadGasForPlayer,
   syncGasSupply,
   takeGasOverlapCount,
+  takeGasSpreadCount,
 } from "./effects";
 import {
   MAX_ARTILLERY,
@@ -133,11 +134,13 @@ function pushHistory(state: GameState): void {
 /** 悔棋一步 */
 export function undo(state: GameState): boolean {
   if (state.history.length <= state.historyTurnStart) {
+    emit(state, "invalid");
     state.message = "只能悔棋到本回合开始，换回合后不能再悔";
     return false;
   }
   const last = state.history.pop();
   if (!last) {
+    emit(state, "invalid");
     state.message = "没有可悔的操作";
     return false;
   }
@@ -189,11 +192,26 @@ export function createGame(rows = 10): GameState {
   return state;
 }
 
-/** 旧存档里的屏障可能带着红/蓝 owner，恢复时统一改回中立 */
-export function normalizeBarrierOwners(state: GameState): void {
-  for (const row of state.board) {
+/** 把一块棋盘上的屏障 owner 统一改成中立 */
+function normalizeBarriers(board: Board): void {
+  for (const row of board) {
     for (const cell of row) {
       if (cell.piece?.type === "barrier") cell.piece.owner = null;
+    }
+  }
+}
+
+/** 旧存档里的屏障可能带着红/蓝 owner，恢复时统一改回中立（包括悔棋快照） */
+export function normalizeBarrierOwners(state: GameState): void {
+  normalizeBarriers(state.board);
+  for (let index = 0; index < state.history.length; index++) {
+    try {
+      const saved = JSON.parse(state.history[index]) as GameState;
+      if (!saved || !Array.isArray(saved.board)) continue;
+      normalizeBarriers(saved.board);
+      state.history[index] = JSON.stringify(saved);
+    } catch {
+      // 坏掉的历史快照交给悔棋时的原有校验处理
     }
   }
 }
@@ -212,7 +230,9 @@ function clearSelection(state: GameState): void {
 /** 取消当前未完成的点选（等待朝向、开炮、移动等） */
 export function cancelPending(state: GameState): void {
   clearSelection(state);
+  state.buildNotice = null;
   state.message = "已取消当前操作";
+  emit(state, "click");
 }
 
 /** 记下「有人动过棋盘了」（补给链路从此停止流动） */
@@ -251,12 +271,26 @@ function settle(state: GameState): void {
   if (takeGasOverlapCount() > 0) gasChanged = true;
   if (gasChanged) emit(state, "gas");
   // 炮兵断补给/重新接上补给：断供给时记下，接上后本回合不能开炮
+  syncArtillerySupply(state);
+  refreshVictory(state);
+}
+
+/**
+ * 对齐当前行动方炮兵的补给状态。
+ * 断补给时记下坐标；之后重新接上时锁到下一个己方回合才能开炮。
+ * 换回合时也要算一次，否则对手回合切断的炮兵会被漏掉。
+ */
+function syncArtillerySupply(state: GameState): void {
   const supply = computeSupplyCells(state.board, state.currentPlayer);
+  const alive = new Set<string>();
   for (let row = 1; row <= state.board.length; row++) {
     for (let col = 1; col <= state.board[row - 1].length; col++) {
       const piece = getCell(state.board, row, col).piece;
-      if (!piece || piece.owner !== state.currentPlayer || piece.type !== "artillery") continue;
+      if (!piece || piece.type !== "artillery") continue;
       const key = row + "," + col;
+      alive.add(key);
+      // 对手的炮兵记录要留着，等他自己的回合再判定，不能按当前行动方清掉
+      if (piece.owner !== state.currentPlayer) continue;
       const supplied = supply.has(key);
       const missing = state.outOfSupplyArtillery.indexOf(key);
       if (!supplied && missing < 0) state.outOfSupplyArtillery.push(key);
@@ -266,7 +300,9 @@ function settle(state: GameState): void {
       }
     }
   }
-  refreshVictory(state);
+  // 清掉已经被打掉或已经移走的旧坐标，避免以后套到新炮兵身上
+  state.outOfSupplyArtillery = state.outOfSupplyArtillery.filter((key) => alive.has(key));
+  state.resupplyLockedArtillery = state.resupplyLockedArtillery.filter((key) => alive.has(key));
 }
 
 /** 开始某一方的回合：清空选择 + 已用行动复位 + 毒气蔓延 */
@@ -279,6 +315,9 @@ function startTurn(state: GameState, player: Player): void {
   state.movedArtillery = [];
   state.turnedArtillery = [];
   state.resupplyLockedArtillery = [];
+  // 上一回合被切断补给的炮兵要在回合开始时就算出来；
+  // 否则对手回合被切断、自己回合又接上时会被当成一直有补给。
+  syncArtillerySupply(state);
   // 新部署的炮兵只在这一回合内被限制开炮，换手即失效
   state.deployedArtillery = [];
   state.turnNumber += 1;
@@ -297,10 +336,16 @@ function startTurn(state: GameState, player: Player): void {
     }
   }
   const decayLog = decayGasForPlayer(state.board, player);
+  // 先清掉直接调用蔓延留下的计数，保证音效只由本回合的改变触发
+  takeGasOverlapCount();
+  takeGasSpreadCount();
   const logs = spreadGasForPlayer(state.board, player);
   if (decayLog) logs.unshift(decayLog);
   applyAllGasEffects(state.board);
-  if (takeGasOverlapCount() > 0 || logs.length > 0) emit(state, "gas");
+  // 毒气可能刚刚清掉补给链上的单位，这里再对一次炮兵补给状态
+  syncArtillerySupply(state);
+  // 正常蔓延、毒气重叠、撞墙/被罩住等日志都提示一次；没有变化时静音
+  if (takeGasOverlapCount() > 0 || takeGasSpreadCount() > 0 || logs.length > 0) emit(state, "gas");
   refreshVictory(state);
   if (state.winner) return;
   state.message =
@@ -315,6 +360,7 @@ export function endTurn(state: GameState): void {
   state.buildNotice = null;
   if (!state.turnUsed && state.railPlan.length > 0) {
     if (!canPlaceRailway(state.board, state.currentPlayer, state.railPlan)) {
+      emit(state, "invalid");
       state.message = "这些铁路格不合法，请重新点选或清空";
       return;
     }
@@ -347,9 +393,11 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
     state.railPlan = [];
     state.selectedPiece = null;
     state.message = "已取消选择";
+    emit(state, "click");
     return;
   }
   if (state.turnUsed) {
+    emit(state, "invalid");
     state.message = "本回合已经行动过了，请点「进入下一回合」";
     return;
   }
@@ -540,6 +588,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
       state.placingAt = coord;
       state.placingType = type;
       state.message = type === "artillery" ? "请选择炮口朝向（横 / 竖）" : "请选择毒气蔓延方向";
+      emit(state, "click");
       return;
     }
     pushHistory(state);
@@ -557,6 +606,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   const piece = pieceAt(state.board, coord);
   if (!piece) {
     clearSelection(state);
+    emit(state, "click");
     return;
   }
   if (piece.owner !== state.currentPlayer) {
@@ -575,6 +625,7 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     if (piece.type === "artillery" || piece.type === "poison") {
       state.menu = { coord, options: [] };
       state.message = "该单位本回合没有可用行动（已显示它的范围）";
+      emit(state, "click");
       return;
     }
     emit(state, "invalid");
@@ -739,6 +790,7 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     state.menu = null;
     state.aiming = coord;
     state.message = "请点击火力区内要攻击的单位";
+    emit(state, "click");
     return;
   }
 
@@ -755,6 +807,7 @@ export function chooseAction(state: GameState, kind: ActionKind): void {
     state.turning = { coord, kind: kind === "turn" ? "artillery" : "poison" };
     state.message =
       kind === "turn" ? "请选择新的炮口朝向（横 / 竖）" : "请选择毒气新的蔓延方向";
+    emit(state, "click");
     return;
   }
 }
@@ -764,6 +817,7 @@ export function confirmDemolition(state: GameState): void {
   const plan = state.demolish;
   if (!plan || state.winner) return;
   if (plan.cells.length === 0) {
+    emit(state, "invalid");
     state.message = "还没有点选要拆除的格子";
     return;
   }

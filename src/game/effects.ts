@@ -17,10 +17,19 @@ import type { Board, Cell, Coord, Piece, Player } from "./types";
 let gasOrderSeed = 0;
 /** 毒气重叠次数：主循环消费它来播放提示音 */
 let gasOverlapCount = 0;
+/** 毒气正常蔓延的格数：主循环消费它来播放提示音 */
+let gasSpreadCount = 0;
 
 export function takeGasOverlapCount(): number {
   const value = gasOverlapCount;
   gasOverlapCount = 0;
+  return value;
+}
+
+/** 取走本回合正常蔓延的格数并清零 */
+export function takeGasSpreadCount(): number {
+  const value = gasSpreadCount;
+  gasSpreadCount = 0;
   return value;
 }
 
@@ -278,6 +287,7 @@ export function spreadGasOnce(board: Board, coord: Coord, piece: Piece, player: 
   gasPath.push(next);
   piece.gasCells = gasCells;
   piece.gasPath = gasPath;
+  gasSpreadCount += 1;
   applyGasOnCell(board, next);
   if (gasPath.length >= MAX_GAS_CELLS) piece.gasBlocked = true;
   return null;

@@ -741,7 +741,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   /** 打开规则弹窗（内容直接来自 rules.md） */
   function openRules(): void {
     if (rulesOverlay !== null) return;
+    // data-ui-sound 让点遮罩空白关闭时也有按钮反馈音
     const overlay = element("div", "rules-overlay");
+    overlay.dataset.uiSound = "true";
     const card = element("div", "rules-card");
     const head = element("div", "rules-head");
     head.append(element("div", "rules-title", "游戏规则"));

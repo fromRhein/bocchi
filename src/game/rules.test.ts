@@ -33,6 +33,7 @@ import { computeSupplyCells, computeSupplyLinks } from "./supply";
 import {
   artilleryMoveTargets,
   availableOptions,
+  cancelPending,
   chooseAction,
   chooseOrientation,
   confirmDemolition,
@@ -966,5 +967,70 @@ describe("R22 屏障中立与机器人思考时间", () => {
     ).toHaveLength(0);
     normalizeBarrierOwners(state);
     expect(legacy.owner).toBeNull();
+  });
+});
+
+describe("R23/R24 毒气音效、操作反馈与旧状态清理", () => {
+  it("正常蔓延一格也会发出毒气音效", () => {
+    const state = createGame();
+    const gen = put(state.board, 2, 2, "poison", "red");
+    gen.facing = "right";
+    gen.gasActive = true;
+    // 换到蓝方再换回红方，红方回合开始时正常蔓延一格
+    endTurn(state);
+    state.events = [];
+    endTurn(state);
+    expect(getCell(state.board, 2, 3).gas).toBe("red");
+    expect(state.events).toContain("gas");
+  });
+
+  it("取消操作、点击空地等没有实际动作的点击也有反馈音效", () => {
+    const state = createGame();
+    state.events = [];
+    handleCellClick(state, { row: 6, col: 8 });
+    expect(state.events).toContain("click");
+
+    state.events = [];
+    cancelPending(state);
+    expect(state.events).toContain("click");
+  });
+
+  it("铁路不合法时点进入下一回合会响非法音效并保留提示", () => {
+    const state = createGame();
+    state.railPlan = [{ row: 1, col: 1 }];
+    state.events = [];
+    endTurn(state);
+    expect(state.events).toContain("invalid");
+    expect(state.message).toContain("铁路");
+  });
+
+  it("换手时只清掉棋盘上已经消失的炮兵记录，对手的记录要留着", () => {
+    const state = createGame();
+    state.outOfSupplyArtillery = ["7,7"];
+    state.resupplyLockedArtillery = ["7,7"];
+    endTurn(state);
+    expect(state.outOfSupplyArtillery).not.toContain("7,7");
+    expect(state.resupplyLockedArtillery).not.toContain("7,7");
+
+    // 蓝方炮兵的断补给记录不能因为换到红方回合就被删掉
+    const blue = createGame();
+    put(blue.board, 7, 7, "artillery", "blue");
+    blue.outOfSupplyArtillery = ["7,7"];
+    endTurn(blue);
+    expect(blue.outOfSupplyArtillery).toContain("7,7");
+  });
+
+  it("旧存档悔棋快照里的屏障 owner 也会归一为中立", () => {
+    const state = createGame();
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.history.length).toBeGreaterThan(0);
+    const snapshot = JSON.parse(state.history[state.history.length - 1]);
+    snapshot.board[3][1].piece = makePiece("barrier", "red");
+    state.history[state.history.length - 1] = JSON.stringify(snapshot);
+
+    normalizeBarrierOwners(state);
+    const restored = JSON.parse(state.history[state.history.length - 1]);
+    expect(restored.board[3][1].piece.owner).toBeNull();
   });
 });
