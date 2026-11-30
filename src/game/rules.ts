@@ -160,6 +160,7 @@ export function collectRailNetwork(
   player: Player,
   start: Coord,
   blockGas = false,
+  blockEnemy = false,
 ): Coord[] {
   if (!isOwnRailway(getCell(board, start.row, start.col), player)) return [];
   const visited: Coord[] = [start];
@@ -173,6 +174,8 @@ export function collectRailNetwork(
       const cell = getCell(board, near.row, near.col);
       if (!isOwnRailway(cell, player)) continue;
       if (blockGas && cell.gas) continue;
+      // 炮兵沿铁路运输时，敌方（及中立屏障）挡路，不能跨过去
+      if (blockEnemy && cell.piece !== null && cell.piece.owner !== player) continue;
       const key = coordKey(near);
       if (seen.has(key)) continue;
       seen.add(key);

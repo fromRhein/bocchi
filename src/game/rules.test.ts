@@ -884,4 +884,17 @@ describe("R20 规则回归", () => {
     endTurn(state);
     expect(availableOptions(state, { row: 5, col: 7 })).toContain("fire");
   });
+
+  it("炮兵沿铁路移动时敌方单位会挡路（R20）", () => {
+    const state = createGame();
+    put(state.board, 2, 2, "artillery", "red").orientation = "horizontal";
+    for (let col = 2; col <= 4; col++) getCell(state.board, 2, col).railway = true;
+    put(state.board, 2, 3, "infantry", "blue");
+    const blocked = artilleryMoveTargets(state, { row: 2, col: 2 });
+    expect(blocked.some((cell) => cell.row === 2 && cell.col === 4)).toBe(false);
+    // 拿掉挡路的敌方步兵后，同一段铁路又能走到
+    getCell(state.board, 2, 3).piece = null;
+    const open = artilleryMoveTargets(state, { row: 2, col: 2 });
+    expect(open.some((cell) => cell.row === 2 && cell.col === 4)).toBe(true);
+  });
 });

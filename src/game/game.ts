@@ -751,7 +751,7 @@ export function artilleryMoveTargets(state: GameState, from: Coord): Coord[] {
   if (!isOwnRailway(cell, state.currentPlayer)) return [];
   const seen = new Set<string>();
   const targets: Coord[] = [];
-  for (const candidate of collectRailNetwork(state.board, state.currentPlayer, from, true)) {
+  for (const candidate of collectRailNetwork(state.board, state.currentPlayer, from, true, true)) {
       const key = coordKey(candidate);
       if (seen.has(key) || sameCoord(candidate, from)) continue;
       seen.add(key);
