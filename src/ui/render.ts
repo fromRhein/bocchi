@@ -390,10 +390,13 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (cell.piece) {
       const piece = cell.piece;
       const holder = element("span", "piece");
-      holder.classList.add(piece.owner === null ? "neutral" : piece.owner);
+      // 屏障一律按中立渲染，旧存档里被写上 owner 的屏障也不再染色。
+      holder.classList.add(piece.type === "barrier" || piece.owner === null ? "neutral" : piece.owner);
       if (isParalyzedByGas(cell)) holder.classList.add("paralyzed");
       // 脱离补给：双方都变灰，但灰里保留各自的色调（灰红 / 灰蓝）
-      if (piece.owner !== null && !supply[piece.owner].has(key)) holder.classList.add("cutoff");
+      if (piece.type !== "barrier" && piece.owner !== null && !supply[piece.owner].has(key)) {
+        holder.classList.add("cutoff");
+      }
       if (piece.type === "fortress" && piece.hp < 2) holder.classList.add("damaged");
       // 大本营里的步兵加一圈同色外框
       if (

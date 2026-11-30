@@ -150,6 +150,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - 节点：某方「已补给 且 可传导」的格——己方步兵 / 工兵 / 要塞格，以及己方或共有的铁路格。
 - 边：两个节点在 8 邻域内就连一条线；端点用 `coordKey` 排序、只保留 `from` 偏上/偏左的一侧，保证同一对节点只出一条。
 - 双方各算一遍，所以共有铁路段两方都会画出自己的颜色。
+- 支线：已补给但不可传导的己方单位（炮兵 / 毒气发生器）从最近的传导节点拉一条 `feed` 线；遍历时显式跳过 `barrier`。玩家建造的屏障在 `placePiece` 里固定 `owner = null`，旧存档由 `normalizeBarrierOwners` 归一，因此屏障既不会被染色，也不会出现在任何一方的补给链路里。
 
 **回合状态机**（`src/game/game.ts`）
 - 一轮动作集合：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动 / 升级为工兵 / 工兵拆除，只能选一个；做完不自动换手，必须点「进入下一回合」。
@@ -338,6 +339,9 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **规则书改完必须重新构建（R20）**：`rules.md?raw` 打进 bundle，只改 Markdown 不跑 `pnpm build` 的话，线上「查看规则」还是旧条文。
 - **隐藏右栏提示会连带藏掉错误原因（R21）**：非法铁路/建造原来只写 `state.message`，阴影下侧栏按要求被隐藏，玩家就看不到为什么点不动；新增 `GameState.buildNotice` 与棋盘顶部 `.fog-notice`，文字与 `invalid` 音效同时保留。
 - **buildNotice 会跨回合残留（R21）**：只在 `handleCellClick` 清不够，`undo` / `endTurn` / `selectPiece` / `chooseAction` 都要清，否则上一回合的错误提示会跟着新回合继续显示。
+- **玩家建造的屏障被赋了阵营（R22）**：初始屏障和要塞展开屏障都是 `owner = null`，但 `placePiece` 统一 `makePiece(type, state.currentPlayer)`，于是玩家造的屏障带红/蓝 owner，被渲染染色、又被补给支线当成「己方非传导单位」拉线。修法是落子时对 barrier 固定 `null`，并在补给连线与渲染里再做一层防御，旧档导入时归一。
+- **搜索只留 70% 且按耗时预估提前收手（R22）**：搜索 deadline 只到 70% 预算，层末又用 `cost * 4` 提前 break，推演固定 2 轮很快跑完，3 秒档实测只有 1.85~2.81 秒；改成搜索用 `budget - reserve`、层末不预估、推演按总 deadline 多轮采样后，6 个回合都稳定在 3.00 秒。
+- **推演预留太少会只采到一半候选（R22）**：预留 12% 时一次 `rollout` 就可能吃掉全部余量，前 4 个候选只采到 1~2 个；预留至少 250ms 且占 30%，并让未采样的候选仍用搜索分参与比较，避免在残缺样本里挑。
 - **迷雾上的范围标记会被盖住（R21）**：`.fog-cover` 是 z-index 5，铁路范围 `.fog-range` / `.fog-range-picked` 必须放到 6，并加 `pointer-events:none`，否则虚线看不见或挡住格子的点击。
 - **本地模式导入旧存档会带雾（R21）**：`importProgress` 只接受 `mode === "bot" && parsed.fog`；否则本地双人会出现「没有迷雾开关却开着雾」的状态。
 
@@ -396,13 +400,13 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.14 R20：时间预算搜索、后台预计算与 AI 修复
 
-- **决策入口**：`chooseBotTurnPlan(state, usedMechanics, thinkMs = 1000, rng?)`，`thinkMs` 夹在 1000~3000ms；`budgetFor(thinkMs)` 就是夹取后的预算，`horizonFor(budget) = clamp(round(budget/220), 4, 20)` 只决定推演回合数，不再等于搜索深度。搜索在预算内迭代加深 `2..MAX_SEARCH_DEPTH(12)`，用约 70% 预算；余下预算对前 4 个根计划做长程推演，最终值 `0.65×搜索 + 0.35×推演均值`（截断 ±600）；有 rng 时在最佳 −10 内随机。
+- **决策入口**：`chooseBotTurnPlan(state, usedMechanics, thinkMs = 1000, rng?)`，`thinkMs` 夹在 1000~3000ms；`budgetFor(thinkMs)` 就是夹取后的预算，`horizonFor(budget) = clamp(round(budget/220), 4, 20)` 只决定推演回合数，不再等于搜索深度。搜索在预算内迭代加深 `2..MAX_SEARCH_DEPTH(12)`，搜索阶段用 `budget - reserve`（`reserve = max(250, 30% 预算)`，保证整轮 4 个候选都能推演）；余下预算对前 4 个根计划做长程推演（有 rng 时最多 6 轮、每轮前检查总 deadline），最终值 `0.65×搜索 + 0.35×推演均值`（截断 ±600）；有 rng 时在最佳 −10 内随机，推演不足时未采样的候选仍用搜索分参与比较。
 - **根计划**：`generateTurnPlans` 以「整回合」为单位——免费阶段（贪心开炮/拆除，最多 4 次）→ 一个主行动 → 若仍是我方再补免费阶段 → 结束回合；根 `ROOT_WIDTH=12`、`ROOT_EXPAND=24`。根候选已改为按离敌方大本营的距离排序再截断（建造/铁路），避免只在家门口造兵。
 - **后台预计算**：人类回合内，`schedulePrefetch` 在 80ms 防抖后让 `botWorker` 预演「结束回合后」的局面并算好计划；`positionKey(state)` 校验缓存与当前局面一致才复用，人类悔棋、重开、载入进度都会 `cancelPrefetch`。`obtainBotPlan` 依次尝试缓存、已在跑的预取、同步 Worker、主线程 `chooseBotTurnPlan`，全部失败才退回一层贪心。
 - **策略修复**：`rank.ts` 的 `gasPathGain` 沿 8 方向推演 5 格，敌基地 +140、自家大本营 −180、敌子按价值、己子为负、空格 +0.3；`turnGas` 比较当前方向与 8 方向最优，`best < 0` 或 `best <= current + 1` 一律判负，避免自伤、有利时才转。`fire` 对敌基地 140、可打目标 `40 + 价值×4 + 击杀 12`；`bomb` / `expand` 提高对基地与子力的权重。
 - **评估修复**：炮兵火力区改成非对称——己方炮兵覆盖己方单位 −1.5，己方炮兵瞄着敌人只 +1.2（潜在收益，击杀由子力分体现）；敌方炮兵覆盖我方单位 +1.2，若该格未被己方要塞保护再按 `PIECE_VALUE×1.8` 重罚，避免往敌方炮口送兵。前线项与 `attackPlanScore` 保留。
 - **节奏**：`BOT_CLICK_DELAY` 默认 500ms（`?botms=` 可覆盖），每步点击前等待；思考时间三档 1/2/3 秒，人类行动后即开始后台算，悔棋后从头重算；机器人回合开始后仍可用剩余时间继续想。
-- **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 65 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序、炮兵沿铁路移动敌方挡路），共 100 个；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
+- **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 69 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序、炮兵沿铁路移动敌方挡路、R22 屏障中立），共 104 个；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
 ### 3.15 R21：阴影模式与铁路建造范围
 
 - **阴影只属于人机**：`fogActive = match.fog && match.mode === "bot"`；本地模式不显示迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都把 `fog` 置假。`MatchView` 仍保留 `fog` 字段，导入旧存档时只在人机模式恢复。
@@ -411,6 +415,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **错误提示改到棋盘顶部**：`GameState` 新增 `buildNotice?: string | null`；`handleCellClick` 每次点击先清空，铁路/建造失败时按目标格写入具体原因（毒气 / 敌方单位 / 已有单位 / 已有铁路 / 不在范围），同时照常 `emit(state,"invalid")` 和写 `state.message`。`undo` / `endTurn` / `selectPiece` / `chooseAction` 也清空，避免残留。阴影下由棋盘顶部 `.fog-notice` 显示该文字。
 - **验证**：`pnpm test` 5 文件 102 passed（rules 67 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 与 `pnpm build` 通过（`botWorker-ow7aE-Vy.js` 37.62kB、`index-SHVC058d.css` 10.29kB、`index-Be0fGzbH.js` 80.18kB）；本地 `pnpm ui-check` exit 0、pageErrors []。UI 断言：8 行 104 格、10 行 160 格、阴影下 `.fog` 96 格、机器人回合无 `.bot-cursor` / 无侧栏 message、敌方补给线 0 条己方 1 条、`.fog-range` 与 `.fog-range-picked` 各 1、毒气格提示「该格被毒气覆盖，不能铺铁路」、本地模式无迷雾开关且红蓝补给线都在、默认首步延迟 1381ms。
 - **涉及文件**：`src/game/game.ts`、`src/game/rules.test.ts`、`src/ui/render.ts`、`src/main.ts`、`src/style.css`、`scripts/ui-check.mjs`、`rules.md`。
+
+### 3.16 R22：屏障中立化与机器人思考时间用满
+
+- **屏障归属**：`placePiece` 对 `barrier` 固定 `makePiece(type, null)`，不再继承当前玩家；`computeSupplyLinks` 的 `feed` 支线显式跳过 `barrier`；`renderPiece` 对屏障强制 `neutral` 类且不加 `cutoff`。导入旧进度后调用 `normalizeBarrierOwners(state)`，把棋盘上残留 owner 的屏障改回 `null`。
+- **搜索时间分配**：`chooseBotTurnPlan` 的搜索阶段 deadline 由 `70%` 改为 `budget - reserve`，`reserve = max(250, round(budget * 0.3))`；删除层末 `cost * 4` 提前 break，让迭代加深一直跑到 deadline，未完成的层丢弃、已完成的最深层保留。推演阶段有 rng 时最多 6 轮，每轮前检查总 deadline；样本不足的候选仍用搜索分参与最终比较。
+- **实测**：3 秒档连续 6 个机器人回合，`searchStats.elapsedMs` 从 2167/2811/1855/1855/1944/2715 变为 3004/3005/3001/3000/3005/3002，节点数 1.1k~2.2k，未触节点上限；1 秒档 ui-check 的 `elapsedMs` 为 1013。
+- **验证**：`pnpm test` 5 文件 104 passed（rules 69 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit`、`pnpm build` 通过；本地 `pnpm ui-check` exit 0、pageErrors []，新增「旧存档屏障归属 owner=null、样式 `piece neutral`」。
+- **涉及文件**：`src/game/game.ts`、`src/game/supply.ts`、`src/ui/render.ts`、`src/main.ts`、`src/ai/search.ts`、`src/ai/search.test.ts`、`src/game/rules.test.ts`、`scripts/ui-check.mjs`。
 
 ### 3.11 版本记录
 
@@ -440,3 +452,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R19 | AI 重做：整回合计划为搜索节点、迭代加深 + 长程推演、随机源打破固定开局、前线推进评估；滑块改 10~20（默认 12）；81 个单测通过 |
 | R20 | 20 条规则落地：毒气逐格消散与重连延迟、铁路运输禁毒气/炮兵仅铁路上移动、工兵下回合免费爆炸、要塞只保护己方且己方炮兵可打保护圈、屏障中立不接补给线、迷雾、5~20 行动态棋盘、导入导出、棋盘内朝向浮层、本回合无限悔棋、按钮黑/灰字、毒气重叠音效；人机改 1/2/3 秒思考时间、500ms 点击延迟、Web Worker 后台预计算与时间预算搜索，修复根候选只在家门口、毒气自伤、瞄准不开炮、往敌炮口送兵；rules.md 整体重写；100 个单测、构建、本地 ui-check 通过 |
 | R21 | 阴影模式只保留在人机模式：本地无迷雾开关并强制关雾；阴影下隐藏敌方补给线、机器人光标与侧栏文字提示（音效照常）；铁路建造时在迷雾格上叠可建/已选范围，点到毒气或敌方单位时棋盘顶部浮层显示具体原因并保留 invalid 音效；本地与公网 ui-check、102 个单测通过 |
+| R22 | 玩家建造的屏障固定为中立：不再染色、不再接补给支线，旧存档导入时归一；机器人搜索改用 `budget - 30% 预留` 并取消提前收手，推演按总 deadline 多轮采样，3 秒档连续 6 个回合实测都跑满 3.00 秒；104 个单测、构建、本地 ui-check 通过 |

@@ -189,6 +189,15 @@ export function createGame(rows = 10): GameState {
   return state;
 }
 
+/** 旧存档里的屏障可能带着红/蓝 owner，恢复时统一改回中立 */
+export function normalizeBarrierOwners(state: GameState): void {
+  for (const row of state.board) {
+    for (const cell of row) {
+      if (cell.piece?.type === "barrier") cell.piece.owner = null;
+    }
+  }
+}
+
 /** 清空一次操作中的临时选择 */
 function clearSelection(state: GameState): void {
   state.menu = null;
@@ -360,7 +369,9 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
 /** 落子（不含朝向选择） */
 function placePiece(state: GameState, type: PieceType, coord: Coord): void {
   const cell = getCell(state.board, coord.row, coord.col);
-  const piece = makePiece(type, state.currentPlayer);
+  // 屏障是中立地形，不属于任何一方；否则会被染色并接出补给支线。
+  const owner = type === "barrier" ? null : state.currentPlayer;
+  const piece = makePiece(type, owner);
   if (type === "fortress") {
     state.serials[state.currentPlayer] += 1;
     piece.serial = state.serials[state.currentPlayer];

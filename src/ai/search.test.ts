@@ -87,6 +87,7 @@ describe("搜索深度", () => {
       expect(next.currentPlayer).toBe("blue");
       expect(JSON.stringify(next.board)).not.toBe(JSON.stringify(state.board));
       expect(searchStats.lastDepth).toBeGreaterThanOrEqual(1);
+      expect(searchStats.elapsedMs).toBeGreaterThanOrEqual(thinkMs * 0.8);
       expect(searchStats.elapsedMs).toBeLessThan(budgetFor(thinkMs) + 1200);
     }
   }, 60000);

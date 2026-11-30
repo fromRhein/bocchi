@@ -159,6 +159,8 @@ export function computeSupplyLinks(board: Board): SupplyLink[] {
       const cell = getCell(board, coord.row, coord.col);
       const piece = cell.piece;
       if (!piece || piece.owner !== player) continue;
+      // 屏障不分阵营，也不该有补给支线；旧存档可能残留 owner。
+      if (piece.type === "barrier") continue;
       if (canConductSupply(cell, player)) continue;
       let nearest: Coord | null = null;
       let nearestDepth = Number.MAX_SAFE_INTEGER;

@@ -14,6 +14,7 @@ import {
   confirmDemolition,
   createGame,
   endTurn,
+  normalizeBarrierOwners,
   handleCellClick,
   selectPiece,
   undo,
@@ -464,6 +465,7 @@ async function importProgress(file: File): Promise<void> {
     // 规则函数和渲染都读模块级棋盘尺寸，先按存档同步
     configureBoard(saved.board.length);
     state = saved;
+    normalizeBarrierOwners(state);
     state.turnedArtillery ??= [];
     state.outOfSupplyArtillery ??= [];
     state.resupplyLockedArtillery ??= [];

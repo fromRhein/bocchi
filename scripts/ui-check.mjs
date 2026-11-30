@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const base = process.env.BOCCHI_URL ?? "http://127.0.0.1:5173/";
@@ -166,6 +167,10 @@ try {
   ]);
   await download.saveAs(".tmp/progress.json");
   log("导出文件名", download.suggestedFilename());
+  // 模拟旧存档：把红方大本营的屏障写成有 owner，导入时应该被归一为中立
+  const savedProgress = JSON.parse(await readFile(".tmp/progress.json", "utf8"));
+  savedProgress.state.board[0][0].piece.owner = "red";
+  await writeFile(".tmp/progress.json", JSON.stringify(savedProgress), "utf8");
 
   // 结束 → 再来一局回到设置页 → 载入刚才的进度
   await page.evaluate(() => {
@@ -184,6 +189,11 @@ try {
     const state = window.__bocchi.getState();
     return { message: state.message, phase: window.__bocchi.getMatch().phase, rows: state.board.length, cols: state.board[0].length };
   }));
+  log("旧存档屏障归属", await page.evaluate(() => {
+    const piece = window.__bocchi.getState().board[0][0].piece;
+    return { type: piece?.type, owner: piece?.owner };
+  }));
+  log("旧存档屏障样式", await (await cellAt(1, 1)).locator(".piece").getAttribute("class"));
 
   // ---------- 场景 C：本地双人 + 战争迷雾 + 工兵图标 ----------
   await page.goto(base, { waitUntil: "load" });

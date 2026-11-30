@@ -296,11 +296,14 @@ export function chooseBotTurnPlan(
   let values = roots.map((plan, index) => plan.order + bonus[index]);
   searchStats.lastDepth = 1;
 
-  // 1) 迭代加深：用 70% 预算，一直加到没时间为止
-  deadline = started + budget * 0.7;
+  // 1) 迭代加深：给推演预留一小段时间，其余时间都用来加深
+  // 不能只留 70%：否则层数一停，固定轮数的推演很快跑完，总耗时就会明显缩水。
+  // 一轮推演要同时采完前 4 个候选；预留太少会出现只采到 1~2 个就超时，
+  // 选择阶段反而只能在残缺样本里挑。
+  const reserve = Math.max(250, Math.round(budget * 0.3));
+  deadline = started + budget - reserve;
   const maxDepth = MAX_SEARCH_DEPTH;
   for (let current = 2; current <= maxDepth; current += 1) {
-    const layerStart = performance.now();
     const order = values
       .map((value, index) => ({ value, index }))
       .sort((a, b) => b.value - a.value || a.index - b.index)
@@ -323,8 +326,8 @@ export function chooseBotTurnPlan(
     values = next;
     searchStats.lastDepth = current;
     if (Math.max(...values) >= WIN / 2) break;
-    const cost = performance.now() - layerStart;
-    if (cost * 4 > deadline - performance.now()) break;
+    // 不再按「上一层耗时 × 4」提前收手：没算完的下一层会在 checkDeadline 抛超时，
+    // 已经完成的最深层仍然保留，剩余时间则留给后面的推演。
   }
 
   // 2) 长程推演：剩余预算给前 4 个候选，推演回合数由思考时间换算
@@ -335,9 +338,11 @@ export function chooseBotTurnPlan(
     .slice(0, 4)
     .map((item) => item.index);
   const samples = new Map<number, number[]>();
-  const rounds = rng ? 2 : 1;
+  // 有随机源时多采样几轮，把搜索阶段预留的时间用掉；没有随机源时保持确定性。
+  const rounds = rng ? 6 : 1;
   try {
     for (let round = 0; round < rounds; round += 1) {
+      if (performance.now() > deadline) break;
       for (const index of top) {
         if (Math.abs(values[index]) >= WIN / 2) continue;
         const value = rollout(roots[index].next, horizon, root, rng);
@@ -358,9 +363,9 @@ export function chooseBotTurnPlan(
     return (1 - ROLLOUT_WEIGHT) * value + ROLLOUT_WEIGHT * mean;
   });
 
-  // 3) 选择：只在有推演结果（或已判胜负）的候选里比较；有随机源时在近似最佳里随机
-  const pool = top.filter((index) => samples.has(index) || Math.abs(values[index]) >= WIN / 2);
-  const candidates = pool.length > 0 ? pool : top;
+  // 3) 选择：推演可能因超时只采到一部分候选，未采到的仍用搜索分参与比较，
+  // 否则会在残缺样本里挑，反而漏掉搜索更高的着法。有随机源时在近似最佳里随机。
+  const candidates = top;
   let bestIndex = candidates[0];
   for (const index of candidates) if (finalValue[index] > finalValue[bestIndex]) bestIndex = index;
   if (rng) {

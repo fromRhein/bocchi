@@ -40,6 +40,7 @@ import {
   endTurn,
   getHighlightCells,
   handleCellClick,
+  normalizeBarrierOwners,
   remainingCounts,
   selectPiece,
   undo,
@@ -937,5 +938,33 @@ describe("R21 阴影与建造提示", () => {
     selectPiece(enemy, "infantry");
     handleCellClick(enemy, { row: 3, col: 2 });
     expect(enemy.buildNotice).toContain("敌方单位");
+  });
+});
+
+describe("R22 屏障中立与机器人思考时间", () => {
+  it("玩家建造的屏障属于中立单位，不会染色也不会连出补给支线", () => {
+    const state = createGame();
+    selectPiece(state, "barrier");
+    handleCellClick(state, { row: 2, col: 2 });
+    const barrier = getCell(state.board, 2, 2).piece;
+    expect(barrier?.type).toBe("barrier");
+    expect(barrier?.owner).toBeNull();
+    expect(
+      computeSupplyLinks(state.board).filter(
+        (link) => link.kind === "feed" && link.to.row === 2 && link.to.col === 2,
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("旧存档里被写上 owner 的屏障也不会连补给线，恢复时归一为中立", () => {
+    const state = createGame();
+    const legacy = put(state.board, 4, 2, "barrier", "red");
+    expect(
+      computeSupplyLinks(state.board).filter(
+        (link) => link.kind === "feed" && link.to.row === 4 && link.to.col === 2,
+      ),
+    ).toHaveLength(0);
+    normalizeBarrierOwners(state);
+    expect(legacy.owner).toBeNull();
   });
 });
