@@ -1,17 +1,32 @@
-# bocchi：波（博）奇（棋）—— 某很有博弈性的游戏
+# bocchi：波（博）奇（棋）—— 某很有博弈性的棋类游戏
 
 
-一个在方格纸上进行的回合制策略类兵器游戏；使用vibe coding电子化。
+一个在方格纸上进行的回合制兵棋策略游戏；使用vibe coding电子化。
 
 **项目贡献者：默默没有闻、Holy Spirit、Kevin.**
 
 **vibe coding实现：默默没有闻**
 
-**早期版本试玩/参与策划：Ada  Mesmer、小青蛙Albert**
+**早期版本试玩/参与策划：Ada  Mesmer、小青蛙Albert、李三光pro_office**
+
+***排名不分先后***
 
 **Deepseek-Harness + Deepseek-V4.1flash、Claude-opus5.5**
 
 ***架构设计/联机策略/规则策略100%人工手搓，AI仅负责算法实现/规则整理***
+
+
+# 声明
+
+**本项目遵循CC-BY协议，无任何盈利行为**
+
+若对本项目引用资源抱有版权疑义，请在Issues中提出，会尽快删除。
+
+**引用资源：**
+
+***音效*** : Minecraft 26.3
+
+***V0.1 Theme*** : Schubert sym.9-mvt.2 Furtwangler
 
 
 # 仓库说明
@@ -65,7 +80,7 @@
 
 让deepseek写了人机写了一坨，只能上claude了
 
-昨晚（今早？）远程操控有点上头，顺道夹带了一点私货（mc音效与schubert-sym.9-mvt.2作为V0.1版本的主题）
+昨晚（今早？）远程操控有点上头，顺道夹带了一点私货（mc音效与富特的舒九）
 
 
 **2026.11.30**
