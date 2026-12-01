@@ -65,6 +65,9 @@ const SFX_VOLUME: Partial<Record<SoundId, number>> = {
 
 /** 默认音效音量 */
 const DEFAULT_SFX_VOLUME = 0.6;
+/** 音符盒采样：落子/建造棋子时用，播放时随机变调 */
+const NOTE_FILE = "noteblock.ogg";
+const NOTE_VOLUME = 0.65;
 /** 环境音音量（源本身很轻，只在背景里若有若无） */
 const AMBIENT_VOLUME = 0.16;
 /** 配乐音量（按需求比音效小） */
@@ -174,6 +177,22 @@ class SoundEngine {
     if (this.fallback !== null) this.playFallback(relative, volume);
   }
 
+  /**
+   * 出棋音效：音符盒，每次随机半音，连续落子不会听腻。
+   * 不走 play() 的 40ms 去重，否则快速连续落子会被吞掉。
+   */
+  playNote(): void {
+    const semitones = Math.floor(Math.random() * 13) - 6;
+    const rate = Math.pow(2, semitones / 12);
+    const relative = "sfx/" + NOTE_FILE;
+    if (this.ctx !== null && this.sfxGain !== null) {
+      if (this.ctx.state !== "running") void this.ctx.resume().catch(() => {});
+      void this.playBuffer(relative, NOTE_VOLUME, rate);
+      return;
+    }
+    if (this.fallback !== null) this.playFallback(relative, NOTE_VOLUME, rate);
+  }
+
   /** 建立 AudioContext 与三条音量母线 */
   private createContext(): void {
     // 老版 Safari 只暴露 webkitAudioContext
@@ -259,6 +278,7 @@ class SoundEngine {
     for (const id of Object.keys(SFX_FILE) as SoundId[]) {
       void this.load("sfx/" + SFX_FILE[id]);
     }
+    void this.load("sfx/" + NOTE_FILE);
   }
 
   /**
@@ -299,15 +319,16 @@ class SoundEngine {
   }
 
   /** 用 WebAudio 播放一次音效 */
-  private async playBuffer(relative: string, volume: number): Promise<void> {
+  private async playBuffer(relative: string, volume: number, rate = 1): Promise<void> {
     const buffer = await this.load(relative);
     const ctx = this.ctx;
     if (buffer === null || ctx === null || this.sfxGain === null) {
-      this.playFallback(relative, volume);
+      this.playFallback(relative, volume, rate);
       return;
     }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = rate;
     const gain = ctx.createGain();
     gain.gain.value = volume;
     source.connect(gain);
@@ -329,9 +350,10 @@ class SoundEngine {
     void ambient.play().catch(() => {});
   }
 
-  private playFallback(relative: string, volume: number): void {
+  private playFallback(relative: string, volume: number, rate = 1): void {
     const sound = new Audio(audioUrl(relative));
     sound.volume = volume;
+    sound.playbackRate = rate;
     void sound.play().catch(() => {});
   }
 }

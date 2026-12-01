@@ -32,9 +32,9 @@
 # 仓库说明
 
 
-**点击查看[游戏规则](/rules.md)**
+**点击查看[游戏规则](https://github.com/fromRhein/bocchi/blob/main/rules.md)**
 
-这个是agent的[工作流程](/agent.md)汇总
+这个是agent的[工作流程](https://github.com/fromRhein/bocchi/blob/main/agent.md)汇总
 
 网页版试玩直接看[Pages](https://fromrhein.github.io/bocchi/)
 

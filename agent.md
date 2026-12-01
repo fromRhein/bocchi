@@ -45,7 +45,7 @@ D:/bocchi
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（五场景：机器人先手 / 人类先手 / 结束再来 / 1 秒节奏 / 本地双人；含虚线位移、规则弹窗、黄点、工兵断言）
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 1 秒节奏 / 本地双人 / 音效与缩放；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染与 WebAudio 采样）
 │  ├─ visual-r10.mjs   R10 视觉取证（火力斜线/毒气阴影/保护底色/大本营外框/黄点）并截图
 │  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
 │  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
@@ -90,8 +90,8 @@ D:/bocchi
 │  │  └─ search.test.ts 搜索合法性 / 时间预算 / 确定性单测
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
-│     ├─ markdown.ts   极简 Markdown → DOM（规则弹窗用，全走 textContent）
-│     └─ render.ts     DOM 渲染（棋盘 + 补给链路 SVG + 候选栏 + 侧栏 + 规则弹窗）
+│     ├─ markdown.ts   极简 Markdown → DOM（标题/列表/引用/粗体/粗斜体/斜体/链接/行内代码，全走 textContent）
+│     └─ render.ts     DOM 渲染（可缩放棋盘 + 补给链路 SVG + 候选栏 + 侧栏 + 规则弹窗）
 ├─ rules.md            规则书（按轮次维护）
 └─ agent.md            本手册
 ```
@@ -239,7 +239,8 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.6 渲染约定
 
-- 棋盘 CSS Grid：行列数由 `state.board` 动态决定，`render()` 把 `--rows` / `--cols` 写到 `.board`；`--cell = min(calc((100dvh - 40px)/var(--rows)), calc((100vw - 360px)/var(--cols)), 68px)`，`html/body { overflow: hidden }`，整盘一屏放下。棋盘行数 5~20（对局前滑块），列数 `max(8, round(rows*1.6))`。
+- 棋盘 CSS Grid：行列数由 `state.board` 动态决定，`render()` 把 `--rows` / `--cols` 写到 `.board`；`--cell = min(calc((100dvh - 40px)/var(--rows)), calc((100vw - 360px)/var(--cols)), 68px) * var(--zoom)`，`html/body { overflow: hidden }`，棋盘行数 5~20（对局前滑块），列数 `max(8, round(rows*1.6))`。
+- 棋盘缩放（R26）：`.board` 外套 `.board-viewport`（`width: calc(100vw - 350px)`、`height: calc(100dvh - 36px)`、`overflow:auto`、`touch-action:none`），棋盘 `margin:auto`。`--zoom` 范围 0.6~2.5；滚轮以指针为锚点、双指以中点为锚点，缩放后按棋盘新矩形比例调整 `scrollLeft/scrollTop` 保持锚点；双指后 350ms 吞掉合成 click。棋盘、补给 SVG、朝向浮层、迷雾与红点都随同一 `--zoom` 缩放。
 - 棋子一律 SVG 矢量（`src/ui/icons.ts`，viewBox `0 0 100 100`）：步兵空心圆、工兵圆 + 铲子、屏障 X、要塞实心方块 + 居中编号、炮兵两条平行线（横竖同一图形，只换坐标）、毒气 V 形箭头按 `DIRECTION_ANGLE` 旋转（`up = 0` 时箭头朝上）、铁路横线 + 中点。棋盘与候选栏共用 `createPieceIcon` / `createPaletteIcon`，不再用字符。
 - 铁路是地形：按上下左右四向是否也有铁路画 `.rail-seg.rail-{up,down,left,right}`；四周都没有铁路时补左右两段横轨，避免只剩一个点看不出是铁路；棋子叠在铁路之上，铁路格本身不设底色。
 - 斜线阴影用两个伪元素分层（R10）：`.cell::before` 画炮兵火力区（45°）、`.cell::after` 画毒气（-45°），都 `inset:0; z-index:0; pointer-events:none`，这样能与 `.shield-*` 底色、`.hint`/`.target` 高亮叠加而不用写组合规则。
@@ -258,9 +259,9 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
   - 大本营步兵 `.piece.base::before`：`isInfantryLike` 且坐标 ∈ `baseInfantryCells(owner)` 时加一圈 `2px solid currentColor` 圆角外框，颜色跟随自身阵营。
   - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵，R20 补状态）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 非刚部署（`deployedArtillery`）+ 未转向（`turnedArtillery`）+ 未因重连补给锁定（`resupplyLockedArtillery`）+ 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「进入下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则」，左侧只有红/蓝圆点（`.turn-dot.red|blue`）。
-- 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
+- 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 粗斜体 / 斜体 / 链接 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
-- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片改为两栏（R25）：左栏是模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染，站内相对链接改写为 GitHub `blob/main`；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片改为两栏（R25）：左栏是模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。迷雾人机模式下再加 `.fog-bot-turn`（R25）：不画红点、朝向浮层、行动菜单和临时高亮，候选栏不渲染 `.disabled`，并用 CSS 抵消 `.bot-turn` 的灰度，做到机器人操作全不可见。
 - 对局前设置（R20，R25 改思考档）：思考时间用三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，只在人机模式显示）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
 - 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行、「时间越长…」提示与战争迷雾开关，保留棋盘大小和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
@@ -357,12 +358,18 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **导入旧档会把历史音效重播（R24）**：存档里的 `events` 可能残留声音事件，载入后 `flushSounds` 会补响；导入成功时清空 `events`、`buildNotice` 与 `lastPlanError`。
 
 - **Markdown 解析器不认链接（R25）**：README 里 `[文字](/rules.md)` 会被原样显示成方括号文本；`src/ui/markdown.ts` 的行内解析必须补链接分支，并统一走 `textContent`。
-- **README 站内链接在 Pages 上会 404（R25）**：README 的 `/rules.md`、`/agent.md` 指向仓库根而不在构建产物里；渲染右栏时把以 `/` 开头的地址改写成 `REPO_URL + "/blob/main" + href`，相对链接改写成 `blob/main/`。
+- **README 站内链接在 Pages 上会 404（R25）**：README 的 `/rules.md`、`/agent.md` 指向仓库根而不在构建产物里；R25 时在渲染右栏把以 `/` 开头的地址改写成 `REPO_URL + "/blob/main" + href`；R26 起 README 直接写完整网页 URL，渲染层只保留这层相对链接兜底。
 - **去掉 disabled 类仍会灰（R25）**：`.app.bot-turn` 自身给所有按钮加了 `grayscale(1); opacity:.55`，只在渲染层不输出 `.disabled` 不够；用 `.app.fog-bot-turn .palette-item, .app.fog-bot-turn .action-button { filter:none; opacity:1 }` 覆盖。
 - **隐藏朝向浮层不会卡住机器人（R25）**：机器人点击由 `executeBotClick` 直接调引擎，不再靠 DOM 找箭头，所以 ghost 下可以整层不渲染；如果以后改成模拟真实点击，就必须保留 DOM 或换执行方式。
 - **`pnpm dev -- --host` 会把 `--` 当参数传下去（R25）**：实际命令变成 `vite -- --host 127.0.0.1 --port 5173`，只监听 localhost，`127.0.0.1` 返回 000；要么直接 `pnpm exec vite --host 127.0.0.1 --port 5173`，要么 ui-check 用 `http://localhost:5173/`。
 - **两栏弹窗不写 min-height:0 会撑破（R25）**：flex/grid 子项默认 `min-height:auto`，README 很长时会把卡片撑高、底部版本号被挤出屏幕；`.match-columns`、`.match-left`、`.match-readme-body` 都要 `min-height:0` 并各自滚动。
 - **只改搜索上限会留下旧钳制（R25）**：`clampThink` 放到 5000 后，`importProgress` 与 `onThinkChange` 若仍写 3000，5 秒档会被悄悄压回 3 秒；所有入口必须一起改。
+- **粗体里的链接会被整段吞掉（R26）**：`**点击查看[游戏规则](url)**` 在切分时先命中 `**…**`，若粗体分支只写 `textContent`，里面的链接就变成纯文本；粗体/粗斜体分支必须把内部字符串再递归交给行内解析器。
+- **CRLF 文件的多行 ops_edit_file 会找不到锚点（R26）**：`src/main.ts`、`src/ui/render.ts`、`scripts/ui-check.mjs` 用 CRLF，带换行的 `oldText` 实测报 `EDIT_CONFLICT oldText was not found`；改用单行锚点、newText 显式写 `\r\n`，或直接用字面替换工具。
+- **旧 dev server 会继续发旧模块（R26）**：改完 Markdown 解析后页面仍渲染出旧的纯文本链接，单独 probe 才确认是 Vite 进程没换模块；重启 dev server 后再跑 ui-check，不能只看 HMR 表面成功。
+- **缩放后不调滚动位置会跑偏（R26）**：只在 `wheel` 里改 `--zoom`，指针下的格子会因棋盘居中/滚动变化而漂走；先取旧棋盘矩形算锚点比例，rAF 后再按新矩形与缩放比例改 `scrollLeft/scrollTop`。
+- **音符盒不能走同 Id 冷却（R26）**：连续落子若仍走 `play()` 的 40ms 去重，第二次点击会被吞掉；`playNote()` 必须绕过去重，用随机半音的 `playbackRate` 直接起新的 BufferSource。
+- **按钮音要按阶段收口（R26）**：全局 click 只保留在 `match.phase === "draw"`，同时 `flushSounds` 必须忽略规则层的 `click` 事件，否则「开始界面有音、对局内仍有咔哒」会同时出现。
 
 ### 3.9 部署与公网访问
 
@@ -388,15 +395,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.10 音频系统（R4）
 
-- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（18 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
-- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 18 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却（R24：按钮音与动作音同帧命中时只响一次）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
+- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（19 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
+- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `playNote()` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 19 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却（R24：按钮音与动作音同帧命中时只响一次）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。`playNote()` 专供出棋音：每次随机 ±6 半音设置 `playbackRate = 2^(n/12)`，不走同 Id 冷却，连续落子不会吞音。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
-- **全局按钮音（R24）**：文档级冒泡 `click` 命中 `button, [data-ui-sound]` 就播 `click`，`change` 命中 `range/checkbox/file` 也播一次（滑块只在松手时响）；规则弹窗的遮罩带 `data-ui-sound`，点空白关闭同样有声。设置类按钮因此不必逐个接 `emit`，棋盘动作仍由规则层负责。
-- **映射（18 种）**：click 选棋子/点格/任意按钮与设置项、place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气、rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
+- **全局按钮音（R24 / R26 收口）**：文档级冒泡 `click` 命中 `button, [data-ui-sound]` 就播 `click`，`change` 命中 `range/checkbox/file` 也播一次（滑块只在松手时响）；R26 起只在 `match.phase === "draw"` 生效，对局内按钮与棋盘点击不再发按钮音，棋盘动作仍由规则层负责。`flushSounds` 遇到规则层 `click` 事件同样跳过。
+- **映射（18 种事件）**：click 只在开始界面的按钮/设置项，对局内规则层 `click` 忽略；place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气这四种改走音符盒随机音高；rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
 - **长音轨流式播放（R9）**：`theme.ogg`（8.7MB / 1000 秒）与 `open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `musicGain` / `ambientGain`，元素 `loop = true`、`preload = "auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
@@ -457,10 +464,20 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 - **思考档位**：`clampThink` 上限放宽到 5000，UI 三档改成 1000 / 3000 / 5000；`importProgress` 与 `onThinkChange` 同步钳制 1000~5000，Worker 超时仍为 `thinkMs + 1500`。搜索本身仍按传入预算自适应，档位只改变预算上限。
 - **机器人操作隐身**：`fogActive = match.fog && match.mode === "bot"`，机器人回合 `ghost = fogActive && match.locked`。ghost 下不画临时高亮、火力 / 毒气预览、黄点、铁路 / 拆除标记、朝向浮层、行动菜单和拆除面板；候选栏不加 `active` / `disabled`，回合按钮不改成铁路文案；`.app` 加 `.fog-bot-turn` 覆盖 `.bot-turn` 的 `grayscale/opacity`，按钮外观保持正常。机器人仍由 `executeBotClick` 直接调引擎，不依赖被隐藏的 DOM；音效由 `events` 照常播放。
-- **开始弹窗双栏**：draw 卡片加 `.draw` / `.match-columns`，左栏保留模式、标题、思考档、棋盘、迷雾、载入、开始；右栏 `.match-readme` 用 `README.md?raw` 渲染，站内链接改写为 GitHub `blob/main`。底部 `.match-footer` 左侧是「查看项目仓库→」+ 内联 GitHub SVG，右侧是「V0.1 测试版」；窄屏改为上下堆叠、各自滚动。
+- **开始弹窗双栏**：draw 卡片加 `.draw` / `.match-columns`，左栏保留模式、标题、思考档、棋盘、迷雾、载入、开始；右栏 `.match-readme` 用 `README.md?raw` 渲染，站内链接改写为 GitHub `blob/main`（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）。底部 `.match-footer` 左侧是「查看项目仓库→」+ 内联 GitHub SVG，右侧是「V0.1 测试版」；窄屏改为上下堆叠、各自滚动。
 - **Markdown**：`src/ui/markdown.ts` 的行内解析新增 `[文字](链接)` 分支，`a` 元素统一 `target="_blank"` / `rel="noreferrer"`，其余文本仍走 `textContent`。
 - **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 通过；`pnpm build` 产出 `botWorker-DaXhX0HH.js` 38.05kB、`index-Bft1u71X.css` 11.96kB、`index-CrBs6WNT.js` 87.04kB；本地 `ui-check` exit 0、pageErrors []，覆盖三档、双栏 README、仓库链接、版本号、ghost 下朝向箭头 / 灰态隐藏，以及原有的迷雾、铁路、导入导出与延迟场景。
 - **涉及文件**：`src/ai/search.ts`、`src/ai/search.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/ui/markdown.ts`、`src/style.css`、`scripts/ui-check.mjs`、`agent.md`。
+
+### 3.19 R26：按钮音收口、音符盒、Markdown 三星号与棋盘缩放
+
+- **按钮音只留开始界面**：`match.phase === "draw"` 时文档级 `click` / `change` 才播 `click`，对局内直接返回；`flushSounds` 遇到规则层 `click` 事件也跳过，避免「按钮音静了、棋盘点击还在响」。
+- **落子改音符盒**：新增 `public/audio/sfx/noteblock.ogg`（Minecraft 音符盒 harp 采样，`audio/minecraft` 素材不入库）；`SoundEngine.playNote()` 每次随机 ±6 半音（`playbackRate = 2^(n/12)`），不走 `play()` 的 40ms 同 Id 去重；`place` / `fortress` / `artillery` / `poison` 四种事件由 `flushSounds` 改调 `playNote()`。
+- **Markdown 三星号**：`src/ui/markdown.ts` 的行内切分改为最长优先（`***…***` → `**…**` → 行内代码 → 链接 → `*…*`），`***` 输出 `strong > em`，`*` 输出 `em`；粗体/粗斜体内层递归解析，修复 README 的 `**点击查看[游戏规则](…)**` 被整段吞成纯文本。
+- **README 链接**：只改 `README.md` 的两条站内链接为 `https://github.com/fromRhein/bocchi/blob/main/rules.md` 与 `…/agent.md`；两条链接已在 README 中直接写成完整网页 URL；`renderReadmeColumn` 的相对链接兜底改写保留，对绝对 URL 无副作用。
+- **棋盘缩放**：`.board` 外套 `.board-viewport`，`--zoom` 默认 1、范围 0.6~2.5；滚轮以指针、双指以中点为锚点，缩放后按棋盘新矩形比例调整 `scrollLeft/scrollTop`；双指结束 350ms 内吞掉合成 click。棋盘、补给 SVG、朝向浮层、迷雾与红点随同一变量缩放。
+- **验证**：`pnpm test` 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2），`tsc` 通过；`pnpm build` 产出 `botWorker-DaXhX0HH.js` 38.05kB、`index-zFKe4zNC.css` 12.17kB、`index-DaLecPOk.js` 89.36kB；本地 `ui-check` exit 0、pageErrors []，断言 README 三星号 5、规则/工作流链接各 1、迷雾文案「战争迷雾」、开始界面按钮音 1、对局内 click 0、三次落子 rates 1.4142/0.9439/1.2599、滚轮 1→1.62、双指 1.62→2.5。
+- **涉及文件**：`README.md`、`src/audio/engine.ts`、`src/main.ts`、`src/ui/markdown.ts`、`src/ui/render.ts`、`src/style.css`、`scripts/ui-check.mjs`、`public/audio/sfx/noteblock.ogg`、`agent.md`。
 
 ### 3.11 版本记录
 
@@ -494,3 +511,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R23 | 正常毒气蔓延补 `gas` 音效：每回合最多一次，与重叠/撞墙提示共用事件；与 R24 一并验证 |
 | R24 | 全量操作音效：文档级按钮/滑块/复选框/文件选择播放 `click`，引擎同 Id 40ms 去重；补齐悔棋失败、空点、取消、拦截、瞄准/转向、非法铁路等静默分支；导入清事件、旧档屏障连悔棋快照归一、全盘炮兵补给同步；109 个单测、构建、本地 ui-check 通过 |
 | R25 | 思考档改 1/3/5 秒；迷雾人机机器人回合进入 ghost：朝向浮层、菜单、临时高亮、红点、候选栏灰态全部隐身，按钮不加灰度，音效照常；开始弹窗改双栏，左设置右 README，底栏仓库链接 + GitHub logo + 版本号「V0.1 测试版」，Markdown 支持链接；109 个单测、构建、本地 ui-check 通过 |
+| R26 | 按钮音只保留开始交互界面，对局内规则层 `click` 静默；落子/建造改音符盒并随机 ±6 半音；Markdown 支持 `***` 粗斜体与 `*` 斜体；README 两条站内链接改为完整网页 URL；棋盘支持滚轮与双指缩放（0.6~2.5）；109 个单测、构建、本地 ui-check 通过 |

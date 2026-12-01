@@ -6,17 +6,25 @@
  * 所有文本都通过 textContent / createTextNode 写入，天然免疫 HTML 注入。
  */
 
-/** 解析行内标记：**粗体** 与 `行内代码` */
+/** 解析行内标记：***粗斜体***、**粗体** 与 `行内代码` */
 function renderInline(text: string): DocumentFragment {
   const fragment = document.createDocumentFragment();
   // 用捕获组切开，奇数位置就是命中的标记片段
   // 链接也走同一轮切分；URL 加 target/rel，避免把整页导航走
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g);
+  const parts = text.split(/(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g);
   for (const part of parts) {
     if (part === "") continue;
+    if (part.startsWith("***") && part.endsWith("***")) {
+      const strong = document.createElement("strong");
+      const em = document.createElement("em");
+      em.append(renderInline(part.slice(3, -3)));
+      strong.append(em);
+      fragment.append(strong);
+      continue;
+    }
     if (part.startsWith("**") && part.endsWith("**")) {
       const strong = document.createElement("strong");
-      strong.textContent = part.slice(2, -2);
+      strong.append(renderInline(part.slice(2, -2)));
       fragment.append(strong);
       continue;
     }

@@ -312,11 +312,124 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   root.innerHTML = "";
   const wrapper = element("div", "app");
   const layout = element("div", "layout");
+  const viewport = element("div", "board-viewport");
   const boardEl = element("div", "board");
   const side = element("aside", "side");
-  layout.append(boardEl, side);
+  viewport.append(boardEl);
+  layout.append(viewport, side);
   wrapper.append(layout);
   root.append(wrapper);
+
+  // 棋盘缩放：滚轮/双指以指针为锚点，缩放后保持锚点下的格子不动
+  const MIN_ZOOM = 0.6;
+  const MAX_ZOOM = 2.5;
+  let zoom = 1;
+  let pinchStartDistance = 0;
+  let pinchStartZoom = 1;
+  let pinching = false;
+  let suppressClick = false;
+  let suppressClickTimer = 0;
+  const touchPoints = new Map<number, { x: number; y: number }>();
+
+  /** 把缩放值夹在允许范围内 */
+  const clampZoom = (value: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+
+  /** 更新 --zoom，并调整滚动位置让锚点下的棋盘位置不动 */
+  function applyZoom(next: number, clientX?: number, clientY?: number): void {
+    const target = clampZoom(next);
+    if (Math.abs(target - zoom) < 0.001) return;
+    const oldZoom = zoom;
+    const boardRect = boardEl.getBoundingClientRect();
+    const viewportRect = viewport.getBoundingClientRect();
+    // 指针不在棋盘上（例如滚轮停在留白处）时，以视口中心为锚点
+    const anchorX =
+      clientX !== undefined && clientX >= boardRect.left && clientX <= boardRect.right
+        ? clientX
+        : viewportRect.left + viewportRect.width / 2;
+    const anchorY =
+      clientY !== undefined && clientY >= boardRect.top && clientY <= boardRect.bottom
+        ? clientY
+        : viewportRect.top + viewportRect.height / 2;
+    const relativeX = anchorX - boardRect.left;
+    const relativeY = anchorY - boardRect.top;
+    zoom = target;
+    boardEl.style.setProperty("--zoom", target.toFixed(3));
+    boardEl.dataset.zoom = target.toFixed(2);
+    // 等浏览器完成缩放后的布局，再补滚动，锚点才不会跳
+    requestAnimationFrame(() => {
+      const nextRect = boardEl.getBoundingClientRect();
+      const scale = target / oldZoom;
+      viewport.scrollLeft += nextRect.left + relativeX * scale - anchorX;
+      viewport.scrollTop += nextRect.top + relativeY * scale - anchorY;
+    });
+  }
+
+  boardEl.dataset.zoom = "1";
+  viewport.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      // deltaMode 为 1 时单位是「行」，按像素换算
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+      applyZoom(zoom * Math.exp(-delta * 0.0015), event.clientX, event.clientY);
+    },
+    { passive: false },
+  );
+
+  /** 两指的距离和中点，用于捏合缩放 */
+  function pinchInfo(): { distance: number; centerX: number; centerY: number } {
+    const points = [...touchPoints.values()];
+    if (points.length < 2) return { distance: 0, centerX: 0, centerY: 0 };
+    const a = points[0]!;
+    const b = points[1]!;
+    return {
+      distance: Math.hypot(a.x - b.x, a.y - b.y),
+      centerX: (a.x + b.x) / 2,
+      centerY: (a.y + b.y) / 2,
+    };
+  }
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchPoints.size === 2) {
+      pinching = true;
+      suppressClick = true;
+      const info = pinchInfo();
+      pinchStartDistance = Math.max(1, info.distance);
+      pinchStartZoom = zoom;
+    }
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!touchPoints.has(event.pointerId)) return;
+    touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!pinching || touchPoints.size !== 2) return;
+    const info = pinchInfo();
+    applyZoom(pinchStartZoom * (info.distance / pinchStartDistance), info.centerX, info.centerY);
+  });
+
+  /** 手指抬起：结束捏合，并短暂吞掉浏览器补发的 click */
+  const endPointer = (event: PointerEvent): void => {
+    if (!touchPoints.delete(event.pointerId)) return;
+    if (touchPoints.size < 2) pinching = false;
+    if (!suppressClick) return;
+    window.clearTimeout(suppressClickTimer);
+    suppressClickTimer = window.setTimeout(() => {
+      suppressClick = false;
+    }, 350);
+  };
+  window.addEventListener("pointerup", endPointer);
+  window.addEventListener("pointercancel", endPointer);
+  viewport.addEventListener(
+    "click",
+    (event) => {
+      if (!suppressClick) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
 
   /** 渲染一个格子 */
   function renderCell(
@@ -614,7 +727,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return svg;
   }
 
-  /** 开始弹窗右栏：只读渲染 README，站内相对链接改指 GitHub */
+  /** 开始弹窗右栏：只读渲染 README（README 已写完整网页链接） */
   function renderReadmeColumn(): HTMLElement {
     const box = element("div", "match-readme");
     box.append(element("div", "match-readme-title", "README.md"));
@@ -718,7 +831,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fogInput.checked = match.fog;
         fogInput.dataset.fog = "toggle";
         fogInput.addEventListener("change", () => handlers.onFogChange(fogInput.checked));
-        fogLabel.append(fogInput, element("span", "", "战争迷雾（看不到补给外的敌情）"));
+        fogLabel.append(fogInput, element("span", "", "战争迷雾"));
         fogRow.append(fogLabel);
         left.append(fogRow);
       }

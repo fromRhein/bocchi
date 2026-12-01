@@ -76,10 +76,21 @@ let prefetchSeq = 0;
 let prefetchTimer = 0;
 let planRequestSeq = 0;
 
+/** 落子/建造棋子改用音符盒，音高每次随机；其余动作保留自己的音效 */
+const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["place", "fortress", "artillery", "poison"]);
+
 /** 把队列里的音效事件播放掉 */
 function flushSounds(): void {
   const events = state.events.splice(0, state.events.length);
-  for (const event of events) audio.play(event as SoundId);
+  for (const event of events) {
+    // 对局内不再播通用按钮咔哒；按钮音只在开始交互界面保留
+    if (event === "click") continue;
+    if (NOTE_EVENTS.has(event)) {
+      audio.playNote();
+      continue;
+    }
+    audio.play(event);
+  }
 }
 
 /** 每次改动后重绘 */
@@ -111,11 +122,12 @@ function unlockAudio(): void {
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
 /**
- * 所有按钮都补一个点击音。
+ * 开始交互界面（抽签/设置）的按钮补一个点击音。
  * 游戏动作自己也会发事件音；同一种音效在音频引擎里 40ms 内只响一次，不会双响。
- * 设置类按钮（模式、思考时间、载入、开始、再来一局、规则等）就靠这里出声。
+ * 对局内的按钮不再走这里；落子音由规则层事件单独处理。
  */
 document.addEventListener("click", (event) => {
+  if (match.phase !== "draw") return;
   const target = event.target;
   if (!(target instanceof Element)) return;
   if (!target.closest("button, [data-ui-sound]")) return;
@@ -124,6 +136,7 @@ document.addEventListener("click", (event) => {
 
 /** 滑块、复选框、载入文件这类不是点击触发的控件也在操作完成时响一声 */
 document.addEventListener("change", (event) => {
+  if (match.phase !== "draw") return;
   const target = event.target;
   if (!(target instanceof HTMLInputElement)) return;
   if (target.type === "range" || target.type === "checkbox" || target.type === "file") {

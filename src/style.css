@@ -39,18 +39,31 @@ body {
 }
 
 /* ---------- 棋盘 ---------- */
+.board-viewport {
+  width: calc(100vw - 350px);
+  height: calc(100dvh - 36px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: none;
+  display: flex;
+  touch-action: none;
+  scrollbar-width: thin;
+}
+
 .board {
   /* 行列数由 render.ts 按所选棋盘大小写到内联变量上 */
   --rows: 10;
+  --zoom: 1;
   --cols: 16;
   /* 格子尺寸同时受视口高、宽和行列数限制，棋盘再大也不用滚动 */
-  --cell: min(calc((100dvh - 40px) / var(--rows)), calc((100vw - 360px) / var(--cols)), 68px);
+  --cell: calc(min(calc((100dvh - 40px) / var(--rows)), calc((100vw - 360px) / var(--cols)), 68px) * var(--zoom));
   position: relative;
   display: grid;
   grid-template-columns: repeat(var(--cols), var(--cell));
   grid-auto-rows: var(--cell);
   border: 2px solid #6d6250;
   background: var(--board-bg);
+  margin: auto;
   flex: none;
 }
 

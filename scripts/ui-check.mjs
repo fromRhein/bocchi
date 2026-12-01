@@ -22,6 +22,31 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on("pageerror", (error) => pageErrors.push(String(error)));
+// 记录 WebAudio 每次起播的时长与播放速率，用来验证音符盒音高随机、按钮音只在开始界面
+await page.addInitScript(() => {
+  window.__audioLog = [];
+  const push = (duration, rate) => {
+    window.__audioLog.push({ duration: Number(duration) || 0, rate: Number(rate) || 1 });
+  };
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (...args) {
+    try {
+      push(this.buffer?.duration ?? 0, this.playbackRate?.value ?? 1);
+    } catch {
+      // 记录失败不影响播放
+    }
+    return start.apply(this, args);
+  };
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    try {
+      push(this.duration, this.playbackRate);
+    } catch {
+      // 记录失败不影响播放
+    }
+    return play.apply(this, args);
+  };
+});
 
 async function cellAt(row, col) {
   const cols = await page.evaluate(() => window.__bocchi.getState().board[0].length);
@@ -56,6 +81,9 @@ try {
     const text = document.querySelector(".match-readme-body")?.textContent ?? "";
     return { hasRepo: text.includes("仓库说明"), hasLog: text.includes("更新日志") };
   }));
+  log("README 三星号数量", await page.locator(".match-readme-body strong em").count());
+  log("README 规则链接", await page.locator('.match-readme-body a[href="https://github.com/fromRhein/bocchi/blob/main/rules.md"]').count());
+  log("README 工作流链接", await page.locator('.match-readme-body a[href="https://github.com/fromRhein/bocchi/blob/main/agent.md"]').count());
   log("仓库链接", await page.locator(".repo-link").getAttribute("href"));
   log("仓库链接文字", await page.locator(".repo-link-text").textContent());
   log("GitHub 标志", await page.locator(".repo-link .github-logo").count());
@@ -73,6 +101,7 @@ try {
   log("拖到 8 行后的 match", await page.evaluate(() => window.__bocchi.getMatch().boardRows));
   log("战争迷雾开关", await page.locator('[data-fog="toggle"]').count());
   log("载入进度按钮", await page.locator('[data-action="import"]').count());
+  log("迷雾开关文案", await page.locator(".fog-toggle span").textContent());
   // R21：人机模式开启阴影，机器人先手时验证提示与敌方补给线被藏起来
   await page.check('[data-fog="toggle"]');
   log("开启战争迷雾", await page.evaluate(() => window.__bocchi.getMatch().fog));
@@ -296,6 +325,100 @@ try {
   log("延迟至少 0.45 秒", Date.now() - startedAt >= 450);
 
   await page.screenshot({ path: "ui-check.png" });
+
+  // ---------- 场景 E：R26 音符盒、README 渲染、棋盘缩放 ----------
+  await page.goto(base, { waitUntil: "load" });
+  await page.waitForSelector('[data-mode="local"]');
+  await page.evaluate(() => {
+    window.__audioLog.length = 0;
+  });
+  await page.click('[data-mode="local"]');
+  await page.waitForTimeout(80);
+  const drawClickCount = await page.evaluate(
+    () => window.__audioLog.filter((item) => Math.abs(item.duration - 0.279646) < 0.02).length,
+  );
+  log("开始界面按钮音", drawClickCount);
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await page.waitForTimeout(120);
+  await page.evaluate(() => {
+    window.__audioLog.length = 0;
+  });
+
+  const noteRates = [];
+  const readNotes = async () => {
+    const result = await page.evaluate(() => {
+      const notes = window.__audioLog.filter((item) => item.duration > 0.5);
+      const clicks = window.__audioLog.filter((item) => Math.abs(item.duration - 0.279646) < 0.02);
+      return { rates: notes.map((item) => item.rate), clickSounds: clicks.length };
+    });
+    noteRates.push(...result.rates);
+    return result;
+  };
+
+  await page.locator(".palette-item").first().click();
+  await (await cellAt(2, 2)).click();
+  await page.waitForTimeout(120);
+  const firstNote = await readNotes();
+  log("对局内第一次落子音", firstNote);
+  await page.locator(".end-turn").click();
+  await page.waitForTimeout(80);
+  await page.evaluate(() => {
+    window.__audioLog.length = 0;
+  });
+
+  await page.locator(".palette-item").first().click();
+  await (await cellAt(9, 15)).click();
+  await page.waitForTimeout(120);
+  const secondNote = await readNotes();
+  log("对局内第二次落子音", secondNote);
+  await page.locator(".end-turn").click();
+  await page.waitForTimeout(80);
+  await page.evaluate(() => {
+    window.__audioLog.length = 0;
+  });
+
+  await page.locator(".palette-item").first().click();
+  await (await cellAt(3, 2)).click();
+  await page.waitForTimeout(120);
+  const thirdNote = await readNotes();
+  log("对局内第三次落子音", thirdNote);
+  log("落子音高随机", new Set(noteRates.map((rate) => rate.toFixed(3))).size >= 2);
+  log(
+    "对局内没有按钮咔哒",
+    firstNote.clickSounds + secondNote.clickSounds + thirdNote.clickSounds === 0,
+  );
+
+  const zoomBefore = await page.evaluate(() => Number(document.querySelector(".board")?.dataset.zoom ?? 0));
+  const viewportBox = await page.locator(".board-viewport").boundingBox();
+  if (viewportBox !== null) {
+    await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + viewportBox.height / 2);
+    await page.mouse.wheel(0, -320);
+    await page.waitForTimeout(180);
+  }
+  const zoomWheel = await page.evaluate(() => Number(document.querySelector(".board")?.dataset.zoom ?? 0));
+  log("滚轮放大棋盘", { before: zoomBefore, after: zoomWheel, bigger: zoomWheel > zoomBefore });
+
+  const pinchBefore = await page.evaluate(() => {
+    const board = document.querySelector(".board");
+    const viewport = document.querySelector(".board-viewport");
+    if (board === null || viewport === null) return 0;
+    const before = Number(board.dataset.zoom);
+    const fire = (target, type, id, x, y) => {
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerType: "touch", pointerId: id, clientX: x, clientY: y }),
+      );
+    };
+    fire(viewport, "pointerdown", 11, 300, 300);
+    fire(viewport, "pointerdown", 12, 400, 300);
+    fire(window, "pointermove", 12, 520, 300);
+    fire(window, "pointerup", 12, 520, 300);
+    fire(window, "pointerup", 11, 520, 300);
+    return before;
+  });
+  await page.waitForTimeout(150);
+  const zoomPinch = await page.evaluate(() => Number(document.querySelector(".board")?.dataset.zoom ?? 0));
+  log("双指放大棋盘", { before: pinchBefore, after: zoomPinch, bigger: zoomPinch > pinchBefore });
 } catch (error) {
   log("failed", String(error));
   try {
