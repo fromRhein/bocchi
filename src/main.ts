@@ -76,15 +76,13 @@ let prefetchSeq = 0;
 let prefetchTimer = 0;
 let planRequestSeq = 0;
 
-/** 落子/建造棋子改用音符盒，音高每次随机；其余动作保留自己的音效 */
-const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["place", "fortress", "artillery", "poison"]);
+/** 进入对局后，按钮/棋盘点击与落子统一用音符盒，音高每次随机；其余动作保留自己的音效 */
+const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["click", "place", "fortress", "artillery", "poison"]);
 
 /** 把队列里的音效事件播放掉 */
 function flushSounds(): void {
   const events = state.events.splice(0, state.events.length);
   for (const event of events) {
-    // 对局内不再播通用按钮咔哒；按钮音只在开始交互界面保留
-    if (event === "click") continue;
     if (NOTE_EVENTS.has(event)) {
       audio.playNote();
       continue;
@@ -122,16 +120,21 @@ function unlockAudio(): void {
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
 /**
- * 开始交互界面（抽签/设置）的按钮补一个点击音。
- * 游戏动作自己也会发事件音；同一种音效在音频引擎里 40ms 内只响一次，不会双响。
- * 对局内的按钮不再走这里；落子音由规则层事件单独处理。
+ * 开始交互界面的按钮用普通咔哒；进入对局后，按钮与棋盘点击也改用音符盒。
+ * 若规则层已经为这一下产生了音符事件，就不再补一次，避免同一次点击双响。
+ * 机器人回合（locked）的无效点击不发声。
  */
 document.addEventListener("click", (event) => {
-  if (match.phase !== "draw") return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (!target.closest("button, [data-ui-sound]")) return;
-  audio.play("click");
+  if (match.phase === "draw") {
+    if (target.closest("button, [data-ui-sound]")) audio.play("click");
+    return;
+  }
+  if (match.locked) return;
+  if (!target.closest("button, .board")) return;
+  if (state.events.some((id) => NOTE_EVENTS.has(id))) return;
+  audio.playNote();
 });
 
 /** 滑块、复选框、载入文件这类不是点击触发的控件也在操作完成时响一声 */

@@ -402,8 +402,8 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
-- **全局按钮音（R24 / R26 收口）**：文档级冒泡 `click` 命中 `button, [data-ui-sound]` 就播 `click`，`change` 命中 `range/checkbox/file` 也播一次（滑块只在松手时响）；R26 起只在 `match.phase === "draw"` 生效，对局内按钮与棋盘点击不再发按钮音，棋盘动作仍由规则层负责。`flushSounds` 遇到规则层 `click` 事件同样跳过。
-- **映射（18 种事件）**：click 只在开始界面的按钮/设置项，对局内规则层 `click` 忽略；place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气这四种改走音符盒随机音高；rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
+- **全局按钮音与对局点击（R24 / R26 / R27）**：开始交互界面（`match.phase === "draw"`）的 `click` / `change` 仍播普通 `click`；进入对局后文档级 `click` 对 `button, .board` 补 `playNote()`，若同一次点击已由规则层产生音符事件（`click/place/fortress/artillery/poison`）就跳过，避免双响；机器人回合 `match.locked` 不发声。
+- **映射（18 种事件）**：click 在开始界面是普通咔哒，对局内按钮与棋盘点击也走音符盒；place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气这四种同样走音符盒随机音高；rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
 - **长音轨流式播放（R9）**：`theme.ogg`（8.7MB / 1000 秒）与 `open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `musicGain` / `ambientGain`，元素 `loop = true`、`preload = "auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
@@ -479,6 +479,12 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：`pnpm test` 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2），`tsc` 通过；`pnpm build` 产出 `botWorker-DaXhX0HH.js` 38.05kB、`index-zFKe4zNC.css` 12.17kB、`index-DaLecPOk.js` 89.36kB；本地 `ui-check` exit 0、pageErrors []，断言 README 三星号 5、规则/工作流链接各 1、迷雾文案「战争迷雾」、开始界面按钮音 1、对局内 click 0、三次落子 rates 1.4142/0.9439/1.2599、滚轮 1→1.62、双指 1.62→2.5。
 - **涉及文件**：`README.md`、`src/audio/engine.ts`、`src/main.ts`、`src/ui/markdown.ts`、`src/ui/render.ts`、`src/style.css`、`scripts/ui-check.mjs`、`public/audio/sfx/noteblock.ogg`、`agent.md`。
 
+### 3.20 R27：对局内按钮与棋盘点击改音符盒
+
+- **音效分发**：`NOTE_EVENTS` 加入 `click`（现为 `click/place/fortress/artillery/poison`），`flushSounds` 不再跳过规则层 `click`，统一 `audio.playNote()`；开始界面仍播普通 `click`。
+- **补音避免双响**：文档级 `click` 在对局内仅对 `button, .board` 补 `playNote()`；若 `state.events` 中已有任一音符事件则跳过，保证按钮/棋盘点击都有声且每次只响一次。机器人回合 `match.locked` 不发声。
+- **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 与 `pnpm build` 通过（`botWorker-DaXhX0HH.js` 38.05kB、`index-zFKe4zNC.css` 12.17kB、`index-DmolDeSk.js` 89.74kB）。按用户要求未跑本地服务器与 `ui-check`，验证后直接提交。
+- **涉及文件**：`src/main.ts`、`agent.md`。
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -512,3 +518,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R24 | 全量操作音效：文档级按钮/滑块/复选框/文件选择播放 `click`，引擎同 Id 40ms 去重；补齐悔棋失败、空点、取消、拦截、瞄准/转向、非法铁路等静默分支；导入清事件、旧档屏障连悔棋快照归一、全盘炮兵补给同步；109 个单测、构建、本地 ui-check 通过 |
 | R25 | 思考档改 1/3/5 秒；迷雾人机机器人回合进入 ghost：朝向浮层、菜单、临时高亮、红点、候选栏灰态全部隐身，按钮不加灰度，音效照常；开始弹窗改双栏，左设置右 README，底栏仓库链接 + GitHub logo + 版本号「V0.1 测试版」，Markdown 支持链接；109 个单测、构建、本地 ui-check 通过 |
 | R26 | 按钮音只保留开始交互界面，对局内规则层 `click` 静默；落子/建造改音符盒并随机 ±6 半音；Markdown 支持 `***` 粗斜体与 `*` 斜体；README 两条站内链接改为完整网页 URL；棋盘支持滚轮与双指缩放（0.6~2.5）；109 个单测、构建、本地 ui-check 通过 |
+| R27 | 对局内按钮与棋盘点击改音符盒（随机音高），开始界面保留普通 click；规则层 click 与文档级补音二选一，避免同一次点击双响；109 个单测、构建通过，按用户要求直接推送 |
