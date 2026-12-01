@@ -524,7 +524,7 @@ async function importProgress(file: File): Promise<void> {
       locked: state.winner !== null,
       botThinking: false,
       cursor: null,
-      thinkMs: Math.max(1000, Math.min(3000, Math.round(parsed.thinkMs ?? 1000))),
+      thinkMs: Math.max(1000, Math.min(5000, Math.round(parsed.thinkMs ?? 1000))),
       boardRows: state.board.length,
       // 旧存档可能带着本地模式 + 迷雾，载入时按本地无阴影处理
       fog: mode === "bot" && Boolean(parsed.fog),
@@ -613,7 +613,7 @@ view = mountGame(app, {
   },
   onThinkChange(ms) {
     if (match.phase !== "draw") return;
-    match.thinkMs = Math.max(1000, Math.min(3000, Math.round(ms)));
+    match.thinkMs = Math.max(1000, Math.min(5000, Math.round(ms)));
   },
   onBoardRowsChange(rows) {
     if (match.phase !== "draw") return;

@@ -77,9 +77,9 @@ describe("搜索深度", () => {
     expect(JSON.stringify(search)).toBe(JSON.stringify(greedy));
   });
 
-  it("思考时间 1/2/3 秒都能给出合法整回合计划，并且不超过时间预算", () => {
+  it("思考时间 1/3/5 秒都能给出合法整回合计划，并且不超过时间预算", () => {
     const state = createGame();
-    for (const thinkMs of [1000, 2000, 3000]) {
+    for (const thinkMs of [1000, 3000, 5000]) {
       const plan = chooseBotTurnPlan(state, new Set(), thinkMs, Math.random);
       expect(plan.length).toBeGreaterThan(0);
       let next = state;

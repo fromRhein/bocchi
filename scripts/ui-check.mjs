@@ -44,10 +44,23 @@ try {
   log("开始按钮文案", await page.locator('[data-action="draw"]').textContent());
   log("抽签前棋盘格数", await page.locator(".cell").count());
   log("思考时间档位", await page.locator(".seg-button").count());
+  log("思考档文案", await page.locator(".seg-button").allTextContents());
   log("默认思考时间", await page.evaluate(() => window.__bocchi.getMatch().thinkMs));
-  await page.click('[data-think="3000"]');
-  log("切到 3 秒", await page.evaluate(() => window.__bocchi.getMatch().thinkMs));
+  await page.click('[data-think="5000"]');
+  log("切到 5 秒", await page.evaluate(() => window.__bocchi.getMatch().thinkMs));
   await page.click('[data-think="1000"]');
+  log("两栏弹窗", await page.locator(".match-card.draw .match-columns").count());
+  log("左栏设置项", await page.locator(".match-left .config-row").count());
+  log("README 标题", await page.locator(".match-readme-title").textContent());
+  log("README 内容", await page.evaluate(() => {
+    const text = document.querySelector(".match-readme-body")?.textContent ?? "";
+    return { hasRepo: text.includes("仓库说明"), hasLog: text.includes("更新日志") };
+  }));
+  log("仓库链接", await page.locator(".repo-link").getAttribute("href"));
+  log("仓库链接文字", await page.locator(".repo-link-text").textContent());
+  log("GitHub 标志", await page.locator(".repo-link .github-logo").count());
+  log("版本号", await page.locator(".version-label").textContent());
+  await page.screenshot({ path: ".tmp/match-columns.png" });
 
   const boardSlider = page.locator(".config-slider");
   log("棋盘滑块范围", await boardSlider.evaluate((el) => ({ min: el.min, max: el.max, value: el.value })));
@@ -99,6 +112,44 @@ try {
   log("阴影下右栏提示数", await page.locator(".message").count());
   log("阴影下敌方补给线数", await page.locator(".supply-line.red").count());
   log("阴影下我方补给线数", await page.locator(".supply-line.blue").count());
+
+  // R25：阴影 + 机器人回合时，朝向浮层和按钮灰态也不能出现
+  const ghostProbe = await page.evaluate(() => {
+    const match = window.__bocchi.getMatch();
+    const state = window.__bocchi.getState();
+    match.locked = true;
+    state.turnUsed = true;
+    state.placingAt = { row: 5, col: 5 };
+    state.placingType = "artillery";
+    window.__bocchi.redraw();
+    const item = document.querySelector(".palette-item");
+    return {
+      ghostClass: document.querySelector(".app")?.classList.contains("fog-bot-turn") ?? false,
+      orient: document.querySelectorAll(".orient-layer").length,
+      disabled: document.querySelectorAll(".palette-item.disabled").length,
+      filter: item ? getComputedStyle(item).filter : null,
+      opacity: item ? getComputedStyle(item).opacity : null,
+    };
+  });
+  log("阴影机器人临时反馈", ghostProbe);
+  const ghostRestore = await page.evaluate(() => {
+    const match = window.__bocchi.getMatch();
+    const state = window.__bocchi.getState();
+    match.locked = false;
+    window.__bocchi.redraw();
+    return {
+      orient: document.querySelectorAll(".orient-layer").length,
+      disabled: document.querySelectorAll(".palette-item.disabled").length,
+    };
+  });
+  log("非阴影下临时反馈恢复", ghostRestore);
+  await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    state.placingAt = null;
+    state.placingType = null;
+    state.turnUsed = false;
+    window.__bocchi.redraw();
+  });
 
   // R21：铁路建造范围穿透阴影；点到毒气格出现棋盘浮层提示
   await page.locator('[data-choice="railway"]').click();

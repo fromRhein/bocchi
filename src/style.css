@@ -926,3 +926,140 @@ body {
   padding: 8px 22px;
   font-size: 16px;
 }
+
+/* R25：对局前弹窗分为左侧设置、右侧 README，底部放仓库链接与版本号 */
+.match-card.draw {
+  align-items: stretch;
+  width: min(920px, 94vw);
+  max-height: min(86vh, 780px);
+  padding: 20px 22px 14px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.match-columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 20px;
+  flex: 1;
+  min-height: 0;
+}
+
+.match-left {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.match-left .match-title,
+.match-left .match-text,
+.match-left .match-hint {
+  text-align: center;
+}
+
+.match-readme {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-left: 20px;
+  border-left: 1px solid #e2dac7;
+}
+
+.match-readme-title {
+  flex: none;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #8a8377;
+}
+
+.match-readme-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 6px 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.match-readme-body h1 {
+  margin: 12px 0 6px;
+  font-size: 16px;
+}
+
+.match-readme-body h1:first-child {
+  margin-top: 0;
+}
+
+.match-readme-body a {
+  color: #8a1f14;
+}
+
+.match-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding-top: 10px;
+  border-top: 1px solid #e2dac7;
+}
+
+.repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #4a4136;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.repo-link:hover {
+  color: #8a1f14;
+  text-decoration: underline;
+}
+
+.github-logo {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.version-label {
+  margin-left: auto;
+  font-size: 12px;
+  color: #8a8377;
+}
+
+/* 阴影下的机器人回合：不要按钮灰态，避免暴露它正在操作 */
+.app.fog-bot-turn .palette-item,
+.app.fog-bot-turn .action-button {
+  filter: none;
+  opacity: 1;
+}
+
+@media (max-width: 760px) {
+  .match-card.draw {
+    width: min(94vw, 560px);
+    max-height: 90vh;
+    overflow: auto;
+  }
+
+  .match-columns {
+    grid-template-columns: 1fr;
+    flex: none;
+  }
+
+  .match-readme {
+    min-height: 260px;
+    padding-top: 12px;
+    padding-left: 0;
+    border-top: 1px solid #e2dac7;
+    border-left: none;
+  }
+}

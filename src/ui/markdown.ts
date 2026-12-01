@@ -10,7 +10,8 @@
 function renderInline(text: string): DocumentFragment {
   const fragment = document.createDocumentFragment();
   // 用捕获组切开，奇数位置就是命中的标记片段
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  // 链接也走同一轮切分；URL 加 target/rel，避免把整页导航走
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g);
   for (const part of parts) {
     if (part === "") continue;
     if (part.startsWith("**") && part.endsWith("**")) {
@@ -23,6 +24,16 @@ function renderInline(text: string): DocumentFragment {
       const code = document.createElement("code");
       code.textContent = part.slice(1, -1);
       fragment.append(code);
+      continue;
+    }
+    const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
+    if (link !== null) {
+      const anchor = document.createElement("a");
+      anchor.textContent = link[1];
+      anchor.setAttribute("href", link[2]);
+      anchor.target = "_blank";
+      anchor.rel = "noreferrer";
+      fragment.append(anchor);
       continue;
     }
     fragment.append(document.createTextNode(part));

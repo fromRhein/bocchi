@@ -102,7 +102,7 @@ D:/bocchi
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
 - `pnpm test`：规则层单测
 - `pnpm ui-check`：用真实浏览器跑一遍全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
-- 对局前卡片可选思考时间 1/2/3 秒、棋盘行数 5~20、战争迷雾；设置存在 `match`，不走 URL 参数；`?botms` 只控制机器人点击延迟（默认 500ms）。
+- 对局前卡片可选思考时间 1/3/5 秒、棋盘行数 5~20、战争迷雾；设置存在 `match`，不走 URL 参数；`?botms` 只控制机器人点击延迟（默认 500ms）。
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
@@ -220,7 +220,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 **人机对决**（R14，`src/ai/` + `src/main.ts`）
 - 引擎不感知「人还是机器人」：机器人的每一步最终都翻译成与界面点击完全相同的引擎调用序列（`selectPiece` → `handleCellClick` → `chooseAction` / `chooseOrientation` / `confirmDemolition` / `endTurn`），规则不会被绕开，也不存在第二套逻辑。
-- 对局状态在 `main.ts` 的 `match`：`phase: "draw" | "playing" | "over"`、`mode: "bot" | "local"`、`humanSide`、`botSide`、`locked`（机器人回合锁住人类输入）、`botThinking`、`cursor`（红点位置）、`thinkMs`（1000/2000/3000）、`boardRows`、`fog`。人机模式抽签决定先后手；本地模式红方先手、双方轮流；棋局结束切 `over` 显示「再来一局」；重开时 `runToken += 1` 让仍在跑的机器人协程自行退出。
+- 对局状态在 `main.ts` 的 `match`：`phase: "draw" | "playing" | "over"`、`mode: "bot" | "local"`、`humanSide`、`botSide`、`locked`（机器人回合锁住人类输入）、`botThinking`、`cursor`（红点位置）、`thinkMs`（1000/3000/5000，即 1/3/5 秒档）、`boardRows`、`fog`。人机模式抽签决定先后手；本地模式红方先手、双方轮流；棋局结束切 `over` 显示「再来一局」；重开时 `runToken += 1` 让仍在跑的机器人协程自行退出。
 - 候选枚举 `enumerateCandidates`：`!turnUsed` 时枚举 5 种棋子建造（炮兵 2 朝向、毒气 8 方向，每种最多 14 个落点，**先按离敌方大本营的距离排序再截断**）与铁路 1~3 格计划（最多 8 个起点，同样先按距离排序）；随后遍历己方棋子，用 `availableOptions` + `artilleryTargets` / `artilleryMoveTargets` / `sapperRailTargets` / `sapperBarrierTargets` 展开行动（毒气转向枚举 8 方向）；最后永远追加 `endTurn`。候选只包含「合法且真的能执行」的操作，不在机器人层复写规则。搜索用的 `enumerateForSearch` 还会按棋子类型进一步截断落点。
 - 一层贪心 `chooseBotMove`：对每个候选在深拷贝上执行后 `scoreState` 打分，取最高；`mechanicOf` 把候选归到 15 种机制（6 建造 + 9 行动），本局没用过的机制 +60（单测契约要求），`endTurn` −2，同分取先出现者。它现在只用于 `depth <= 1` 与搜索超时兜底；正式决策是 3.14 的整回合搜索。
 - 回合执行 `runBotTurn`：每回合只规划一次（`chooseBotTurnPlan`，或优先取后台 Worker 的缓存计划），把整回合的 `BotMove` 队列展开成 `clicksForMove`，每步先把红点移到目标元素，按 `BOT_CLICK_DELAY`（R20 默认 500ms，`?botms=0` 关闭）等待，再调用引擎并重绘；单回合最多 80 步。后台 Worker 在人类回合预演「结束回合后」的局面（`positionKey` 校验），人类悔棋/重开时作废。
@@ -260,13 +260,13 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「进入下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则」，左侧只有红/蓝圆点（`.turn-dot.red|blue`）。
 - 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
-- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片包含：模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
-- 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。
-- 对局前设置（R20）：思考时间用三段 `.seg-button`（`data-think` 1000/2000/3000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，只在人机模式显示）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
+- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片改为两栏（R25）：左栏是模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染，站内相对链接改写为 GitHub `blob/main`；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。迷雾人机模式下再加 `.fog-bot-turn`（R25）：不画红点、朝向浮层、行动菜单和临时高亮，候选栏不渲染 `.disabled`，并用 CSS 抵消 `.bot-turn` 的灰度，做到机器人操作全不可见。
+- 对局前设置（R20，R25 改思考档）：思考时间用三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，只在人机模式显示）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
 - 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行、「时间越长…」提示与战争迷雾开关，保留棋盘大小和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（最大 20×32=640 格也无性能问题）。
-- 战争迷雾（R20 起，R21 收紧）：只在 `match.mode === "bot"` 且 `match.fog` 为真时生效（`fogActive`），`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线）、已选格叠 `.fog-range-picked`（实线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。本地模式无迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都强制 `fog=false`。
-- 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。
+- 战争迷雾（R20 起，R21 收紧）：只在 `match.mode === "bot"` 且 `match.fog` 为真时生效（`fogActive`），`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线）、已选格叠 `.fog-range-picked`（实线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。机器人回合时 `ghost = fogActive && match.locked`（R25），上述临时反馈、朝向浮层、行动菜单、拆除面板、候选栏 active/disabled 与回合按钮的铁路文案都不渲染。本地模式无迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都强制 `fog=false`。
+- 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。迷雾人机机器人回合（ghost）不创建这层浮层。
 
 
 ### 3.7 后续轮次的实现约定
@@ -356,6 +356,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **旧悔棋快照里的屏障仍带阵营（R24）**：只归一当前棋盘时，载入旧档再悔棋会把带 owner 的快照恢复回来；`normalizeBarrierOwners` 现在连 `state.history` 一起遍历归一。
 - **导入旧档会把历史音效重播（R24）**：存档里的 `events` 可能残留声音事件，载入后 `flushSounds` 会补响；导入成功时清空 `events`、`buildNotice` 与 `lastPlanError`。
 
+- **Markdown 解析器不认链接（R25）**：README 里 `[文字](/rules.md)` 会被原样显示成方括号文本；`src/ui/markdown.ts` 的行内解析必须补链接分支，并统一走 `textContent`。
+- **README 站内链接在 Pages 上会 404（R25）**：README 的 `/rules.md`、`/agent.md` 指向仓库根而不在构建产物里；渲染右栏时把以 `/` 开头的地址改写成 `REPO_URL + "/blob/main" + href`，相对链接改写成 `blob/main/`。
+- **去掉 disabled 类仍会灰（R25）**：`.app.bot-turn` 自身给所有按钮加了 `grayscale(1); opacity:.55`，只在渲染层不输出 `.disabled` 不够；用 `.app.fog-bot-turn .palette-item, .app.fog-bot-turn .action-button { filter:none; opacity:1 }` 覆盖。
+- **隐藏朝向浮层不会卡住机器人（R25）**：机器人点击由 `executeBotClick` 直接调引擎，不再靠 DOM 找箭头，所以 ghost 下可以整层不渲染；如果以后改成模拟真实点击，就必须保留 DOM 或换执行方式。
+- **`pnpm dev -- --host` 会把 `--` 当参数传下去（R25）**：实际命令变成 `vite -- --host 127.0.0.1 --port 5173`，只监听 localhost，`127.0.0.1` 返回 000；要么直接 `pnpm exec vite --host 127.0.0.1 --port 5173`，要么 ui-check 用 `http://localhost:5173/`。
+- **两栏弹窗不写 min-height:0 会撑破（R25）**：flex/grid 子项默认 `min-height:auto`，README 很长时会把卡片撑高、底部版本号被挤出屏幕；`.match-columns`、`.match-left`、`.match-readme-body` 都要 `min-height:0` 并各自滚动。
+- **只改搜索上限会留下旧钳制（R25）**：`clampThink` 放到 5000 后，`importProgress` 与 `onThinkChange` 若仍写 3000，5 秒档会被悄悄压回 3 秒；所有入口必须一起改。
+
 ### 3.9 部署与公网访问
 
 本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
@@ -412,13 +420,13 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.14 R20：时间预算搜索、后台预计算与 AI 修复
 
-- **决策入口**：`chooseBotTurnPlan(state, usedMechanics, thinkMs = 1000, rng?)`，`thinkMs` 夹在 1000~3000ms；`budgetFor(thinkMs)` 就是夹取后的预算，`horizonFor(budget) = clamp(round(budget/220), 4, 20)` 只决定推演回合数，不再等于搜索深度。搜索在预算内迭代加深 `2..MAX_SEARCH_DEPTH(12)`，搜索阶段用 `budget - reserve`（`reserve = max(250, 30% 预算)`，保证整轮 4 个候选都能推演）；余下预算对前 4 个根计划做长程推演（有 rng 时最多 6 轮、每轮前检查总 deadline），最终值 `0.65×搜索 + 0.35×推演均值`（截断 ±600）；有 rng 时在最佳 −10 内随机，推演不足时未采样的候选仍用搜索分参与比较。
+- **决策入口**：`chooseBotTurnPlan(state, usedMechanics, thinkMs = 1000, rng?)`，`thinkMs` 夹在 1000~5000ms（R25 起为 1/3/5 秒档）；`budgetFor(thinkMs)` 就是夹取后的预算，`horizonFor(budget) = clamp(round(budget/220), 4, 20)` 只决定推演回合数，不再等于搜索深度。搜索在预算内迭代加深 `2..MAX_SEARCH_DEPTH(12)`，搜索阶段用 `budget - reserve`（`reserve = max(250, 30% 预算)`，保证整轮 4 个候选都能推演）；余下预算对前 4 个根计划做长程推演（有 rng 时最多 6 轮、每轮前检查总 deadline），最终值 `0.65×搜索 + 0.35×推演均值`（截断 ±600）；有 rng 时在最佳 −10 内随机，推演不足时未采样的候选仍用搜索分参与比较。
 - **根计划**：`generateTurnPlans` 以「整回合」为单位——免费阶段（贪心开炮/拆除，最多 4 次）→ 一个主行动 → 若仍是我方再补免费阶段 → 结束回合；根 `ROOT_WIDTH=12`、`ROOT_EXPAND=24`。根候选已改为按离敌方大本营的距离排序再截断（建造/铁路），避免只在家门口造兵。
 - **后台预计算**：人类回合内，`schedulePrefetch` 在 80ms 防抖后让 `botWorker` 预演「结束回合后」的局面并算好计划；`positionKey(state)` 校验缓存与当前局面一致才复用，人类悔棋、重开、载入进度都会 `cancelPrefetch`。`obtainBotPlan` 依次尝试缓存、已在跑的预取、同步 Worker、主线程 `chooseBotTurnPlan`，全部失败才退回一层贪心。
 - **策略修复**：`rank.ts` 的 `gasPathGain` 沿 8 方向推演 5 格，敌基地 +140、自家大本营 −180、敌子按价值、己子为负、空格 +0.3；`turnGas` 比较当前方向与 8 方向最优，`best < 0` 或 `best <= current + 1` 一律判负，避免自伤、有利时才转。`fire` 对敌基地 140、可打目标 `40 + 价值×4 + 击杀 12`；`bomb` / `expand` 提高对基地与子力的权重。
 - **评估修复**：炮兵火力区改成非对称——己方炮兵覆盖己方单位 −1.5，己方炮兵瞄着敌人只 +1.2（潜在收益，击杀由子力分体现）；敌方炮兵覆盖我方单位 +1.2，若该格未被己方要塞保护再按 `PIECE_VALUE×1.8` 重罚，避免往敌方炮口送兵。前线项与 `attackPlanScore` 保留。
-- **节奏**：`BOT_CLICK_DELAY` 默认 500ms（`?botms=` 可覆盖），每步点击前等待；思考时间三档 1/2/3 秒，人类行动后即开始后台算，悔棋后从头重算；机器人回合开始后仍可用剩余时间继续想。
-- **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 69 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序、炮兵沿铁路移动敌方挡路、R22 屏障中立），共 104 个；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
+- **节奏**：`BOT_CLICK_DELAY` 默认 500ms（`?botms=` 可覆盖），每步点击前等待；思考时间三档 1/3/5 秒，人类行动后即开始后台算，悔棋后从头重算；机器人回合开始后仍可用剩余时间继续想。
+- **验证**：`behavior.test.ts` 4 个用例（根候选按离敌基地排序、毒气全方向自伤不转、能压敌基地会转、炮口下有敌人时整回合计划会开炮）；`search.test.ts` 8 个（含 8 行小棋盘 1 秒内至少一层）、`bot.test.ts` 21 个、`tactics.test.ts` 2 个、`rules.test.ts` 69 个（含断补给步兵不能建造、炮兵可建在铁路上、炮兵重连补给时序、炮兵沿铁路移动敌方挡路、R22 屏障中立），R20 时共 104 个，R23/R24 增补到 109 个（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm build` 产出独立 `botWorker-*.js`；本地 `ui-check` 覆盖设置、迷雾、导入导出、浮层、悔棋和延迟。
 ### 3.15 R21：阴影模式与铁路建造范围
 
 - **阴影只属于人机**：`fogActive = match.fog && match.mode === "bot"`；本地模式不显示迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都把 `fog` 置假。`MatchView` 仍保留 `fog` 字段，导入旧存档时只在人机模式恢复。
@@ -444,6 +452,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **同类状态清理（R24）**：导入进度清空 `events`/`buildNotice`/`lastPlanError`，载入失败播 `invalid`；`startMatch`/`backToDraw` 清 `lastPlanError`；旧档屏障连同 `state.history` 快照一起归一；`syncArtillerySupply` 在 `settle` 与 `startTurn`（毒气结算前后）同步全盘炮兵补给，保留对手记录并清掉已消失坐标。
 - **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit`、`pnpm build` 通过（`botWorker-DOagfG1l.js` 38.05kB、`index-SHVC058d.css` 10.29kB、`index-CkdLrC2-.js` 81.53kB）；本地 `pnpm ui-check` exit 0、pageErrors []，覆盖阴影、铁路范围、旧档屏障与搜索耗时。`kill` 仍未单独发声，毒气击杀统一由 `gas` 提示，避免双响。
 - **涉及文件**：`src/audio/engine.ts`、`src/main.ts`、`src/ui/render.ts`、`src/game/effects.ts`、`src/game/game.ts`、`src/game/rules.test.ts`。
+
+### 3.18 R25：1/3/5 秒思考、迷雾机器人操作隐身、开始弹窗双栏
+
+- **思考档位**：`clampThink` 上限放宽到 5000，UI 三档改成 1000 / 3000 / 5000；`importProgress` 与 `onThinkChange` 同步钳制 1000~5000，Worker 超时仍为 `thinkMs + 1500`。搜索本身仍按传入预算自适应，档位只改变预算上限。
+- **机器人操作隐身**：`fogActive = match.fog && match.mode === "bot"`，机器人回合 `ghost = fogActive && match.locked`。ghost 下不画临时高亮、火力 / 毒气预览、黄点、铁路 / 拆除标记、朝向浮层、行动菜单和拆除面板；候选栏不加 `active` / `disabled`，回合按钮不改成铁路文案；`.app` 加 `.fog-bot-turn` 覆盖 `.bot-turn` 的 `grayscale/opacity`，按钮外观保持正常。机器人仍由 `executeBotClick` 直接调引擎，不依赖被隐藏的 DOM；音效由 `events` 照常播放。
+- **开始弹窗双栏**：draw 卡片加 `.draw` / `.match-columns`，左栏保留模式、标题、思考档、棋盘、迷雾、载入、开始；右栏 `.match-readme` 用 `README.md?raw` 渲染，站内链接改写为 GitHub `blob/main`。底部 `.match-footer` 左侧是「查看项目仓库→」+ 内联 GitHub SVG，右侧是「V0.1 测试版」；窄屏改为上下堆叠、各自滚动。
+- **Markdown**：`src/ui/markdown.ts` 的行内解析新增 `[文字](链接)` 分支，`a` 元素统一 `target="_blank"` / `rel="noreferrer"`，其余文本仍走 `textContent`。
+- **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 通过；`pnpm build` 产出 `botWorker-DaXhX0HH.js` 38.05kB、`index-Bft1u71X.css` 11.96kB、`index-CrBs6WNT.js` 87.04kB；本地 `ui-check` exit 0、pageErrors []，覆盖三档、双栏 README、仓库链接、版本号、ghost 下朝向箭头 / 灰态隐藏，以及原有的迷雾、铁路、导入导出与延迟场景。
+- **涉及文件**：`src/ai/search.ts`、`src/ai/search.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/ui/markdown.ts`、`src/style.css`、`scripts/ui-check.mjs`、`agent.md`。
 
 ### 3.11 版本记录
 
@@ -476,3 +493,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R22 | 玩家建造的屏障固定为中立：不再染色、不再接补给支线，旧存档导入时归一；机器人搜索改用 `budget - 30% 预留` 并取消提前收手，推演按总 deadline 多轮采样，3 秒档连续 6 个回合实测都跑满 3.00 秒；104 个单测、构建、本地 ui-check 通过 |
 | R23 | 正常毒气蔓延补 `gas` 音效：每回合最多一次，与重叠/撞墙提示共用事件；与 R24 一并验证 |
 | R24 | 全量操作音效：文档级按钮/滑块/复选框/文件选择播放 `click`，引擎同 Id 40ms 去重；补齐悔棋失败、空点、取消、拦截、瞄准/转向、非法铁路等静默分支；导入清事件、旧档屏障连悔棋快照归一、全盘炮兵补给同步；109 个单测、构建、本地 ui-check 通过 |
+| R25 | 思考档改 1/3/5 秒；迷雾人机机器人回合进入 ghost：朝向浮层、菜单、临时高亮、红点、候选栏灰态全部隐身，按钮不加灰度，音效照常；开始弹窗改双栏，左设置右 README，底栏仓库链接 + GitHub logo + 版本号「V0.1 测试版」，Markdown 支持链接；109 个单测、构建、本地 ui-check 通过 |

@@ -55,11 +55,11 @@ function checkDeadline(): void {
   if (nodeCount > MAX_NODES || performance.now() > deadline) throw TIMEOUT;
 }
 
-/** 思考时间限制在 1~3 秒（对局前选的档位） */
+/** 思考时间限制在 1 / 3 / 5 秒（对局前选的档位） */
 function clampThink(value: number): number {
   const rounded = Math.round(value);
   if (!Number.isFinite(rounded)) return 1000;
-  return Math.max(1000, Math.min(3000, rounded));
+  return Math.max(1000, Math.min(5000, rounded));
 }
 
 /** 思考预算 = 玩家选的思考时间（毫秒） */
@@ -257,7 +257,7 @@ function rollout(state: GameState, turns: number, root: Player, rng: Rng | undef
 
 /**
  * 机器人决定「这一整个回合怎么走」，返回按顺序执行的着法（最后一般是结束回合）。
- * thinkMs = 本步最多想多少毫秒（1~3 秒档位），rng 用于在同样好的着法之间随机挑选。
+ * thinkMs = 本步最多想多少毫秒（1 / 3 / 5 秒档位），rng 用于在同样好的着法之间随机挑选。
  * 搜索深度不固定：只要还有时间就继续加深，时间用完就返回当前最好的一层。
  */
 export function chooseBotTurnPlan(

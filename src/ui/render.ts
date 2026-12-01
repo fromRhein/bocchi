@@ -18,6 +18,8 @@ import { createPaletteIcon, createPieceIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
 // 规则正文直接取 rules.md（Vite 的 ?raw 导入），规则书改一次弹窗就同步一次
 import rulesText from "../../rules.md?raw";
+// 开始弹窗右栏直接显示用户的 README；只读，不修改文件
+import readmeText from "../../README.md?raw";
 
 /** 候选栏可建造的项目 */
 const PALETTE: { choice: BuildChoice; label: string }[] = [
@@ -65,6 +67,12 @@ const RAIL_SIDES: { name: "up" | "down" | "left" | "right"; dr: number; dc: numb
 /** SVG 命名空间（补给链路用矢量画线） */
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/** 公开仓库地址：开始弹窗底部的仓库链接 */
+const REPO_URL = "https://github.com/fromRhein/bocchi";
+
+/** 当前版本号：显示在开始弹窗最下方 */
+const VERSION_LABEL = "V0.1 测试版";
+
 export interface GameHandlers {
   onSelectPalette: (choice: BuildChoice) => void;
   onCellClick: (coord: Coord) => void;
@@ -78,7 +86,7 @@ export interface GameHandlers {
   onDraw: () => void;
   /** 再来一局：回到抽签界面 */
   onRestart: () => void;
-  /** 抽签前选择机器人思考时间（1 / 2 / 3 秒） */
+  /** 抽签前选择机器人思考时间（1 / 3 / 5 秒） */
   onThinkChange: (ms: number) => void;
   /** 抽签前调整棋盘行数（5~20，列按比例） */
   onBoardRowsChange: (rows: number) => void;
@@ -321,6 +329,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     supply: Record<Player, Set<string>>,
     ready: Set<string>,
     fogViewer: Player | null,
+    ghost: boolean,
   ): HTMLElement {
     const cell: Cell = getCell(state.board, coord.row, coord.col);
     const key = coordKey(coord);
@@ -337,7 +346,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       node.classList.add("fog");
       node.append(element("div", "fog-cover"));
       // 铁路建造时，可建范围和已选格要能穿透阴影显示；阴影底本身仍保留
-      if (state.selectedPiece === "railway") {
+      if (state.selectedPiece === "railway" && !ghost) {
         const picked = state.railPlan.some((item) => sameCoord(item, coord));
         const buildable = highlights.some((item) => sameCoord(item, coord));
         if (picked || buildable) {
@@ -350,10 +359,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
 
     // 毒气：预定路径是浅绿斜线，已经冒出来的毒气格是更深的绿斜线（都不铺底色）
-    if (gas.player !== null && gas.cells.has(key)) node.classList.add("zone-gas");
+    if (!ghost && gas.player !== null && gas.cells.has(key)) node.classList.add("zone-gas");
     if (cell.gas) node.classList.add("gas-filled");
     // 炮兵火力区：红方红斜线、蓝方蓝斜线，与要塞保护的淡底色区分开
-    if (fire.player !== null && fire.cells.has(key)) node.classList.add("fire-" + fire.player);
+    if (!ghost && fire.player !== null && fire.cells.has(key)) node.classList.add("fire-" + fire.player);
     // 要塞保护范围（红蓝各自显示，淡底色）
     if (protection.red.has(key)) node.classList.add("shield-red");
     if (protection.blue.has(key)) node.classList.add("shield-blue");
@@ -379,11 +388,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
 
     // 毒气只用斜线阴影表达，不再铺绿色底（gas-filled 决定阴影深浅）
 
-    if (highlights.some((item) => sameCoord(item, coord))) {
+    if (!ghost && highlights.some((item) => sameCoord(item, coord))) {
       node.classList.add(state.aiming ? "target" : "hint");
     }
-    if (state.railPlan.some((item) => sameCoord(item, coord))) node.classList.add("picked");
-    if (state.demolish && state.demolish.cells.some((item) => sameCoord(item, coord))) {
+    if (!ghost && state.railPlan.some((item) => sameCoord(item, coord))) node.classList.add("picked");
+    if (!ghost && state.demolish && state.demolish.cells.some((item) => sameCoord(item, coord))) {
       node.classList.add("picked");
     }
 
@@ -410,21 +419,22 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       node.append(holder);
     }
     // 本回合可以立刻行动的炮兵 / 毒气发生器
-    if (ready.has(key)) node.append(element("span", "ready-dot"));
+    if (!ghost && ready.has(key)) node.append(element("span", "ready-dot"));
 
     node.addEventListener("click", () => handlers.onCellClick(coord));
     return node;
   }
 
   /** 候选栏 */
-  function renderPalette(state: GameState): HTMLElement {
+  function renderPalette(state: GameState, ghost: boolean): HTMLElement {
     const box = element("div", "palette");
     for (const item of PALETTE) {
       const button = element("button", "palette-item");
       button.dataset.choice = item.choice;
       button.append(createPaletteIcon(item.choice), element("span", "palette-text", item.label));
-      if (state.selectedPiece === item.choice) button.classList.add("active");
-      if (state.turnUsed || state.demolitionUsed) button.classList.add("disabled");
+      // 迷雾里的机器人回合不显示选中态和禁用灰态，避免暴露它点了哪个按钮
+      if (!ghost && state.selectedPiece === item.choice) button.classList.add("active");
+      if (!ghost && (state.turnUsed || state.demolitionUsed)) button.classList.add("disabled");
       button.addEventListener("click", () => handlers.onSelectPalette(item.choice));
       box.append(button);
     }
@@ -588,6 +598,41 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return box;
   }
 
+  /** 内联 GitHub 标志，颜色跟随链接文字 */
+  function githubLogo(): SVGSVGElement {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("class", "github-logo");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute(
+      "d",
+      "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z",
+    );
+    svg.append(path);
+    return svg;
+  }
+
+  /** 开始弹窗右栏：只读渲染 README，站内相对链接改指 GitHub */
+  function renderReadmeColumn(): HTMLElement {
+    const box = element("div", "match-readme");
+    box.append(element("div", "match-readme-title", "README.md"));
+    const body = element("div", "match-readme-body rules-body");
+    const fragment = renderMarkdown(readmeText);
+    for (const anchor of fragment.querySelectorAll("a")) {
+      const href = anchor.getAttribute("href") ?? "";
+      if (href.startsWith("/")) {
+        anchor.setAttribute("href", REPO_URL + "/blob/main" + href);
+      } else if (!/^(?:https?:|mailto:|#)/.test(href)) {
+        anchor.setAttribute("href", REPO_URL + "/blob/main/" + href);
+      }
+    }
+    body.append(fragment);
+    box.append(body);
+    return box;
+  }
+
   /** 抽签界面与结束界面（对弈中不显示） */
   function renderMatchOverlay(match: MatchView, state: GameState): HTMLElement | null {
     if (match.phase === "playing") return null;
@@ -595,7 +640,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const card = element("div", "match-card");
     const isLocal = match.mode === "local";
     if (match.phase === "draw") {
-      // 模式切换放在卡片顶部：人机对决 / 本地双人
+      // 对局前设置放左栏，README 放右栏
+      card.classList.add("draw");
+      const left = element("div", "match-left");
+      // 模式切换放在左栏顶部：人机对决 / 本地双人
       const modeRow = element("div", "mode-row");
       const modeButton = (mode: "bot" | "local", label: string) => {
         const button = element("button", "mode-button" + (match.mode === mode ? " active" : ""), label);
@@ -604,7 +652,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         return button;
       };
       modeRow.append(modeButton("bot", "人机对决"), modeButton("local", "本地双人"));
-      card.append(
+      left.append(
         modeRow,
         element("div", "match-title", isLocal ? "本地双人" : "人机对决"),
         element(
@@ -618,7 +666,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         const thinkRow = element("div", "config-row");
         thinkRow.append(element("span", "config-label", "思考时间"));
         const seg = element("div", "seg-row");
-        for (const ms of [1000, 2000, 3000]) {
+        for (const ms of [1000, 3000, 5000]) {
           const button = element(
             "button",
             "seg-button" + (match.thinkMs === ms ? " active" : ""),
@@ -632,9 +680,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
           seg.append(button);
         }
         thinkRow.append(seg);
-        card.append(thinkRow, element("p", "match-hint", "时间越长算得越深，机器人每回合最多想这么久。"));
+        left.append(thinkRow, element("p", "match-hint", "时间越长算得越深，机器人每回合最多想这么久。"));
       } else {
-        card.append(element("p", "match-hint", "同一台设备上轮流操作，不需要机器人。"));
+        left.append(element("p", "match-hint", "同一台设备上轮流操作，不需要机器人。"));
       }
 
       // 棋盘大小：只选行数，列数按 1.6 倍自动算；拖动时不整页重绘，避免滑块丢焦点
@@ -659,7 +707,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
           value + " 行 × " + Math.max(8, Math.round(value * 1.6)) + " 列";
       });
       boardRow.append(element("span", "config-label", "棋盘大小"), boardSlider, boardLabel);
-      card.append(boardRow);
+      left.append(boardRow);
 
       // 战争迷雾只在人机模式可选；本地双人没有阴影
       if (!isLocal) {
@@ -672,7 +720,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fogInput.addEventListener("change", () => handlers.onFogChange(fogInput.checked));
         fogLabel.append(fogInput, element("span", "", "战争迷雾（看不到补给外的敌情）"));
         fogRow.append(fogLabel);
-        card.append(fogRow);
+        left.append(fogRow);
       }
 
       // 载入进度：文件选择框藏在按钮后面
@@ -690,12 +738,28 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fileInput.value = "";
       });
       importRow.append(importButton, fileInput);
-      card.append(importRow);
+      left.append(importRow);
 
       const draw = element("button", "action-button primary", "开始对局");
       draw.dataset.action = "draw";
       draw.addEventListener("click", () => handlers.onDraw());
-      card.append(draw);
+      left.append(draw);
+
+      // 底栏：仓库链接（文字 + GitHub 标志）与版本号
+      const footer = element("div", "match-footer");
+      const repoLink = document.createElement("a");
+      repoLink.className = "repo-link";
+      repoLink.href = REPO_URL;
+      repoLink.target = "_blank";
+      repoLink.rel = "noreferrer";
+      repoLink.dataset.uiSound = "true";
+      repoLink.setAttribute("aria-label", "查看项目仓库（GitHub）");
+      repoLink.append(element("span", "repo-link-text", "查看项目仓库→"), githubLogo());
+      footer.append(repoLink, element("span", "version-label", VERSION_LABEL));
+
+      const columns = element("div", "match-columns");
+      columns.append(left, renderReadmeColumn());
+      card.append(columns, footer);
     } else {
       const humanWon = state.winner !== null && state.winner === match.humanSide;
       card.append(
@@ -767,12 +831,13 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   });
 
   /** 回合按钮与胜负 */
-  function renderTurnBox(state: GameState): HTMLElement {
+  function renderTurnBox(state: GameState, ghost: boolean): HTMLElement {
     const box = element("div", "panel turn-box");
     const row = element("div", "panel-row");
     const dot = element("span", "turn-dot " + state.currentPlayer);
+    // 阴影下机器人铺铁路时，按钮文案也不能提前泄露它的计划
     const label =
-      state.selectedPiece === "railway" && state.railPlan.length > 0
+      !ghost && state.selectedPiece === "railway" && state.railPlan.length > 0
         ? "进入下一回合（铺设铁路）"
         : "进入下一回合";
     const endTurn = element("button", "action-button primary end-turn", label);
@@ -813,6 +878,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     boardEl.style.setProperty("--cols", String(cols));
     // 战争迷雾只在人机模式生效，并且站在人类玩家一侧
     const fogActive = match.fog && match.mode === "bot";
+    // 机器人回合 + 战争迷雾：隐藏所有会泄露它正在做什么的临时反馈（音效照旧）
+    const ghost = fogActive && match.locked;
+    wrapper.classList.toggle("fog-bot-turn", ghost);
     let fogViewer: Player | null = null;
     if (fogActive) fogViewer = match.humanSide ?? state.currentPlayer;
 
@@ -832,25 +900,31 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
             supply,
             ready,
             fogViewer,
+            ghost,
           ),
         );
       }
     }
     // 阴影下右栏文字被隐藏，建造失败的原因改为浮在棋盘顶部
-    if (fogActive && state.buildNotice) {
+    if (fogActive && !ghost && state.buildNotice) {
       boardEl.append(element("div", "fog-notice", state.buildNotice));
     }
-    // 朝向箭头浮在棋盘上，围着正在放置 / 转向的单位
-    const orientation = renderOrientationOverlay(state);
-    if (orientation) boardEl.append(orientation);
+    // 朝向箭头浮在棋盘上，围着正在放置 / 转向的单位；阴影下机器人转朝向也不显示
+    if (!ghost) {
+      const orientation = renderOrientationOverlay(state);
+      if (orientation) boardEl.append(orientation);
+    }
 
     side.innerHTML = "";
-    side.append(renderPalette(state), renderCounts(state), renderMatchInfo(match, state, fogActive));
-    const menu = renderMenu(state);
-    if (menu) side.append(menu);
-    const demolish = renderDemolish(state);
-    if (demolish) side.append(demolish);
-    side.append(renderTurnBox(state));
+    side.append(renderPalette(state, ghost), renderCounts(state), renderMatchInfo(match, state, fogActive));
+    // 行动菜单与拆除面板同样是临时反馈，阴影下不画
+    if (!ghost) {
+      const menu = renderMenu(state);
+      if (menu) side.append(menu);
+      const demolish = renderDemolish(state);
+      if (demolish) side.append(demolish);
+    }
+    side.append(renderTurnBox(state, ghost));
     // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示；
     // 阴影模式下连普通操作提示也隐藏，只保留棋盘上的建造错误浮层
     if (!state.winner && !fogActive) side.append(element("div", "message", state.message));
