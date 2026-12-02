@@ -354,26 +354,53 @@ function startTurn(state: GameState, player: Player): void {
     (logs.length > 0 ? "（" + logs.join("；") + "）" : "");
 }
 
-/** 结算铁路并换手 */
+/**
+ * 只结算铁路，不换手（R28）。
+ * 铺铁路与「下一回合」拆成两个按钮后，铺完还能继续开炮 / 拆除 / 操作其他棋子。
+ * 返回 true 表示这次铺轨成立；false 表示没有可结算的铁路或计划不合法。
+ */
+export function settleRailway(state: GameState): boolean {
+  if (state.winner) return false;
+  state.buildNotice = null;
+  if (state.turnUsed) {
+    emit(state, "invalid");
+    state.message = "本回合已经行动过了，不能再铺铁路";
+    return false;
+  }
+  if (state.railPlan.length === 0) {
+    emit(state, "invalid");
+    state.message = "还没有点选铁路格";
+    return false;
+  }
+  if (!canPlaceRailway(state.board, state.currentPlayer, state.railPlan)) {
+    emit(state, "invalid");
+    state.message = "这些铁路格不合法，请重新点选或清空";
+    return false;
+  }
+  pushHistory(state);
+  for (const cell of state.railPlan) {
+    getCell(state.board, cell.row, cell.col).railway = true;
+  }
+  state.turnUsed = true;
+  markPlaced(state);
+  state.railPlan = [];
+  state.selectedPiece = null;
+  clearSelection(state);
+  settle(state);
+  emit(state, "rail");
+  if (!state.winner) {
+    state.message = "铁路已铺设，本回合行动用掉了；仍可开炮 / 拆除，完成后点「下一回合」";
+  }
+  return true;
+}
+
+/** 结算铁路并换手；如果还有没结算的铁路，先按「铺设铁路」处理 */
 export function endTurn(state: GameState): void {
   if (state.winner) return;
   state.buildNotice = null;
   if (!state.turnUsed && state.railPlan.length > 0) {
-    if (!canPlaceRailway(state.board, state.currentPlayer, state.railPlan)) {
-      emit(state, "invalid");
-      state.message = "这些铁路格不合法，请重新点选或清空";
-      return;
-    }
-    pushHistory(state);
-    for (const cell of state.railPlan) {
-      getCell(state.board, cell.row, cell.col).railway = true;
-    }
-    state.turnUsed = true;
-    markPlaced(state);
-    state.railPlan = [];
-    emit(state, "rail");
+    if (!settleRailway(state)) return;
     emit(state, "endturn");
-    settle(state);
     if (state.winner) return;
     startTurn(state, otherPlayer(state.currentPlayer));
     return;
@@ -408,7 +435,7 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
   state.selectedPiece = choice;
   if (choice) emit(state, "click");
   if (choice === "railway") {
-    state.message = "点选 1~3 格铁路，然后点「进入下一回合」结算";
+    state.message = "点选 1~3 格铁路，然后点「铺设铁路」结算";
     return;
   }
   state.message = choice ? "请点击棋盘上荧光格落子" : "已取消选择";

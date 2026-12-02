@@ -95,6 +95,32 @@ body {
   pointer-events: none;
 }
 
+/* 迷雾刚刚散去：同样的阴影纹理，0.5 秒内淡出 */
+.fog-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background-color: #c9c3b4;
+  background-image:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.28), transparent 45%),
+    repeating-linear-gradient(135deg, rgba(90, 84, 72, 0.12) 0 2px, transparent 2px 7px);
+}
+
+/* 回合制没有逐帧重绘，迷雾消散直接播一次 CSS 动画 */
+.board:not(.instant-board) .fog-fade {
+  animation: fog-dissolve 0.5s ease-out forwards;
+}
+
+@keyframes fog-dissolve {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 /* 阴影里的铁路可建范围：阴影保留，只在上面叠一层半透明框 */
 .cell.fog-buildable {
   cursor: pointer;
@@ -1074,5 +1100,281 @@ body {
     padding-left: 0;
     border-top: 1px solid #e2dac7;
     border-left: none;
+  }
+}
+
+/* ---------- 即时制 ---------- */
+.app.instant {
+  padding: 8px;
+}
+
+.instant-side {
+  width: 340px;
+  gap: 8px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.instant-side .panel {
+  flex: none;
+}
+
+.instant-status .panel-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.instant-mode {
+  color: #8a1f14;
+  letter-spacing: 0.12em;
+}
+
+.instant-side-name {
+  color: #6a6155;
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.ap-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ap-value {
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: #3a332b;
+}
+
+.ap-unit {
+  font-size: 12px;
+  color: #6a6155;
+}
+
+.ap-rate {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: #8a8377;
+}
+
+.ap-track {
+  height: 8px;
+  margin: 4px 0 8px;
+  border-radius: 99px;
+  background: #e8e0cf;
+  overflow: hidden;
+}
+
+.ap-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #c9a227, #e8c85a);
+  transition: width 0.1s linear;
+}
+
+.instant-hint {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #8a8377;
+}
+
+.instant-side .message {
+  min-height: 16px;
+}
+
+.app.instant.paused .ap-fill {
+  background: #b8b0a0;
+}
+
+.app.instant.paused .ap-value {
+  color: #8a8377;
+}
+
+.app.instant.paused .board {
+  filter: saturate(0.55);
+}
+
+.palette-item {
+  position: relative;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 4px 15px;
+}
+
+.palette-cost {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #8a6d1f;
+}
+
+.palette-item.disabled .palette-cost {
+  color: #9b958a;
+}
+
+.instant-selection .panel-title {
+  margin-bottom: 4px;
+}
+
+.panel-label {
+  margin: 2px 0;
+  font-size: 11px;
+  color: #8a8377;
+}
+
+.panel-note {
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #6a6155;
+}
+
+.panel-note.warn {
+  color: #a33a2c;
+}
+
+.orient-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.orient-row .action-button,
+.instant-selection .action-button.direction {
+  min-width: 34px;
+}
+
+.orient-row .action-button.active,
+.instant-selection .action-button.direction.active {
+  background: #ffe9a8;
+  border-color: #9c7b23;
+}
+
+.cooldown {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 2px;
+  z-index: 4;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+
+.cooldown-fill {
+  height: 100%;
+  background: #2f8f4e;
+  transition: width 0.1s linear;
+}
+
+.job {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 4%;
+  z-index: 5;
+  padding: 2px 3px;
+  border: 1px solid #c9bfa8;
+  border-radius: 4px;
+  background: rgba(253, 250, 241, 0.92);
+}
+
+.job-label {
+  font-size: 9px;
+  line-height: 1;
+  color: #6a6155;
+}
+
+.job-track {
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 2px;
+  background: #e2dac7;
+  overflow: hidden;
+}
+
+.job-fill {
+  height: 100%;
+  background: #b5483c;
+  transition: width 0.1s linear;
+}
+
+.gas-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: rgba(110, 140, 70, 0.45);
+}
+
+/* 回合制没有逐帧重绘，消散直接用 CSS 动画播一次 */
+.board:not(.instant-board) .gas-fade {
+  animation: gas-dissolve 0.5s ease-out forwards;
+}
+
+@keyframes gas-dissolve {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.instant-help {
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8a8377;
+  background: #faf5e6;
+}
+
+.result-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(30, 26, 20, 0.45);
+}
+
+.result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 220px;
+  padding: 20px 24px;
+  border: 2px solid #6d6250;
+  border-radius: 8px;
+  background: #fbf7eb;
+  text-align: center;
+  box-shadow: 0 12px 36px rgba(45, 38, 28, 0.25);
+}
+
+.result-title {
+  font-size: 21px;
+  font-weight: 700;
+  color: #8a1f14;
+}
+
+@media (max-width: 760px) {
+  .instant-side {
+    width: auto;
+  }
+
+  .board-viewport {
+    width: 100%;
+    height: auto;
+    max-height: 68dvh;
   }
 }

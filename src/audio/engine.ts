@@ -68,6 +68,9 @@ const DEFAULT_SFX_VOLUME = 0.6;
 /** 音符盒采样：落子/建造棋子时用，播放时随机变调 */
 const NOTE_FILE = "noteblock.ogg";
 const NOTE_VOLUME = 0.65;
+/** 暂停排队音效：换一个音符盒音色（bell），与落子音区分 */
+const BELL_FILE = "bell.ogg";
+const BELL_VOLUME = 0.6;
 /** 环境音音量（源本身很轻，只在背景里若有若无） */
 const AMBIENT_VOLUME = 0.16;
 /** 配乐音量（按需求比音效小） */
@@ -193,6 +196,19 @@ class SoundEngine {
     if (this.fallback !== null) this.playFallback(relative, NOTE_VOLUME, rate);
   }
 
+  /** 暂停时的排队提示音：每下仍是随机音高，但音色与落子不同 */
+  playPauseNote(): void {
+    const semitones = Math.floor(Math.random() * 13) - 6;
+    const rate = Math.pow(2, semitones / 12);
+    const relative = "sfx/" + BELL_FILE;
+    if (this.ctx !== null && this.sfxGain !== null) {
+      if (this.ctx.state !== "running") void this.ctx.resume().catch(() => {});
+      void this.playBuffer(relative, BELL_VOLUME, rate);
+      return;
+    }
+    if (this.fallback !== null) this.playFallback(relative, BELL_VOLUME, rate);
+  }
+
   /** 建立 AudioContext 与三条音量母线 */
   private createContext(): void {
     // 老版 Safari 只暴露 webkitAudioContext
@@ -279,6 +295,7 @@ class SoundEngine {
       void this.load("sfx/" + SFX_FILE[id]);
     }
     void this.load("sfx/" + NOTE_FILE);
+    void this.load("sfx/" + BELL_FILE);
   }
 
   /**

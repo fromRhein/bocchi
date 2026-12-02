@@ -92,8 +92,12 @@ export interface GameHandlers {
   onBoardRowsChange: (rows: number) => void;
   /** 抽签前开关战争迷雾 */
   onFogChange: (enabled: boolean) => void;
-  /** 抽签前切换人机对决 / 本地双人 */
-  onModeChange: (mode: "bot" | "local") => void;
+  /** 抽签前切换回合制 / 即时制 */
+  onModeChange: (mode: "turn" | "instant") => void;
+  /** 即时制行动点档位 */
+  onInstantTierChange: (tier: 0 | 1 | 2) => void;
+  /** 只结算铁路，不结束回合 */
+  onSettleRailway: () => void;
   /** 把当前进度导出成文件 */
   onExport: () => void;
   /** 从文件恢复进度 */
@@ -109,8 +113,8 @@ export type BotCursor = { kind: "cell"; coord: Coord } | { kind: "element"; sele
 /** 主程序交给渲染层的人机对局信息 */
 export interface MatchView {
   phase: MatchPhase;
-  /** bot = 人机对决；local = 本地双人轮流操作 */
-  mode: "bot" | "local";
+  /** turn = 回合制人机；instant = 即时制人机对抗 */
+  mode: "turn" | "instant";
   humanSide: Player | null;
   botSide: Player | null;
   /** 人类输入被锁住（机器人正在操作，或还没抽签） */
@@ -124,6 +128,8 @@ export interface MatchView {
   boardRows: number;
   /** 战争迷雾：只显示当前观察者补给范围内的信息 */
   fog: boolean;
+  /** 即时制行动点档位：0=0.5/秒，1=1/秒，2=1.5/秒 */
+  instantTier: 0 | 1 | 2;
 }
 
 export type GameView = { render: (state: GameState, match: MatchView) => void };
@@ -431,6 +437,13 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     true,
   );
 
+  // 毒气消散动画：记住上一帧的毒气格，消失后 0.5 秒内用 CSS 动画淡出
+  let previousGasKeys = new Set<string>();
+  // 迷雾消散动画：上一帧被阴影盖住、这一帧露出来的格子，淡出 0.5 秒
+  let previousFogKeys = new Set<string>();
+  const fogFadeUntil = new Map<string, number>();
+  const gasFadeUntil = new Map<string, number>();
+
   /** 渲染一个格子 */
   function renderCell(
     state: GameState,
@@ -443,6 +456,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     ready: Set<string>,
     fogViewer: Player | null,
     ghost: boolean,
+    now: number,
   ): HTMLElement {
     const cell: Cell = getCell(state.board, coord.row, coord.col);
     const key = coordKey(coord);
@@ -471,9 +485,20 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       return node;
     }
 
+    // 刚散去的迷雾：盖一层与阴影相同的纹理，交给 CSS 在 0.5 秒内淡出
+    const fogFadeEnd = fogFadeUntil.get(key);
+    if (fogFadeEnd !== undefined && fogFadeEnd > now) {
+      node.append(element("div", "fog-fade"));
+    }
+
     // 毒气：预定路径是浅绿斜线，已经冒出来的毒气格是更深的绿斜线（都不铺底色）
     if (!ghost && gas.player !== null && gas.cells.has(key)) node.classList.add("zone-gas");
     if (cell.gas) node.classList.add("gas-filled");
+    // 刚消失的毒气格：盖一层绿色，交给 CSS 动画在 0.5 秒内淡出
+    const fadeEnd = gasFadeUntil.get(key);
+    if (!cell.gas && fadeEnd !== undefined && fadeEnd > now) {
+      node.append(element("div", "gas-fade"));
+    }
     // 炮兵火力区：红方红斜线、蓝方蓝斜线，与要塞保护的淡底色区分开
     if (!ghost && fire.player !== null && fire.cells.has(key)) node.classList.add("fire-" + fire.player);
     // 要塞保护范围（红蓝各自显示，淡底色）
@@ -679,30 +704,20 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   /** 抽签 / 结束遮罩（每次渲染重建，避免叠层） */
   let matchOverlay: HTMLElement | null = null;
 
-  /** 顶部对局信息：谁执哪一方、机器人是否正在操作 / 本地模式当前轮到谁 */
-  function renderMatchInfo(match: MatchView, state: GameState, fogActive: boolean): HTMLElement {
+  /** 顶部对局信息：谁执哪一方、机器人是否正在操作 */
+  function renderMatchInfo(match: MatchView, _state: GameState, fogActive: boolean): HTMLElement {
     const box = element("div", "match-info");
     const sideName = (player: Player): string => {
       const color = player === "red" ? "红方" : "蓝方";
+      if (match.mode === "instant") return color;
       return color + (player === "red" ? "（先手）" : "（后手）");
     };
-    if (match.mode === "local") {
-      if (match.phase === "draw") {
-        box.append(element("div", "match-line", "本地双人：等待开始"));
-        return box;
-      }
-      box.append(
-        element("div", "match-line", "本地双人"),
-        element("div", "match-line", "当前：" + sideName(state.currentPlayer)),
-      );
-      return box;
-    }
     if (match.phase === "draw" || match.humanSide === null || match.botSide === null) {
       box.append(element("div", "match-line", "还没有抽签"));
       return box;
     }
     box.append(
-      element("div", "match-line", "你：" + sideName(match.humanSide)),
+      element("div", "match-line", (match.mode === "instant" ? "即时制 · " : "") + "你：" + sideName(match.humanSide)),
       element("div", "match-line", "机器人：" + sideName(match.botSide)),
     );
     if (match.botThinking && !fogActive) {
@@ -751,31 +766,31 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (match.phase === "playing") return null;
     const overlay = element("div", "match-overlay");
     const card = element("div", "match-card");
-    const isLocal = match.mode === "local";
+    const isInstant = match.mode === "instant";
     if (match.phase === "draw") {
       // 对局前设置放左栏，README 放右栏
       card.classList.add("draw");
       const left = element("div", "match-left");
-      // 模式切换放在左栏顶部：人机对决 / 本地双人
+      // 模式切换放在左栏顶部：回合制 / 即时制
       const modeRow = element("div", "mode-row");
-      const modeButton = (mode: "bot" | "local", label: string) => {
+      const modeButton = (mode: "turn" | "instant", label: string) => {
         const button = element("button", "mode-button" + (match.mode === mode ? " active" : ""), label);
         button.dataset.mode = mode;
         button.addEventListener("click", () => handlers.onModeChange(mode));
         return button;
       };
-      modeRow.append(modeButton("bot", "人机对决"), modeButton("local", "本地双人"));
+      modeRow.append(modeButton("turn", "回合制"), modeButton("instant", "即时制"));
       left.append(
         modeRow,
-        element("div", "match-title", isLocal ? "本地双人" : "人机对决"),
+        element("div", "match-title", isInstant ? "即时制" : "回合制"),
         element(
           "p",
           "match-text",
-          isLocal ? "红方先手，双方轮流操作。" : "抽签决定先后手：先手执红方。",
+          isInstant ? "双方同时行动；抽签决定你执红方还是蓝方。" : "抽签决定你执红方还是蓝方，红方先手。",
         ),
       );
 
-      if (!isLocal) {
+      if (!isInstant) {
         const thinkRow = element("div", "config-row");
         thinkRow.append(element("span", "config-label", "思考时间"));
         const seg = element("div", "seg-row");
@@ -795,7 +810,26 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         thinkRow.append(seg);
         left.append(thinkRow, element("p", "match-hint", "时间越长算得越深，机器人每回合最多想这么久。"));
       } else {
-        left.append(element("p", "match-hint", "同一台设备上轮流操作，不需要机器人。"));
+        // 即时制：行动点增长档位（不选思考时间）
+        const tierRow = element("div", "config-row");
+        tierRow.append(element("span", "config-label", "行动点速度"));
+        const tierSeg = element("div", "seg-row");
+        const tierNames = ["0.5 点/秒", "1 点/秒", "1.5 点/秒"];
+        for (const tier of [0, 1, 2] as const) {
+          const button = element(
+            "button",
+            "seg-button" + (match.instantTier === tier ? " active" : ""),
+            tierNames[tier],
+          );
+          button.dataset.tier = String(tier);
+          button.addEventListener("click", () => {
+            handlers.onInstantTierChange(tier);
+            for (const child of tierSeg.children) child.classList.toggle("active", child === button);
+          });
+          tierSeg.append(button);
+        }
+        tierRow.append(tierSeg);
+        left.append(tierRow, element("p", "match-hint", "行动点自动增长；暂停时操作排队，取消暂停后统一生效。"));
       }
 
       // 棋盘大小：只选行数，列数按 1.6 倍自动算；拖动时不整页重绘，避免滑块丢焦点
@@ -822,8 +856,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       boardRow.append(element("span", "config-label", "棋盘大小"), boardSlider, boardLabel);
       left.append(boardRow);
 
-      // 战争迷雾只在人机模式可选；本地双人没有阴影
-      if (!isLocal) {
+      // 战争迷雾在两种人机模式都可选
+      {
         const fogRow = element("div", "config-row");
         const fogLabel = element("label", "fog-toggle");
         const fogInput = document.createElement("input");
@@ -851,7 +885,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fileInput.value = "";
       });
       importRow.append(importButton, fileInput);
-      left.append(importRow);
+      // 即时制是实时对局，旧进度与悔棋都不再生效
+      if (!isInstant) left.append(importRow);
 
       const draw = element("button", "action-button primary", "开始对局");
       draw.dataset.action = "draw";
@@ -876,7 +911,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     } else {
       const humanWon = state.winner !== null && state.winner === match.humanSide;
       card.append(
-        element("div", "match-title", isLocal ? "对局结束" : humanWon ? "你赢了！" : "机器人获胜"),
+        element("div", "match-title", humanWon ? "你赢了！" : "机器人获胜"),
         element("p", "match-text", (state.winner === "red" ? "红方" : "蓝方") + "获胜。"),
       );
       const restart = element("button", "action-button primary", "再来一局");
@@ -948,12 +983,17 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const box = element("div", "panel turn-box");
     const row = element("div", "panel-row");
     const dot = element("span", "turn-dot " + state.currentPlayer);
-    // 阴影下机器人铺铁路时，按钮文案也不能提前泄露它的计划
-    const label =
-      !ghost && state.selectedPiece === "railway" && state.railPlan.length > 0
-        ? "进入下一回合（铺设铁路）"
-        : "进入下一回合";
-    const endTurn = element("button", "action-button primary end-turn", label);
+    // R28：铺铁路与结束回合拆开；铺完还能继续开炮 / 拆除
+    const pendingRail =
+      !ghost && state.selectedPiece === "railway" && state.railPlan.length > 0 && !state.turnUsed;
+    row.append(dot);
+    if (pendingRail) {
+      const settle = element("button", "action-button primary settle-rail", "铺设铁路（" + state.railPlan.length + " 格）");
+      settle.dataset.action = "settleRailway";
+      settle.addEventListener("click", () => handlers.onSettleRailway());
+      row.append(settle);
+    }
+    const endTurn = element("button", "action-button primary end-turn", "下一回合");
     endTurn.dataset.action = "endTurn";
     endTurn.addEventListener("click", () => handlers.onEndTurn());
     const undoButton = element("button", "action-button ghost", "悔棋");
@@ -964,7 +1004,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     exportButton.addEventListener("click", () => handlers.onExport());
     const rulesButton = element("button", "action-button ghost", "查看规则");
     rulesButton.addEventListener("click", () => openRules());
-    row.append(dot, endTurn, undoButton, exportButton, rulesButton);
+    row.append(endTurn, undoButton, exportButton, rulesButton);
     box.append(row);
     if (state.winner) {
       box.append(element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"));
@@ -983,6 +1023,19 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const fire = fireZoneCells(state);
     const gas = gasZoneCells(state);
     const ready = readyActionCells(state, supply);
+    // 统计这一帧还存在的毒气格；上一帧有、这一帧没有的格子开始 0.5 秒淡出
+    const now = performance.now();
+    const currentGas = new Set<string>();
+    for (let row = 1; row <= state.board.length; row++) {
+      const cols = state.board[row - 1]?.length ?? 0;
+      for (let col = 1; col <= cols; col++) {
+        if (getCell(state.board, row, col).gas) currentGas.add(row + "," + col);
+      }
+    }
+    for (const key of previousGasKeys) {
+      if (!currentGas.has(key)) gasFadeUntil.set(key, now + 500);
+    }
+    previousGasKeys = currentGas;
 
     const rows = state.board.length;
     const cols = state.board[0]?.length ?? BOARD_COLS;
@@ -990,12 +1043,31 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     boardEl.style.setProperty("--rows", String(rows));
     boardEl.style.setProperty("--cols", String(cols));
     // 战争迷雾只在人机模式生效，并且站在人类玩家一侧
-    const fogActive = match.fog && match.mode === "bot";
+    const fogActive = match.fog;
     // 机器人回合 + 战争迷雾：隐藏所有会泄露它正在做什么的临时反馈（音效照旧）
     const ghost = fogActive && match.locked;
     wrapper.classList.toggle("fog-bot-turn", ghost);
     let fogViewer: Player | null = null;
     if (fogActive) fogViewer = match.humanSide ?? state.currentPlayer;
+
+    // 统计这一帧的迷雾格；上一帧有、这一帧没有的格子开始 0.5 秒淡出
+    const currentFog = new Set<string>();
+    if (fogViewer !== null) {
+      const viewerSupply = supply[fogViewer];
+      for (let row = 1; row <= rows; row++) {
+        const cols = state.board[row - 1]?.length ?? 0;
+        for (let col = 1; col <= cols; col++) {
+          const cell = getCell(state.board, row, col);
+          const key = row + "," + col;
+          const fogged = !viewerSupply.has(key) && !(cell.piece !== null && cell.piece.owner === fogViewer);
+          if (fogged) currentFog.add(key);
+        }
+      }
+    }
+    for (const key of previousFogKeys) {
+      if (!currentFog.has(key)) fogFadeUntil.set(key, now + 500);
+    }
+    previousFogKeys = currentFog;
 
     boardEl.innerHTML = "";
     // 补给链路铺在棋格底纹之上、棋子之下
@@ -1014,6 +1086,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
             ready,
             fogViewer,
             ghost,
+            now,
           ),
         );
       }

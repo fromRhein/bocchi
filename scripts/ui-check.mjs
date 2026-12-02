@@ -275,41 +275,63 @@ try {
   }));
   log("旧存档屏障样式", await (await cellAt(1, 1)).locator(".piece").getAttribute("class"));
 
-  // ---------- 场景 C：本地双人 + 战争迷雾 + 工兵图标 ----------
+  // ---------- 场景 C：即时制 + 行动点 + 暂停队列 ----------
   await page.goto(base, { waitUntil: "load" });
-  await page.waitForSelector('[data-mode="local"]');
+  await page.waitForSelector('[data-mode="instant"]');
   log("模式按钮数", await page.locator(".mode-button").count());
-  await page.click('[data-mode="local"]');
+  await page.click('[data-mode="instant"]');
   await page.waitForTimeout(100);
-  log("本地模式标题", await page.locator(".match-title").textContent());
-  log("本地隐藏思考时间", await page.locator(".seg-button").count());
-  log("本地隐藏迷雾开关", await page.locator('[data-fog="toggle"]').count());
-  log("本地开始按钮", await page.locator('[data-action="draw"]').textContent());
+  log("即时制标题", await page.locator(".match-title").textContent());
+  log("即时制档位", await page.locator("[data-tier]").allTextContents());
+  log("即时制隐藏思考时间", await page.locator("[data-think]").count());
+  log("即时制隐藏载入", await page.locator('[data-action="import"]').count());
+  log("即时制迷雾开关", await page.locator('[data-fog="toggle"]').count());
+  await page.click('[data-tier="2"]');
+  await page.check('[data-fog="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
-  log("本地开局状态", await page.evaluate(() => {
+  await page.waitForFunction(() => window.__bocchi.getMatch().mode === "instant" && window.__bocchi.getInstant() !== null);
+  log("即时制开局", await page.evaluate(() => {
     const match = window.__bocchi.getMatch();
-    const state = window.__bocchi.getState();
-    return { phase: match.phase, mode: match.mode, fog: match.fog, humanSide: match.humanSide, current: state.currentPlayer };
+    const instant = window.__bocchi.getInstant();
+    return { mode: match.mode, phase: match.phase, tier: instant.tier, rate: instant.apRate, rows: instant.rows, cells: document.querySelectorAll(".cell").length, fogCells: document.querySelectorAll(".cell.fog").length, apText: document.querySelector(".ap-value")?.textContent };
   }));
-  log("本地迷雾格数", await page.locator(".cell.fog").count());
-  log("本地己方大本营不雾", await page.locator('.cell[data-row="2"][data-col="1"]').evaluate((el) => el.classList.contains("fog")));
-  log("本地敌方大本营不雾", await page.locator('.cell[data-row="8"][data-col="16"]').evaluate((el) => el.classList.contains("fog")));
-  log("本地红方补给线", await page.locator(".supply-line.red").count());
-  log("本地蓝方补给线", await page.locator(".supply-line.blue").count());
-  await page.screenshot({ path: ".tmp/fog.png" });
-
-  await page.locator(".palette-item").first().click();
-  await (await cellAt(2, 2)).click();
-  log("本地红方落子", await page.evaluate(() => window.__bocchi.getState().board[1][1].piece?.type));
-  await page.locator(".end-turn").click();
-  log("本地换手后当前方", await page.evaluate(() => window.__bocchi.getState().currentPlayer));
-  await page.locator(".end-turn").click();
-  await (await cellAt(2, 2)).click();
-  await page.locator('[data-action="upgrade"]').click();
-  log("升级后的单位", await page.evaluate(() => window.__bocchi.getState().board[1][1].piece?.type));
-  await page.screenshot({ path: ".tmp/sapper.png" });
-
+  await page.waitForFunction(() => window.__bocchi.getInstant().ap >= 1.5, undefined, { timeout: 15000 });
+  await page.evaluate(() => document.querySelector('[data-action="pause"]')?.click());
+  await page.waitForTimeout(120);
+  const pausedAt = await page.evaluate(() => { const s = window.__bocchi.getInstant(); return { ap: s.ap, time: s.time }; });
+  await page.waitForTimeout(400);
+  log("即时制暂停冻结", await page.evaluate((before) => {
+    const s = window.__bocchi.getInstant();
+    return { paused: s.paused, apSame: Math.abs(s.ap - before.ap) < 0.0001, timeSame: Math.abs(s.time - before.time) < 1 };
+  }, pausedAt));
+  await page.evaluate(() => document.querySelector('[data-choice="barrier"]')?.click());
+  await page.waitForTimeout(100);
+  log("即时制暂停可建造提示", await page.locator(".cell.hint").count());
+  await page.evaluate(() => document.querySelector(".cell.hint")?.click());
+  await page.waitForTimeout(120);
+  log("即时制暂停排队", await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    return { queue: s.queue.length, jobs: s.jobs.length, message: s.message, jobDom: document.querySelectorAll(".job").length };
+  }));
+  await page.evaluate(() => document.querySelector('[data-action="pause"]')?.click());
+  await page.waitForTimeout(180);
+  log("即时制恢复执行", await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    return { paused: s.paused, queue: s.queue.length, jobs: s.jobs.length, jobDom: document.querySelectorAll(".job").length };
+  }));
+  await page.waitForTimeout(700);
+  log("即时制队列完成", await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    return { jobs: s.jobs.length, railCount: document.querySelectorAll(".rail-seg").length };
+  }));
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(150);
+  log("空格暂停", await page.evaluate(() => window.__bocchi.getInstant().paused));
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(150);
+  log("空格继续", await page.evaluate(() => window.__bocchi.getInstant().paused));
+  await page.screenshot({ path: ".tmp/instant.png" });
   // ---------- 场景 D：机器人操作延迟 0.5 秒 ----------
   await page.goto(withParams({ first: "bot" }), { waitUntil: "load" });
   await page.waitForSelector('[data-action="draw"]');
@@ -327,12 +349,12 @@ try {
   await page.screenshot({ path: "ui-check.png" });
 
   // ---------- 场景 E：R26 音符盒、README 渲染、棋盘缩放 ----------
-  await page.goto(base, { waitUntil: "load" });
-  await page.waitForSelector('[data-mode="local"]');
+  await page.goto(withParams({ first: "human" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-mode="turn"]');
   await page.evaluate(() => {
     window.__audioLog.length = 0;
   });
-  await page.click('[data-mode="local"]');
+  await page.click('[data-mode="turn"]');
   await page.waitForTimeout(80);
   const drawClickCount = await page.evaluate(
     () => window.__audioLog.filter((item) => Math.abs(item.duration - 0.279646) < 0.02).length,
@@ -355,32 +377,31 @@ try {
     noteRates.push(...result.rates);
     return result;
   };
+  const placeInfantry = async () => {
+    await page.locator(".palette-item").first().click();
+    await page.locator(".cell.hint").first().click();
+    await page.waitForTimeout(120);
+  };
 
-  await page.locator(".palette-item").first().click();
-  await (await cellAt(2, 2)).click();
-  await page.waitForTimeout(120);
+  await placeInfantry();
   const firstNote = await readNotes();
   log("对局内第一次落子音", firstNote);
   await page.locator(".end-turn").click();
-  await page.waitForTimeout(80);
+  await waitHumanTurn();
   await page.evaluate(() => {
     window.__audioLog.length = 0;
   });
 
-  await page.locator(".palette-item").first().click();
-  await (await cellAt(9, 15)).click();
-  await page.waitForTimeout(120);
+  await placeInfantry();
   const secondNote = await readNotes();
   log("对局内第二次落子音", secondNote);
   await page.locator(".end-turn").click();
-  await page.waitForTimeout(80);
+  await waitHumanTurn();
   await page.evaluate(() => {
     window.__audioLog.length = 0;
   });
 
-  await page.locator(".palette-item").first().click();
-  await (await cellAt(3, 2)).click();
-  await page.waitForTimeout(120);
+  await placeInfantry();
   const thirdNote = await readNotes();
   log("对局内第三次落子音", thirdNote);
   log("落子音高随机", new Set(noteRates.map((rate) => rate.toFixed(3))).size >= 2);
@@ -419,6 +440,22 @@ try {
   await page.waitForTimeout(150);
   const zoomPinch = await page.evaluate(() => Number(document.querySelector(".board")?.dataset.zoom ?? 0));
   log("双指放大棋盘", { before: pinchBefore, after: zoomPinch, bigger: zoomPinch > pinchBefore });
+
+  // ---------- 场景 F：回合制铁路与下一回合按钮分开 ----------
+  await page.goto(withParams({ first: "human" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-action="draw"]');
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await page.locator('[data-choice="railway"]').click();
+  await page.locator(".cell.hint").first().click();
+  await page.waitForTimeout(120);
+  log("铁路计划格数", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
+  log("铁路结算按钮", await page.locator('[data-action="settleRailway"]').textContent());
+  log("下一回合按钮", await page.locator(".end-turn").textContent());
+  await page.locator('[data-action="settleRailway"]').click();
+  await page.waitForTimeout(120);
+  log("铁路结算后计划", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
+  log("铁路结算后已用动作", await page.evaluate(() => window.__bocchi.getState().turnUsed));
 } catch (error) {
   log("failed", String(error));
   try {

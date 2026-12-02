@@ -45,7 +45,7 @@ D:/bocchi
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 1 秒节奏 / 本地双人 / 音效与缩放；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染与 WebAudio 采样）
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 即时制 / 音效与缩放 / 铁路按钮；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染与 WebAudio 采样）
 │  ├─ visual-r10.mjs   R10 视觉取证（火力斜线/毒气阴影/保护底色/大本营外框/黄点）并截图
 │  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
 │  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
@@ -63,7 +63,7 @@ D:/bocchi
 ├─ public/audio/       生产音频：sfx/*.ogg、ambient/open_air.ogg、music/theme.ogg
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
-│  ├─ main.ts          应用入口：取 #app，装配状态与界面
+│  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面
 │  ├─ style.css        全局样式（棋盘、棋子、候选栏、高亮）
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
 │  ├─ audio/
@@ -75,7 +75,12 @@ D:/bocchi
 │  │  ├─ rules.ts      接壤判定、单位可落格、铁路可铺判定、要塞保护
 │  │  ├─ effects.ts    炮击/爆炸/展开/毒气蔓延与补给同步/胜负
 │  │  ├─ rules.test.ts 规则层单测
-│  │  └─ game.ts       游戏状态与点击处理
+│  │  └─ game.ts       回合制游戏状态与点击处理（含 R28 的 settleRailway）
+│  ├─ instant/
+│  │  ├─ engine.ts    即时制引擎：AP、建造 / 移动 / 毒气计时、暂停队列、补给冷却、单位上限
+│  │  ├─ bot.ts       即时制机器人：300ms 决策 + 优先级启发式
+│  │  ├─ ui.ts        即时制界面：AP 条、暂停 / 重开、调色板、进度 / 冷却条、迷雾、缩放
+│  │  └─ instant.test.ts 即时制引擎单测
 │  ├─ ai/
 │  │  ├─ moves.ts      机器人候选枚举 / 推演执行 / 点击序列展开（15 种机制）
 │  │  ├─ evaluate.ts   局面打分（子力、补给、推进、毒气、火力区、大本营）
@@ -100,9 +105,9 @@ D:/bocchi
 
 - `pnpm dev`：开发服务器（http://127.0.0.1:5173）
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
-- `pnpm test`：规则层单测
-- `pnpm ui-check`：用真实浏览器跑一遍全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
-- 对局前卡片可选思考时间 1/3/5 秒、棋盘行数 5~20、战争迷雾；设置存在 `match`，不走 URL 参数；`?botms` 只控制机器人点击延迟（默认 500ms）。
+- `pnpm test`：全部单测（回合制规则、AI 搜索、行为回归、即时制引擎）
+- `pnpm ui-check`：用真实浏览器跑六场景全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
+- 对局前卡片可选玩法（回合制 / 即时制）；回合制思考时间 1/3/5 秒，即时制行动点档位 0.5/1/1.5 每秒；棋盘行数 5~20、战争迷雾两种玩法都可选。设置存在 `match`，不走 URL 参数；`?botms` 只控制回合制机器人点击延迟（默认 500ms）。
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做配乐动态压缩 `public/audio/music/theme.ogg`（需根目录有源曲 `*.m4a`）
@@ -159,10 +164,16 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 **回合状态机**（`src/game/game.ts`）
 - 一轮动作集合：建造 / 爆炸 / 展开 / 开炮 / 转向 / 沿铁路移动 / 升级为工兵 / 工兵拆除，只能选一个；做完不自动换手，必须点「进入下一回合」。
 - 工兵拆除是唯一「不占本回合行动」的动作：用独立的 `demolitionUsed` 标记，拆完仍可建造或开炮。
-- `settle(state)`：双方 `syncGasSupply` + `applyAllGasEffects` + `refreshVictory`；所有改动棋盘的动作末尾都调用。
-- `endTurn`：`railPlan` 非空且未行动 → `canPlaceRailway` 校验后铺轨；随后 settle、清空临时选择、换手并调用 `startTurn`。`startTurn` 清空 `turnUsed / demolitionUsed / firedArtillery / movedArtillery / deployedArtillery / turnedArtillery / resupplyLockedArtillery`，`turnNumber++`、`historyTurnStart = history.length`，先 `decayGasForPlayer`（旧毒气从最先生成的一格消散）再 `spreadGasForPlayer`。
+- `settle(state)`：双方 `syncGasSupply` + `applyAllGasEffects` + `refreshVictory`；R28 起同时调 `syncArtillerySupply` 刷新炮兵补给状态，所有改动棋盘的动作末尾都调用。
+- `endTurn`：若 `railPlan` 非空且未行动，先调 `settleRailway`（铺轨、消耗本回合行动，之后仍可开炮 / 拆除）；已无待结算铁路时 `pushHistory`、`emit("endturn")`、`startTurn` 换手。`startTurn` 清空回合状态、`turnNumber++`、`historyTurnStart = history.length`，先 `decayGasForPlayer` 再 `spreadGasForPlayer`。
 - `handleCellClick` 顺序：胜负已定→返回；`placingType`/`turning` 等朝向→返回；`demolish` 点选（同类上限 2 格，重复点取消）；`aiming` 选目标；`moving` 选落点；`selectedPiece` 建造 / 铁路点选；否则点棋子开菜单（先判补给，未补给提示「该单位脱离补给，没有行动能力」）。
 - `availableOptions`：步兵→爆炸 + 升级为工兵；工兵→混拆（铁路 / 屏障合计 2 格，仅 `!demolitionUsed`）+ 升级后的下一己方回合起可免费爆炸；要塞→展开（`!expanded`）；炮兵→开炮（每门每回合 1 次、未被毒气瘫痪、未移动、非刚部署、未转向、未因重连补给锁定）/ 转向 / 沿铁路移动（`!turnUsed`、未开炮、未转向、有目标）；毒气→转向（`gasTurnReady`）。开炮、工兵拆除、工兵爆炸不占本回合行动，其余动作要求 `!turnUsed`。
+
+**即时制引擎**（`src/instant/engine.ts`，R28）
+- `InstantState` 与 `GameState` 完全分开：`board/rows/fog/humanSide/botSide/tier/apRate/ap/botAp/time/paused/winner/queue/jobs/moves/clocks/events/message/selected/mode/placeChoice/...`；双方各有独立 AP 池，`tick` 每 100ms 推进时间与 AP、`syncSupplyClocks`、建造 / 移动 / 毒气，最后判胜负。
+- 建造与动作进入 `jobs`（耗时）或 `moves`（铁路移动每 0.5 秒一格）；完成时校验目标是否仍有效，失败按 `cost` 退还 AP。`payAndRun` 是统一入口：暂停时只入队并预扣 AP，恢复后按入队顺序执行，队列无上限。
+- `unitLimitReached` 同时统计棋盘、建造中 jobs 与暂停队列里的 `choice`；每方最多 3 炮兵、3 毒气，`placeAt` / `placeableCells` 与 UI 调色板都走同一判定。
+- `PieceClock { readyAt, builtAt, nextGasAt, gasTurnAt, supplied }`；`syncSupplyClocks` 在每帧 `tick` 与 `afterBoardChange` 调用，失补给→重连时炮兵 / 工兵重设 5 秒、毒气与转向重设 3 秒。升级、爆炸、要塞展开、转向、移动都补 `isSuppliedAt` 门槛。
 
 **建造判定** `canPlacePiece`（顺序短路）
 1. 越界 / 已有棋子 / 有毒气 → 否；
@@ -258,15 +269,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
   - 脱离补给 `.piece.cutoff`（R10）：**双方都判**（`!supply[piece.owner].has(key)`），并用颜色区分阵营——红方灰红 `#b98d88`、蓝方灰蓝 `#8e9cc0`、中立灰 `#7d7a74`，不再用 `grayscale` 滤镜。
   - 大本营步兵 `.piece.base::before`：`isInfantryLike` 且坐标 ∈ `baseInfantryCells(owner)` 时加一圈 `2px solid currentColor` 圆角外框，颜色跟随自身阵营。
   - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵，R20 补状态）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 非刚部署（`deployedArtillery`）+ 未转向（`turnedArtillery`）+ 未因重连补给锁定（`resupplyLockedArtillery`）+ 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
-- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵/毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「进入下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则」，左侧只有红/蓝圆点（`.turn-dot.red|blue`）。
+- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵 / 毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「铺设铁路（N 格，仅未结算时）/ 下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则」，左侧只有红 / 蓝圆点（`.turn-dot.red|blue`）。
 - 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 粗斜体 / 斜体 / 链接 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
-- 人机对局层（R14，R16 加本地模式，R20 加设置）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（人机：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；本地：「本地双人」+「当前：红方（先手）」）与 `.match-overlay`。`draw` 阶段卡片改为两栏（R25）：左栏是模式按钮、标题/说明、思考时间三档（仅人机）、棋盘大小滑块、战争迷雾开关、载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段人机显示「你赢了！/机器人获胜」、本地显示「对局结束」+「红方获胜 / 蓝方获胜」+「再来一局」。遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 人机对局层（R14，R20 加设置，R28 加即时制）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（回合制：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；即时制：「即时制 · 你：红方」/「机器人：蓝方」）与 `.match-overlay`。`draw` 阶段卡片为两栏（R25）：左栏是模式按钮（回合制 / 即时制）、标题 / 说明、思考时间三档（仅回合制）或行动点档位（仅即时制）、棋盘大小滑块、战争迷雾开关、回合制载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段显示「你赢了！/ 机器人获胜」「再来一局」；遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。迷雾人机模式下再加 `.fog-bot-turn`（R25）：不画红点、朝向浮层、行动菜单和临时高亮，候选栏不渲染 `.disabled`，并用 CSS 抵消 `.bot-turn` 的灰度，做到机器人操作全不可见。
-- 对局前设置（R20，R25 改思考档）：思考时间用三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），点击只调 `handlers.onThinkChange` 并本地切换选中态；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，只在人机模式显示）；「载入进度」按钮触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog`。
-- 模式切换（R16）：卡片顶部两个按钮（`data-mode="bot"` / `data-mode="local"`，选中态加 `.active`）；本地模式隐藏思考时间行、「时间越长…」提示与战争迷雾开关，保留棋盘大小和载入，主按钮文案「开始对局」，`.match-info` 不显示「你/机器人」而是「本地双人」+ 当前行棋方；本地对局**不加** `.bot-turn`、不灰化、不画红点、不等待机器人延迟。
+- 对局前设置（R20，R25 改思考档，R28 加即时制）：模式按钮 `data-mode="turn|instant"`；回合制思考时间三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），即时制行动点三段（`data-tier` 0/1/2，文案 0.5/1/1.5 每秒）；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，两种玩法都显示）；「载入进度」按钮只在回合制显示并触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog / instantTier`。
+- 模式切换（R16，R28 改版）：卡片顶部两个按钮 `data-mode="turn|instant"`，选中态加 `.active`；即时制隐藏思考时间、「时间越长…」提示与载入进度，改显示行动点档位；两种模式都可选战争迷雾。切换只改 `match.mode` 并重绘抽签卡片，不开始对局。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（最大 20×32=640 格也无性能问题）。
-- 战争迷雾（R20 起，R21 收紧）：只在 `match.mode === "bot"` 且 `match.fog` 为真时生效（`fogActive`），`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路/毒气/棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线）、已选格叠 `.fog-range-picked`（实线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。机器人回合时 `ghost = fogActive && match.locked`（R25），上述临时反馈、朝向浮层、行动菜单、拆除面板、候选栏 active/disabled 与回合按钮的铁路文案都不渲染。本地模式无迷雾开关，`startMatch` / `backToDraw` / `importProgress` / `onModeChange` 都强制 `fog=false`。
+- 战争迷雾（R20 起，R21 收紧，R28 扩到即时制）：回合制渲染里 `fogActive = match.fog`，`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路 / 毒气 / 棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线）、已选格叠 `.fog-range-picked`（实线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。机器人回合时 `ghost = fogActive && match.locked`（R25），上述临时反馈、朝向浮层、行动菜单、拆除面板、候选栏 active/disabled 与回合按钮的铁路文案都不渲染。即时制在 `src/instant/ui.ts` 用自己的 `state.fog` 与玩家补给判定迷雾，机器人始终有完整信息。
 - 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。迷雾人机机器人回合（ghost）不创建这层浮层。
 
 
@@ -371,6 +382,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **音符盒不能走同 Id 冷却（R26）**：连续落子若仍走 `play()` 的 40ms 去重，第二次点击会被吞掉；`playNote()` 必须绕过去重，用随机半音的 `playbackRate` 直接起新的 BufferSource。
 - **按钮音要按阶段收口（R26）**：全局 click 只保留在 `match.phase === "draw"`，同时 `flushSounds` 必须忽略规则层的 `click` 事件，否则「开始界面有音、对局内仍有咔哒」会同时出现。
 
+- **即时制迷雾开关失效（R28）**：只在渲染层判断 `match.fog` 不够，`InstantState` 必须自己保存 `fog` 并传给 `createInstantState`；否则无论开关如何都会盖迷雾。
+- **暂停队列按含队列上限会误拒（R28）**：恢复时执行旧的 `placeAt` 若仍带 `includeQueue=true`，会把尚未出队的自己算进数量上限；队列里的命令执行时必须只统计棋盘 + 建造中 jobs。
+- **补给时钟只在棋盘变化后同步会漏（R28）**：毒气切断补给、铁路移动等可能发生在 tick 中；`syncSupplyClocks` 必须每帧 `tick` 与 `afterBoardChange` 都调用，重连冷却才不会迟一帧或永久不触发。
+- **队列提示泄露操作（R28）**：暂停排队与恢复提示不能带条数或具体棋子名；统一成「操作已进入队列，恢复后统一生效」「已恢复，队列中的操作已生效」。
+- **队列闭包不校验目标仍有效（R28）**：恢复时目标可能已被摧毁 / 移动 / 转向；每个队列命令都要重新校验 `pieceAt`、冷却与 `expanded` 等状态，失败退款，不能盲目执行。
+- **即时制 window 监听泄漏（R28）**：`pointermove/pointerup/pointercancel` 挂在 window 上，视图销毁时必须移除并清掉合成 click 计时器，否则重开一局会叠加缩放监听。
+- **即时制按钮点击双响（R28）**：即时制有独立的 `finishInstantAction` 音效链，文档级 click 在 `match.mode === "instant"` 时必须直接返回；规则 / 重开 / 取消等没有规则层事件的按钮由 `ui.ts` 自己补 `playNote`。
+- **旧策略文档写了不存在的文件（R28）**：R28 落地是 `src/instant/engine.ts`、`bot.ts`、`ui.ts`，没有 `types.ts` / `view.ts`；归档时以实际文件为准，不能照抄规划稿。
+
 ### 3.9 部署与公网访问
 
 本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
@@ -395,14 +415,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.10 音频系统（R4）
 
-- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（19 个）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
-- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外只有 `unlock()` / `play(id)` / `playNote()` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 19 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却（R24：按钮音与动作音同帧命中时只响一次）。`fetch + decodeAudioData` 的结果按路径缓存在 Map 里，同一文件并发只解码一次；`visibilitychange` 回前台补一次 `resume()`。`playNote()` 专供出棋音：每次随机 ±6 半音设置 `playbackRate = 2^(n/12)`，不走同 Id 冷却，连续落子不会吞音。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。任一步失败（无 AudioContext、解码失败）回退 `HTMLAudioElement`，功能不倒退。
+- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（20 个，R28 新增 `bell.ogg`）、`ambient/open_air.ogg`、`music/theme.ogg`，Vite 会原样复制到 `dist/` 与 `docs/`。
+- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外有 `unlock()` / `play(id)` / `playNote()` / `playPauseNote()` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `theme.ogg` 与 `open_air.ogg` 两条循环长音轨、后台预解码 20 个音效；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却。`playNote()` 专供出棋音：每次随机 ±6 半音设置 `playbackRate = 2^(n/12)`，不走同 Id 冷却；`playPauseNote()` 用 `bell.ogg` 同样随机半音，供即时制暂停 / 排队。任一步失败回退 `HTMLAudioElement`。三条母线音量 music 0.12 / ambient 0.16 / sfx 0.9。
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
 - **音效素材溯源与替换（R6）**：用 `find … -printf '%s %p\n'` 建"字节数 → 素材路径"索引，再用 `ffprobe` 时长排掉同大小的撞车项，就能反查每个音效的来源。据此发现 `fortress`=`random/anvil_land`、`artillery`=`random/anvil_use`（铁砧，mean -14 dB、峰值满幅，比配乐响 20 dB，正是"突兀"的根源）、`endturn`=`block/bell/bell_use01`（铜钟）。三者改用 `block/deepslate/place1/place3` 与 `block/calcite/place2` 的方块放置音，并各补 +6/+7/+6 dB 增益（`scripts/make-sfx.mjs`），实际响度落在 -32 dB 上下，听得见但不扎耳朵。其余 15 个音效来源一并记录在脚本注释里可按需替换。
 - **事件通道**：`GameState.events: SoundId[]` + `emit(state, id)`；规则层只登记事件，`main.ts` 的 `flushSounds()` 在每次交互后取走并播放。这样 `render()` 可以反复重绘而不会重播音效。
-- **全局按钮音与对局点击（R24 / R26 / R27）**：开始交互界面（`match.phase === "draw"`）的 `click` / `change` 仍播普通 `click`；进入对局后文档级 `click` 对 `button, .board` 补 `playNote()`，若同一次点击已由规则层产生音符事件（`click/place/fortress/artillery/poison`）就跳过，避免双响；机器人回合 `match.locked` 不发声。
+- **全局按钮音与对局点击（R24 / R26 / R27 / R28）**：开始交互界面（`match.phase === "draw"`）的 `click` / `change` 仍播普通 `click`；回合制进入对局后文档级 `click` 对 `button, .board` 补 `playNote()`，若同一次点击已由规则层产生音符事件（`click/place/fortress/artillery/poison`）就跳过；即时制文档级 click 直接返回，由 `src/instant/ui.ts` 在规则 / 重开 / 暂停 / 取消等按钮上补 `playNote()` / `playPauseNote()`；机器人回合 `match.locked` 不发声。
 - **映射（18 种事件）**：click 在开始界面是普通咔哒，对局内按钮与棋盘点击也走音符盒；place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气这四种同样走音符盒随机音高；rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
@@ -485,6 +505,20 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **补音避免双响**：文档级 `click` 在对局内仅对 `button, .board` 补 `playNote()`；若 `state.events` 中已有任一音符事件则跳过，保证按钮/棋盘点击都有声且每次只响一次。机器人回合 `match.locked` 不发声。
 - **验证**：`pnpm test` 5 文件 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2）；`pnpm exec tsc --noEmit` 与 `pnpm build` 通过（`botWorker-DaXhX0HH.js` 38.05kB、`index-zFKe4zNC.css` 12.17kB、`index-DmolDeSk.js` 89.74kB）。按用户要求未跑本地服务器与 `ui-check`，验证后直接提交。
 - **涉及文件**：`src/main.ts`、`agent.md`。
+
+### 3.21 R28：即时制、铁路按钮拆分、移除本地双人
+
+- **两种玩法**：`match.mode` 改为 `turn` / `instant`；开始弹窗顶部按钮切换。删除本地双人，只剩人机；旧存档 `mode !== turn` 一律拒绝并提示「旧版或即时制存档不能载入」。
+- **回合制铁路拆分**：`src/game/game.ts` 新增 `settleRailway(state)`：校验计划、铺轨、消耗本回合行动，之后仍可开炮 / 拆除；`endTurn` 在 `railPlan` 非空且未行动时先结算再换手。`renderTurnBox` 显示「铺设铁路（N 格）」与「下一回合」两个按钮。
+- **即时制引擎**：`InstantState` 独立于 `GameState`；AP 按 0.5 / 1 / 1.5 每秒增长，双方各一个池（`ap` / `botAp`），无上限、允许小数；`tick` 每帧推进时间、AP、补给时钟、建造 / 移动 / 毒气。
+- **动作与队列**：建造 / 升级 / 展开 / 拆除进 `jobs`，铁路移动进 `moves`（每 0.5 秒一格）；`payAndRun` 统一扣 AP，暂停时只入队并预扣、不执行。队列无上限，恢复按入队顺序执行，失败按 `cost` 退款；提示不暴露条数或具体操作。
+- **单位上限与补给冷却**：`unitLimitReached` 统计棋盘 + jobs + 暂停队列；每方最多 3 炮兵、3 毒气。`PieceClock` 增加 `supplied`，`syncSupplyClocks` 在 `tick` 与 `afterBoardChange` 调用，失补给→重连时炮兵 / 工兵重设 5 秒、毒气与转向重设 3 秒；升级 / 爆炸 / 展开 / 转向 / 移动都补 `isSuppliedAt`。
+- **即时制界面**：`src/instant/ui.ts` 负责 AP 条、暂停 / 重开 / 规则、调色板、棋子详情、建造进度、冷却条、黄点、迷雾、胜负遮罩与 0.6~2.5 缩放；销毁时移除 window 指针监听与计时器。`src/instant/bot.ts` 每 300ms 决策，优先级 fire > gasTurn > bomb > move > expand > turnArtillery > upgrade > build。
+- **音效**：`bell.ogg` 用于 `playPauseNote()`（暂停 / 排队，随机 ±6 半音、不去重）；即时制按钮 / 棋盘用 `playNote`，规则、重开、取消也有反馈；开始界面仍用普通 click。
+- **规则书**：`rules.md` 重写为 15 节，回合制与即时制并列，删除本地双人与旧模式条文。
+- **验证**：`pnpm test` 6 文件 123 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2 / instant 14）；`pnpm exec tsc --noEmit`、`pnpm build` 通过：`index-DoRRYggF.js` 126.77kB、`botWorker-BvsDhpLj.js` 38.46kB、`index-UM9bIvEk.css` 15.65kB；本地 `ui-check` exit 0、pageErrors []，覆盖即时制开局 / 暂停冻结 / 排队恢复 / 空格暂停、回合制铁路拆分与缩放音效。
+- **涉及文件**：`src/game/game.ts`、`src/instant/engine.ts`、`src/instant/bot.ts`、`src/instant/ui.ts`、`src/instant/instant.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/style.css`、`src/audio/engine.ts`、`scripts/ui-check.mjs`、`rules.md`、`public/audio/sfx/bell.ogg`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -519,3 +553,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R25 | 思考档改 1/3/5 秒；迷雾人机机器人回合进入 ghost：朝向浮层、菜单、临时高亮、红点、候选栏灰态全部隐身，按钮不加灰度，音效照常；开始弹窗改双栏，左设置右 README，底栏仓库链接 + GitHub logo + 版本号「V0.1 测试版」，Markdown 支持链接；109 个单测、构建、本地 ui-check 通过 |
 | R26 | 按钮音只保留开始交互界面，对局内规则层 `click` 静默；落子/建造改音符盒并随机 ±6 半音；Markdown 支持 `***` 粗斜体与 `*` 斜体；README 两条站内链接改为完整网页 URL；棋盘支持滚轮与双指缩放（0.6~2.5）；109 个单测、构建、本地 ui-check 通过 |
 | R27 | 对局内按钮与棋盘点击改音符盒（随机音高），开始界面保留普通 click；规则层 click 与文档级补音二选一，避免同一次点击双响；109 个单测、构建通过，按用户要求直接推送 |
+| R28 | 即时制：双方同时行动、AP 0.5/1/1.5、暂停队列（不暴露条数 / 操作名）、真实时间建造 / 冷却 / 毒气 / 移动 / 迷雾、独立机器人；回合制铁路「铺设铁路」与「下一回合」拆分；删除本地双人；补给失联重连冷却、单位上限；123 个单测、构建、本地 ui-check 通过 |

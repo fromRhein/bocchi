@@ -17,12 +17,32 @@ import {
   normalizeBarrierOwners,
   handleCellClick,
   selectPiece,
+  settleRailway,
   undo,
 } from "./game/game";
 import type { GameState } from "./game/game";
 import type { Player } from "./game/types";
 import { mountGame } from "./ui/render";
-import type { BotCursor, GameView, MatchView } from "./ui/render";
+import type { BotCursor, GameHandlers, GameView, MatchView } from "./ui/render";
+import { stepInstantBot } from "./instant/bot";
+import {
+  bomb,
+  createInstantState,
+  demolish,
+  expandFortress,
+  fire,
+  moveAlongRail,
+  pieceAt,
+  placeAt,
+  setPaused,
+  tick,
+  turnArtillery,
+  turnGas,
+  upgrade,
+} from "./instant/engine";
+import type { ActionResult, InstantState } from "./instant/engine";
+import { mountInstant } from "./instant/ui";
+import type { InstantAction, InstantHandlers, InstantView } from "./instant/ui";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app === null) {
@@ -41,10 +61,15 @@ const FORCED_FIRST = params.get("first");
 
 let state: GameState = createGame(10);
 let view: GameView;
+/** 即时制对局状态与它自己的 DOM 视图、计时器 */
+let instant: InstantState | null = null;
+let instantView: InstantView | null = null;
+let instantTimer = 0;
+let instantLastAt = 0;
 
 let match: MatchView = {
   phase: "draw",
-  mode: "bot",
+  mode: "turn",
   humanSide: null,
   botSide: null,
   locked: true,
@@ -53,6 +78,7 @@ let match: MatchView = {
   thinkMs: 1000,
   boardRows: 10,
   fog: false,
+  instantTier: 0,
 };
 
 /** 机器人本局用过的机制：覆盖奖励与「所有功能都会用」的验证都用它 */
@@ -91,8 +117,12 @@ function flushSounds(): void {
   }
 }
 
-/** 每次改动后重绘 */
+/** 每次改动后重绘：即时制走自己的视图 */
 function redraw(): void {
+  if (match.mode === "instant" && instantView !== null) {
+    instantView.render();
+    return;
+  }
   view.render(state, match);
 }
 
@@ -131,6 +161,7 @@ document.addEventListener("click", (event) => {
     if (target.closest("button, [data-ui-sound]")) audio.play("click");
     return;
   }
+  if (match.mode === "instant") return;
   if (match.locked) return;
   if (!target.closest("button, .board")) return;
   if (state.events.some((id) => NOTE_EVENTS.has(id))) return;
@@ -150,8 +181,8 @@ document.addEventListener("change", (event) => {
 /** 人类现在能否操作：必须是自己的回合、没被锁、棋局没结束 */
 function humanCanAct(): boolean {
   if (match.phase !== "playing" || match.locked || state.winner !== null) return false;
-  // 本地双人：轮到谁谁就能操作；人机对决：只有人类自己的回合能操作
-  if (match.mode === "local") return true;
+  // 即时制由 instantHandlers 判定，不走回合制的人工输入锁
+  if (match.mode !== "turn") return false;
   return state.currentPlayer === match.humanSide;
 }
 
@@ -169,33 +200,19 @@ function startMatch(): void {
   runToken += 1;
   lastPlanError = null;
   cancelPrefetch();
-  // 对局前的设置带进本局，再来一局也沿用
-  const { thinkMs, boardRows, fog, mode } = match;
-  state = createGame(boardRows);
-  usedMechanics.clear();
-  // 本地双人：不抽签、不跑机器人，红方先手直接开始
-  if (mode === "local") {
-    match = {
-      phase: "playing",
-      mode,
-      humanSide: null,
-      botSide: null,
-      locked: false,
-      botThinking: false,
-      cursor: null,
-      thinkMs,
-      boardRows,
-      // 本地双人没有阴影模式
-      fog: false,
-    };
-    redraw();
+  const { thinkMs, boardRows, fog, mode, instantTier } = match;
+  if (mode === "instant") {
+    startInstantMatch(thinkMs, boardRows, fog, instantTier);
     return;
   }
+  stopInstant();
+  state = createGame(boardRows);
+  usedMechanics.clear();
   const botFirst =
     FORCED_FIRST === "bot" ? true : FORCED_FIRST === "human" ? false : Math.random() < 0.5;
   match = {
     phase: "playing",
-    mode,
+    mode: "turn",
     humanSide: botFirst ? "blue" : "red",
     botSide: botFirst ? "red" : "blue",
     locked: false,
@@ -204,7 +221,9 @@ function startMatch(): void {
     thinkMs,
     boardRows,
     fog,
+    instantTier,
   };
+  mountTurnView();
   redraw();
   if (botFirst) {
     runToken += 1;
@@ -212,12 +231,13 @@ function startMatch(): void {
   }
 }
 
-/** 再来一局：回到抽签界面 */
+/** 再来一局：回到抽签界面（即时制会先停掉计时器并销毁自己的视图） */
 function backToDraw(): void {
   runToken += 1;
   lastPlanError = null;
   cancelPrefetch();
-  const { thinkMs, boardRows, fog, mode } = match;
+  stopInstant();
+  const { thinkMs, boardRows, fog, mode, instantTier } = match;
   state = createGame(boardRows);
   usedMechanics.clear();
   match = {
@@ -230,15 +250,16 @@ function backToDraw(): void {
     cursor: null,
     thinkMs,
     boardRows,
-    // 本地双人没有阴影模式；人机模式沿用设置
-    fog: mode === "local" ? false : fog,
+    fog,
+    instantTier,
   };
+  mountTurnView();
   redraw();
 }
 
 /** 如果现在轮到机器人，就让机器人开始操作 */
 function maybeBotTurn(): void {
-  if (match.mode !== "bot") return;
+  if (match.mode !== "turn") return;
   if (match.phase !== "playing" || state.winner !== null) return;
   if (state.currentPlayer !== match.botSide) return;
   runToken += 1;
@@ -307,12 +328,12 @@ function canPreviewNextTurn(): boolean {
 
 /** 人类每走一步就安排一次后台预计算；连续操作会取消上一份，只保留最新局面 */
 function schedulePrefetch(): void {
-  if (match.mode !== "bot" || match.phase !== "playing" || match.locked) return;
+  if (match.mode !== "turn" || match.phase !== "playing" || match.locked) return;
   if (state.winner !== null || state.currentPlayer !== match.humanSide) return;
   if (!canPreviewNextTurn()) return;
   window.clearTimeout(prefetchTimer);
   prefetchTimer = window.setTimeout(() => {
-    if (match.mode !== "bot" || match.phase !== "playing" || match.locked) return;
+    if (match.mode !== "turn" || match.phase !== "playing" || match.locked) return;
     if (state.winner !== null || state.currentPlayer !== match.humanSide) return;
     if (!canPreviewNextTurn()) return;
     const job = runPlanWorker(true, match.thinkMs);
@@ -411,7 +432,7 @@ function cursorFor(click: BotClick): BotCursor {
  * 直到把回合交还给人类或分出胜负。
  */
 async function runBotTurn(token: number): Promise<void> {
-  if (match.mode !== "bot" || match.phase !== "playing" || state.winner !== null) return;
+  if (match.mode !== "turn" || match.phase !== "playing" || state.winner !== null) return;
   match.locked = true;
   match.botThinking = true;
   redraw();
@@ -492,7 +513,7 @@ function exportProgress(): void {
   redraw();
 }
 
-/** 从导出的 JSON 恢复对局；坏文件只提示，不改当前局面 */
+/** 从导出的 JSON 恢复对局；即时制与旧版存档直接拒绝，坏文件只提示 */
 async function importProgress(file: File): Promise<void> {
   try {
     const parsed = JSON.parse(await file.text()) as ProgressFile;
@@ -500,12 +521,12 @@ async function importProgress(file: File): Promise<void> {
     if (!saved || !Array.isArray(saved.board) || saved.board.length < 5) {
       throw new Error("文件里没有有效的对局");
     }
+    // R28：本地双人已删除，即时制是实时对局，旧存档不带即时制字段，一律不载入
+    if (parsed.mode !== "turn") throw new Error("旧版或即时制存档不能载入");
     cancelPrefetch();
-    // 规则函数和渲染都读模块级棋盘尺寸，先按存档同步
     configureBoard(saved.board.length);
     state = saved;
     normalizeBarrierOwners(state);
-    // 存档里可能残留着尚未播放的音效/错误提示，载入时一律清掉
     state.events = [];
     state.buildNotice = null;
     lastPlanError = null;
@@ -522,30 +543,23 @@ async function importProgress(file: File): Promise<void> {
     state.boardRows = state.board.length;
     usedMechanics.clear();
 
-    const mode = parsed.mode === "local" ? "local" : "bot";
     const savedSide = parsed.humanSide;
-    const humanSide: Player | null =
-      mode === "local"
-        ? null
-        : savedSide === "red" || savedSide === "blue"
-          ? savedSide
-          : "blue";
-    const botSide: Player | null =
-      mode === "local" || humanSide === null ? null : humanSide === "red" ? "blue" : "red";
+    const humanSide: Player = savedSide === "red" || savedSide === "blue" ? savedSide : "blue";
     match = {
       phase: state.winner !== null ? "over" : "playing",
-      mode,
+      mode: "turn",
       humanSide,
-      botSide,
+      botSide: humanSide === "red" ? "blue" : "red",
       locked: state.winner !== null,
       botThinking: false,
       cursor: null,
       thinkMs: Math.max(1000, Math.min(5000, Math.round(parsed.thinkMs ?? 1000))),
       boardRows: state.board.length,
-      // 旧存档可能带着本地模式 + 迷雾，载入时按本地无阴影处理
-      fog: mode === "bot" && Boolean(parsed.fog),
+      fog: Boolean(parsed.fog),
+      instantTier: match.instantTier,
     };
     state.message = "已载入进度";
+    mountTurnView();
     redraw();
     maybeBotTurn();
   } catch (error) {
@@ -555,7 +569,7 @@ async function importProgress(file: File): Promise<void> {
   }
 }
 
-view = mountGame(app, {
+const turnHandlers: GameHandlers = {
   onSelectPalette(choice) {
     if (!humanCanAct()) return;
     selectPiece(state, choice);
@@ -578,12 +592,18 @@ view = mountGame(app, {
     redraw();
     maybeBotTurn();
   },
+  onSettleRailway() {
+    if (!humanCanAct()) return;
+    settleRailway(state);
+    flushSounds();
+    finishIfWon();
+    redraw();
+    schedulePrefetch();
+  },
   onUndo() {
     if (!humanCanAct()) return;
-    // 悔棋只限本回合（引擎里按 historyTurnStart 拦住换回合），步数不限。
-    // 人机模式机器人自动同意，不再弹确认框，只回一条成功提示。
     const ok = undo(state);
-    if (ok && match.mode === "bot") state.message = "悔棋成功（机器人同意）";
+    if (ok && match.mode === "turn") state.message = "悔棋成功（机器人同意）";
     flushSounds();
     redraw();
     if (ok) {
@@ -633,13 +653,12 @@ view = mountGame(app, {
   },
   onBoardRowsChange(rows) {
     if (match.phase !== "draw") return;
-    // 只改数据，不重绘：滑块还在拖动，重建遮罩会打断操作
     const value = Math.max(5, Math.min(20, Math.round(rows)));
     match.boardRows = value;
     state = createGame(value);
   },
   onFogChange(enabled) {
-    if (match.mode !== "bot") return;
+    if (match.phase !== "draw") return;
     match.fog = enabled;
     redraw();
   },
@@ -652,11 +671,227 @@ view = mountGame(app, {
   onModeChange(mode) {
     if (match.phase !== "draw") return;
     match.mode = mode;
-    // 切到本地双人时关掉阴影，切回人机不自动打开
-    if (mode === "local") match.fog = false;
     redraw();
   },
+  onInstantTierChange(tier) {
+    if (match.phase !== "draw") return;
+    match.instantTier = tier;
+    redraw();
+  },
+};
+
+/** 回合制视图：即时制会清空 #app，回到抽签时重新挂载 */
+function mountTurnView(): void {
+  view = mountGame(app!, turnHandlers);
+}
+
+/** 把即时制引擎里排队的音效放掉（和回合制共用 NOTE_EVENTS） */
+function flushInstantSounds(): void {
+  if (instant === null) return;
+  const events = instant.events.splice(0, instant.events.length);
+  for (const event of events) {
+    if (NOTE_EVENTS.has(event)) {
+      audio.playNote();
+      continue;
+    }
+    audio.play(event);
+  }
+}
+
+/** 即时制操作结束后的统一反馈：暂停时只响排队音，恢复后统一出声 */
+function finishInstantAction(result: ActionResult | null): void {
+  const current = instant;
+  if (current === null) return;
+  if (result !== null && result.ok) {
+    if (current.paused) audio.playPauseNote();
+    else flushInstantSounds();
+    if (current.winner !== null) {
+      match.phase = "over";
+      match.locked = true;
+    }
+    current.mode = "idle";
+  } else if (result !== null) {
+    audio.play("invalid");
+    current.message = result.reason ?? "现在不能这样做";
+  }
+  redraw();
+}
+
+const instantHandlers: InstantHandlers = {
+  onPalette(choice) {
+    if (instant === null || instant.winner !== null) return;
+    instant.selected = null;
+    instant.mode = "place";
+    instant.placeChoice = choice;
+    audio.playNote();
+    redraw();
+  },
+  onCellClick(coord) {
+    const current = instant;
+    if (current === null || current.winner !== null) return;
+    let result: ActionResult | null = null;
+    if (current.mode === "place" && current.placeChoice !== null) {
+      result = placeAt(
+        current,
+        current.humanSide,
+        current.placeChoice,
+        coord,
+        current.orientation,
+        current.facing,
+      );
+    } else if (current.mode === "fire" && current.selected !== null) {
+      result = fire(current, current.humanSide, current.selected, coord);
+    } else if (current.mode === "move" && current.selected !== null) {
+      result = moveAlongRail(current, current.humanSide, current.selected, coord);
+    } else if (current.mode === "demolish" && current.selected !== null) {
+      result = demolish(current, current.humanSide, current.selected, coord);
+    } else {
+      const piece = pieceAt(current, coord);
+      if (piece !== null && piece.owner === current.humanSide) {
+        current.selected = coord;
+        current.mode = "idle";
+        audio.playNote();
+      } else {
+        audio.play("invalid");
+      }
+      redraw();
+      return;
+    }
+    finishInstantAction(result);
+  },
+  onAction(action: InstantAction) {
+    const current = instant;
+    if (current === null || current.winner !== null) return;
+    if (action === "cancel") {
+      current.selected = null;
+      current.mode = "idle";
+      current.placeChoice = null;
+      audio.playNote();
+      redraw();
+      return;
+    }
+    if (action === "fire" || action === "move" || action === "demolish") {
+      if (current.selected === null) {
+        audio.play("invalid");
+        return;
+      }
+      current.mode = action;
+      audio.playNote();
+      redraw();
+      return;
+    }
+    if (current.selected === null) {
+      audio.play("invalid");
+      return;
+    }
+    const coord = current.selected;
+    let result: ActionResult | null = null;
+    if (action === "turn") result = turnArtillery(current, current.humanSide, coord);
+    else if (action === "upgrade") result = upgrade(current, current.humanSide, coord);
+    else if (action === "bomb") result = bomb(current, current.humanSide, coord);
+    else if (action === "expand") result = expandFortress(current, current.humanSide, coord);
+    finishInstantAction(result);
+  },
+  onOrientation(value) {
+    const current = instant;
+    if (current === null) return;
+    if (value === "horizontal" || value === "vertical") current.orientation = value;
+    else current.facing = value;
+    audio.playNote();
+    redraw();
+  },
+  onGasTurn(facing) {
+    const current = instant;
+    if (current === null || current.selected === null) return;
+    finishInstantAction(turnGas(current, current.humanSide, current.selected, facing));
+  },
+  onPause() {
+    const current = instant;
+    if (current === null) return;
+    setPaused(current, !current.paused);
+    audio.playPauseNote();
+    // 取消暂停：引擎会按入队顺序执行，音效在这里一起发出
+    if (!current.paused) flushInstantSounds();
+    redraw();
+  },
+  onRestart() {
+    audio.playNote();
+    backToDraw();
+  },
+};
+
+/** 即时制主循环：推进时间、跑机器人、统一播放音效、重绘 */
+function instantLoop(): void {
+  const current = instant;
+  if (current === null || instantView === null) return;
+  const now = performance.now();
+  const delta = Math.min(250, Math.max(0, now - instantLastAt));
+  instantLastAt = now;
+  tick(current, delta);
+  stepInstantBot(current);
+  flushInstantSounds();
+  if (current.winner !== null && match.phase === "playing") {
+    match.phase = "over";
+    match.locked = true;
+  }
+  instantView.render();
+}
+
+/** 开始即时制：抽签决定执方；双方各有独立行动点池 */
+function startInstantMatch(
+  thinkMs: number,
+  boardRows: number,
+  fog: boolean,
+  instantTier: 0 | 1 | 2,
+): void {
+  runToken += 1;
+  lastPlanError = null;
+  cancelPrefetch();
+  stopInstant();
+  const botFirst =
+    FORCED_FIRST === "bot" ? true : FORCED_FIRST === "human" ? false : Math.random() < 0.5;
+  const humanSide: Player = botFirst ? "blue" : "red";
+  const botSide: Player = botFirst ? "red" : "blue";
+  match = {
+    phase: "playing",
+    mode: "instant",
+    humanSide,
+    botSide,
+    locked: true,
+    botThinking: false,
+    cursor: null,
+    thinkMs,
+    boardRows,
+    fog,
+    instantTier,
+  };
+  instant = createInstantState(boardRows, humanSide, instantTier, fog);
+  instant.botNext = 0;
+  instant.message = "双方同时行动：行动点自动增长，空格或按钮暂停。";
+  instantView = mountInstant(app!, instant, instantHandlers);
+  instantLastAt = performance.now();
+  instantTimer = window.setInterval(instantLoop, 100);
+  redraw();
+}
+
+/** 停掉即时制计时器并销毁视图（切回抽签 / 重开时调用） */
+function stopInstant(): void {
+  if (instantTimer !== 0) window.clearInterval(instantTimer);
+  instantTimer = 0;
+  instantView?.destroy();
+  instantView = null;
+  instant = null;
+}
+
+// 空格暂停 / 继续（只在即时制对局中生效）
+window.addEventListener("keydown", (event) => {
+  if (event.code !== "Space") return;
+  if (match.mode !== "instant" || match.phase !== "playing") return;
+  event.preventDefault();
+  instantHandlers.onPause();
 });
+
+mountTurnView();
 
 // 给自动化脚本留一个只读-ish 的观测口（不含任何作弊入口）
 declare global {
@@ -664,6 +899,7 @@ declare global {
     __bocchi?: {
       getState: () => GameState;
       getMatch: () => MatchView;
+      getInstant: () => InstantState | null;
       redraw: () => void;
       startMatch: () => void;
       finishIfWon: () => void;
@@ -677,6 +913,7 @@ declare global {
 window.__bocchi = {
   getState: () => state,
   getMatch: () => match,
+  getInstant: () => instant,
   redraw,
   startMatch,
   finishIfWon,
