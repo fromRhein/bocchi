@@ -9,7 +9,7 @@
 
 **早期纸质版开发：Holy Spirit、小青蛙Albert**
 
-**纸质版试玩&参与策划：Ada  Mesmer、小青蛙Albert、李三光pro_office**
+**纸质版试玩&参与策划：Ada  Mesmer、李三光pro_office**
 
 ***排名不分先后***
 
