@@ -3,11 +3,13 @@
 
 一个在方格纸上进行的回合制兵棋策略游戏；使用vibe coding电子化。
 
-**项目贡献者：默默没有闻、Holy Spirit、Kevin.**
+**制作：默默没有闻**
 
-**vibe coding实现：默默没有闻**
+**项目策划&主要贡献者：默默没有闻、Holy Spirit、Kevin.**
 
-**早期版本试玩/参与策划：Ada  Mesmer、小青蛙Albert、李三光pro_office**
+**早期纸质版开发：Holy Spirit、小青蛙Albert**
+
+**纸质版试玩&参与策划：Ada  Mesmer、小青蛙Albert、李三光pro_office**
 
 ***排名不分先后***
 
@@ -26,7 +28,11 @@
 
 ***音效*** : Minecraft 26.3
 
-***V0.1 Theme*** : Schubert sym.9-mvt.2 Furtwangler
+***V0.1 Theme*** : Schubert sym.9-mvt.2 Zender
+
+***V0.2 Theme*** : Shostakovich sym.8-mvt.2 Mravinsky
+
+***V0.3 Theme*** : Prokofiev sym.7-mvt.2 Rozhdestvensky
 
 
 # 仓库说明
@@ -102,3 +108,12 @@
 冷知识：研发之初只有步炮要塞时一局大抵不会超过3分钟
 
 这下看懂了（）
+
+
+**2026.12.1-12.5
+
+主要在做即时战略模式与3D重绘。虽然还是有很多bug不过v0.1就这样吧
+
+这个项目设计的时候因为是以纸为媒介所以砍掉了很多没法实现的构想。不过现在可是电子化了欸
+
+当我意识到这一点时就根本停不下来了（
