@@ -1,15 +1,14 @@
 import { audio } from "./engine";
 
-/** 一首配乐：显示名 + 相对 public/audio/music 的文件名 */
+/** 一首配乐：public/audio/music 下的文件名，同时作为界面显示名 */
 type Track = {
-  title: string;
   file: string;
 };
 
 const TRACKS: Track[] = [
-  { title: "v0.1 舒伯特第九交响曲 第二乐章", file: "v0.1-(schubert-sym.9-mvt.2).mp3" },
-  { title: "v0.2 肖斯塔科维奇第八交响曲 第二乐章", file: "v0.2-(shostakovich-sym.8-mvt.2).mp3" },
-  { title: "v0.3 肖斯塔科维奇第七交响曲 第二乐章", file: "v0.3-(rozhdestvensky-sym.7-mvt.2).mp3" },
+  { file: "v0.1-(schubert-sym.9-mvt.2).mp3" },
+  { file: "v0.2-(shostakovich-sym.8-mvt.2).mp3" },
+  { file: "v0.3-(prokofiev-sym.7-mvt.2).mp3" },
 ];
 
 /** 默认音量；不持久化，每次启动都是 0.3 */
@@ -189,7 +188,7 @@ class MusicPlayer {
   render(): void {
     const element = this.element;
     if (this.titleEl !== null) {
-      this.titleEl.textContent = this.tracks[this.index]?.title ?? "";
+      this.titleEl.textContent = this.tracks[this.index]?.file ?? "";
     }
     if (this.playButton !== null) {
       this.playButton.textContent = element !== null && !element.paused ? "⏸" : "▶";
@@ -351,7 +350,7 @@ class MusicPlayer {
       if (trackIndex === this.index) row.classList.add("active");
 
       const grip = this.makeText("span", "music-grip", "⋮⋮");
-      const name = this.makeText("span", "music-name", track.title);
+      const name = this.makeText("span", "music-name", track.file);
       row.append(grip, name);
 
       row.addEventListener("click", () => {
