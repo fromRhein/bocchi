@@ -16,6 +16,7 @@ import { computeSupplyCells, computeSupplyLinks } from "../game/supply";
 import type { BuildChoice, Cell, Coord, Direction8, Orientation, Piece, Player } from "../game/types";
 import { createPaletteIcon, createPieceIcon } from "./icons";
 import { renderMarkdown } from "./markdown";
+import { music } from "../audio/music";
 // 规则正文直接取 rules.md（Vite 的 ?raw 导入），规则书改一次弹窗就同步一次
 import rulesText from "../../rules.md?raw";
 // 开始弹窗右栏直接显示用户的 README；只读，不修改文件
@@ -96,8 +97,6 @@ export interface GameHandlers {
   onModeChange: (mode: "turn" | "instant") => void;
   /** 即时制行动点档位 */
   onInstantTierChange: (tier: 0 | 1 | 2) => void;
-  /** 只结算铁路，不结束回合 */
-  onSettleRailway: () => void;
   /** 把当前进度导出成文件 */
   onExport: () => void;
   /** 从文件恢复进度 */
@@ -474,11 +473,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       node.append(element("div", "fog-cover"));
       // 铁路建造时，可建范围和已选格要能穿透阴影显示；阴影底本身仍保留
       if (state.selectedPiece === "railway" && !ghost) {
-        const picked = state.railPlan.some((item) => sameCoord(item, coord));
         const buildable = highlights.some((item) => sameCoord(item, coord));
-        if (picked || buildable) {
+        if (buildable) {
           node.classList.add("fog-buildable");
-          node.append(element("div", picked ? "fog-range-picked" : "fog-range"));
+          node.append(element("div", "fog-range"));
         }
       }
       node.addEventListener("click", () => handlers.onCellClick(coord));
@@ -529,7 +527,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     if (!ghost && highlights.some((item) => sameCoord(item, coord))) {
       node.classList.add(state.aiming ? "target" : "hint");
     }
-    if (!ghost && state.railPlan.some((item) => sameCoord(item, coord))) node.classList.add("picked");
     if (!ghost && state.demolish && state.demolish.cells.some((item) => sameCoord(item, coord))) {
       node.classList.add("picked");
     }
@@ -780,15 +777,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         return button;
       };
       modeRow.append(modeButton("turn", "回合制"), modeButton("instant", "即时制"));
-      left.append(
-        modeRow,
-        element("div", "match-title", isInstant ? "即时制" : "回合制"),
-        element(
-          "p",
-          "match-text",
-          isInstant ? "双方同时行动；抽签决定你执红方还是蓝方。" : "抽签决定你执红方还是蓝方，红方先手。",
-        ),
-      );
+      left.append(modeRow);
 
       if (!isInstant) {
         const thinkRow = element("div", "config-row");
@@ -808,13 +797,13 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
           seg.append(button);
         }
         thinkRow.append(seg);
-        left.append(thinkRow, element("p", "match-hint", "时间越长算得越深，机器人每回合最多想这么久。"));
+        left.append(thinkRow);
       } else {
         // 即时制：行动点增长档位（不选思考时间）
         const tierRow = element("div", "config-row");
         tierRow.append(element("span", "config-label", "行动点速度"));
         const tierSeg = element("div", "seg-row");
-        const tierNames = ["0.5 点/秒", "1 点/秒", "1.5 点/秒"];
+        const tierNames = ["0.3 点/秒", "0.6 点/秒", "1.0 点/秒"];
         for (const tier of [0, 1, 2] as const) {
           const button = element(
             "button",
@@ -829,7 +818,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
           tierSeg.append(button);
         }
         tierRow.append(tierSeg);
-        left.append(tierRow, element("p", "match-hint", "行动点自动增长；暂停时操作排队，取消暂停后统一生效。"));
+        left.append(tierRow);
       }
 
       // 棋盘大小：只选行数，列数按 1.6 倍自动算；拖动时不整页重绘，避免滑块丢焦点
@@ -979,20 +968,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   });
 
   /** 回合按钮与胜负 */
-  function renderTurnBox(state: GameState, ghost: boolean): HTMLElement {
+  function renderTurnBox(state: GameState, _ghost: boolean): HTMLElement {
     const box = element("div", "panel turn-box");
     const row = element("div", "panel-row");
     const dot = element("span", "turn-dot " + state.currentPlayer);
-    // R28：铺铁路与结束回合拆开；铺完还能继续开炮 / 拆除
-    const pendingRail =
-      !ghost && state.selectedPiece === "railway" && state.railPlan.length > 0 && !state.turnUsed;
     row.append(dot);
-    if (pendingRail) {
-      const settle = element("button", "action-button primary settle-rail", "铺设铁路（" + state.railPlan.length + " 格）");
-      settle.dataset.action = "settleRailway";
-      settle.addEventListener("click", () => handlers.onSettleRailway());
-      row.append(settle);
-    }
     const endTurn = element("button", "action-button primary end-turn", "下一回合");
     endTurn.dataset.action = "endTurn";
     endTurn.addEventListener("click", () => handlers.onEndTurn());
@@ -1004,7 +984,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     exportButton.addEventListener("click", () => handlers.onExport());
     const rulesButton = element("button", "action-button ghost", "查看规则");
     rulesButton.addEventListener("click", () => openRules());
-    row.append(endTurn, undoButton, exportButton, rulesButton);
+    const musicButton = music.button();
+    const restartButton = element("button", "action-button ghost", "重启");
+    restartButton.dataset.action = "restart";
+    restartButton.addEventListener("click", () => handlers.onRestart());
+    row.append(endTurn, undoButton, exportButton, rulesButton, musicButton, restartButton);
     box.append(row);
     if (state.winner) {
       box.append(element("div", "winner", (state.winner === "red" ? "红方" : "蓝方") + "获胜！"));

@@ -65,7 +65,7 @@ try {
   // ---------- 场景 A：对局前设置 + 机器人先手 ----------
   await page.goto(withParams({ first: "bot", botms: "300" }), { waitUntil: "load" });
   await page.waitForSelector(".match-overlay");
-  log("初始遮罩标题", await page.locator(".match-title").textContent());
+  log("抽签界面已移除说明标题", await page.locator(".match-title").count());
   log("开始按钮文案", await page.locator('[data-action="draw"]').textContent());
   log("抽签前棋盘格数", await page.locator(".cell").count());
   log("思考时间档位", await page.locator(".seg-button").count());
@@ -180,22 +180,25 @@ try {
     window.__bocchi.redraw();
   });
 
-  // R21：铁路建造范围穿透阴影；点到毒气格出现棋盘浮层提示
+  // R29：铁路点一格立即铺设，不占本回合动作
   await page.locator('[data-choice="railway"]').click();
-  await (await cellAt(6, 12)).click();
-  log("铁路已选格数", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
-  log("阴影里的铁路范围格数", await page.locator(".cell.fog .fog-range").count());
-  await (await cellAt(6, 11)).click();
-  log("点阴影范围后的已选格", await page.evaluate(() => window.__bocchi.getState().railPlan));
-  log("阴影里的已选标记数", await page.locator(".cell.fog .fog-range-picked").count());
-  await page.evaluate(() => {
+  log("铁路可选格数", await page.locator(".cell.hint").count());
+  await page.locator(".cell.hint").first().click();
+  await page.waitForTimeout(120);
+  log("铁路单格立即铺设", await page.evaluate(() => {
     const state = window.__bocchi.getState();
-    state.board[5][9].gas = "red";
-    window.__bocchi.redraw();
-  });
-  await (await cellAt(6, 10)).click();
-  log("阴影下建造错误文字", await page.locator(".fog-notice").textContent());
-  log("阴影下建造错误状态", await page.evaluate(() => window.__bocchi.getState().buildNotice));
+    let rails = 0;
+    for (const row of state.board) for (const cell of row) if (cell.railway) rails += 1;
+    return {
+      railsUsed: state.railsUsedThisTurn,
+      rails,
+      turnUsed: state.turnUsed,
+      choice: state.menu?.choice ?? null,
+      selectedPiece: state.selectedPiece,
+      message: state.message,
+    };
+  }));
+  log("阴影里的铁路范围格数", await page.locator(".cell.fog .fog-range").count());
   await page.screenshot({ path: ".tmp/fog-rail.png" });
 
   // ---------- 场景 B：人类先手 + 朝向浮层 + 悔棋 + 导出导入 ----------
@@ -261,7 +264,10 @@ try {
   });
   await page.waitForSelector(".match-overlay");
   log("结束标题", await page.locator(".match-title").textContent());
-  await page.click('[data-action="restart"]');
+  await page.click('.match-overlay [data-action="restart"]');
+  await page.waitForSelector(".confirm-overlay");
+  log("重启确认文案", await page.locator(".confirm-text").textContent());
+  await page.click('[data-action="confirm-ok"]');
   await page.waitForSelector('[data-action="draw"]');
   await page.setInputFiles(".hidden-file", ".tmp/progress.json");
   await page.waitForSelector(".match-overlay", { state: "detached" });
@@ -281,7 +287,7 @@ try {
   log("模式按钮数", await page.locator(".mode-button").count());
   await page.click('[data-mode="instant"]');
   await page.waitForTimeout(100);
-  log("即时制标题", await page.locator(".match-title").textContent());
+  log("即时制抽签界面标题数", await page.locator(".match-title").count());
   log("即时制档位", await page.locator("[data-tier]").allTextContents());
   log("即时制隐藏思考时间", await page.locator("[data-think]").count());
   log("即时制隐藏载入", await page.locator('[data-action="import"]').count());
@@ -310,9 +316,16 @@ try {
   log("即时制暂停可建造提示", await page.locator(".cell.hint").count());
   await page.evaluate(() => document.querySelector(".cell.hint")?.click());
   await page.waitForTimeout(120);
-  log("即时制暂停排队", await page.evaluate(() => {
+  log("即时制暂停建造立即排入", await page.evaluate(() => {
     const s = window.__bocchi.getInstant();
-    return { queue: s.queue.length, jobs: s.jobs.length, message: s.message, jobDom: document.querySelectorAll(".job").length };
+    return {
+      queue: s.queue.length,
+      jobs: s.jobs.length,
+      message: s.message,
+      jobDom: document.querySelectorAll(".job").length,
+      ghosts: document.querySelectorAll(".piece.job-ghost").length,
+      ap: s.ap,
+    };
   }));
   await page.evaluate(() => document.querySelector('[data-action="pause"]')?.click());
   await page.waitForTimeout(180);
@@ -441,21 +454,24 @@ try {
   const zoomPinch = await page.evaluate(() => Number(document.querySelector(".board")?.dataset.zoom ?? 0));
   log("双指放大棋盘", { before: pinchBefore, after: zoomPinch, bigger: zoomPinch > pinchBefore });
 
-  // ---------- 场景 F：回合制铁路与下一回合按钮分开 ----------
+  // ---------- 场景 F：回合制铁路逐格立即铺设，不占动作 ----------
   await page.goto(withParams({ first: "human" }), { waitUntil: "load" });
   await page.waitForSelector('[data-action="draw"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   await page.locator('[data-choice="railway"]').click();
-  await page.locator(".cell.hint").first().click();
-  await page.waitForTimeout(120);
-  log("铁路计划格数", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
-  log("铁路结算按钮", await page.locator('[data-action="settleRailway"]').textContent());
   log("下一回合按钮", await page.locator(".end-turn").textContent());
-  await page.locator('[data-action="settleRailway"]').click();
-  await page.waitForTimeout(120);
-  log("铁路结算后计划", await page.evaluate(() => window.__bocchi.getState().railPlan.length));
-  log("铁路结算后已用动作", await page.evaluate(() => window.__bocchi.getState().turnUsed));
+  log("铁路结算按钮已移除", await page.locator('[data-action="settleRailway"]').count());
+  for (let i = 0; i < 3; i += 1) {
+    await page.locator(".cell.hint").first().click();
+    await page.waitForTimeout(80);
+  }
+  log("铁路铺满三格", await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    let rails = 0;
+    for (const row of state.board) for (const cell of row) if (cell.railway) rails += 1;
+    return { railsUsed: state.railsUsedThisTurn, rails, turnUsed: state.turnUsed, message: state.message };
+  }));
 } catch (error) {
   log("failed", String(error));
   try {

@@ -71,34 +71,6 @@ export function makeRuleCache(board: Board, player: Player): RuleCache {
   };
 }
 
-/** 有己方补给、且 8 邻域内有己方步兵系单位的格集合 */
-function infantryAdjacentSet(board: Board, player: Player, cache: RuleCache): Set<string> {
-  if (cache.infantryAdjacent !== null) return cache.infantryAdjacent;
-  const result = new Set<string>();
-  for (let row = 1; row <= board.length; row++) {
-    for (let col = 1; col <= board[0].length; col++) {
-      const near = neighbors8({ row, col });
-      const has = near.some((cell) => {
-        const piece = getCell(board, cell.row, cell.col).piece;
-        return (
-          piece !== null &&
-          isInfantryLike(piece) &&
-          piece.owner === player &&
-          cache.supply.has(coordKey(cell))
-        );
-      });
-      if (has) result.add(coordKey({ row, col }));
-    }
-  }
-  cache.infantryAdjacent = result;
-  return result;
-}
-
-function parseKey(key: string): Coord {
-  const [row, col] = key.split(",");
-  return { row: Number(row), col: Number(col) };
-}
-
 export function isCellSupplied(supply: Set<string>, coord: Coord): boolean {
   return supply.has(coordKey(coord));
 }
@@ -322,66 +294,30 @@ export function canPickRailCell(board: Board, player: Player, coord: Coord): boo
   return cell.piece.owner === player && isInfantryLike(cell.piece);
 }
 
-export function canPlaceRailway(board: Board, player: Player, cells: Coord[]): boolean {
-  if (cells.length < 1 || cells.length > 3) return false;
-  const unique: Coord[] = [];
-  const picked = new Set<string>();
-  for (const cell of cells) {
-    const key = coordKey(cell);
-    if (picked.has(key)) return false;
-    if (!canPickRailCell(board, player, cell)) return false;
-    picked.add(key);
-    unique.push(cell);
-  }
-  const connected = isConnectedByFour(unique);
-  if (connected) {
-    return hasOwnInfantryAround(board, player, unique[0]);
-  }
-  return unique.every((cell) => hasOwnInfantryAround(board, player, cell));
-}
-
-export function getRailwayFirstCells(
+/**
+ * R29：单格铁路是否可铺。
+ * 铁路改成「点一格立即铺设」后不再要求与已选格连通，但每一格都必须在己方补给内。
+ * supply 由调用方传入 makeRuleCache(...).supply，刚落成的铁路会立刻推进补给。
+ */
+export function canRailAt(
   board: Board,
   player: Player,
-  cache?: RuleCache,
-): Coord[] {
-  const result: Coord[] = [];
-  const ctx = cache ?? makeRuleCache(board, player);
-  for (const key of infantryAdjacentSet(board, player, ctx)) {
-    if (!ctx.supply.has(key)) continue;
-    const coord = parseKey(key);
-    if (!canPickRailCell(board, player, coord)) continue;
-    result.push(coord);
-  }
-  result.sort((a, b) => a.row - b.row || a.col - b.col);
-  return result;
+  coord: Coord,
+  supply: Set<string>,
+): boolean {
+  if (!canPickRailCell(board, player, coord)) return false;
+  return supply.has(coordKey(coord));
 }
 
-export function getRailwayNextCells(
-  board: Board,
-  player: Player,
-  picked: Coord[],
-  cache?: RuleCache,
-): Coord[] {
-  if (picked.length >= 3) return [];
+/** R29：当前可以铺铁路的全部格子（每格独立判定，互不要求连通） */
+export function getRailwayCells(board: Board, player: Player, cache?: RuleCache): Coord[] {
   const ctx = cache ?? makeRuleCache(board, player);
-  const pickedKeys = new Set(picked.map((cell) => coordKey(cell)));
-  const candidates: Coord[] = [];
-  const seen = new Set<string>();
-  const push = (coord: Coord) => {
-    if (!inBounds(coord.row, coord.col)) return;
-    const key = coordKey(coord);
-    if (seen.has(key) || pickedKeys.has(key)) return;
-    seen.add(key);
-    candidates.push(coord);
-  };
-  for (const cell of picked) for (const near of neighbors4(cell)) push(near);
-  for (const key of infantryAdjacentSet(board, player, ctx)) push(parseKey(key));
-
   const result: Coord[] = [];
-  for (const coord of candidates) {
-    if (!canPickRailCell(board, player, coord)) continue;
-    if (canPlaceRailway(board, player, [...picked, coord])) result.push(coord);
+  for (let row = 1; row <= board.length; row++) {
+    for (let col = 1; col <= board[0].length; col++) {
+      const coord = { row, col };
+      if (canRailAt(board, player, coord, ctx.supply)) result.push(coord);
+    }
   }
   return result;
 }

@@ -20,11 +20,11 @@ import {
   MAX_ARTILLERY,
   MAX_POISON,
   canPlacePiece,
-  canPlaceRailway,
+  canRailAt,
   collectRailNetwork,
   countPieces,
   getPlaceableCells,
-  getRailwayNextCells,
+  getRailwayCells,
   makeRuleCache,
   sapperBarrierTargets,
   sapperRailTargets,
@@ -44,6 +44,9 @@ export type ActionKind =
   | "upgrade"
   | "demolishRail"
   | "demolishBarrier";
+
+/** R29：每回合最多铺 3 格铁路，可分散在多次点击里铺完 */
+const RAIL_PER_TURN = 3;
 
 /** 点击棋子后弹出的行动菜单 */
 export interface PieceMenu {
@@ -86,8 +89,8 @@ export interface GameState {
   boardRows: number;
   /** 候选栏选中的项目（建造模式，铁路也在其中） */
   selectedPiece: BuildChoice | null;
-  /** 本回合已点选的铁路格（1..3，进入下一回合时结算） */
-  railPlan: Coord[];
+  /** R29：本回合已经铺好的铁路格数（0..3，不占行动，进入下一回合时重置） */
+  railsUsedThisTurn: number;
   /** 棋子的行动菜单 */
   menu: PieceMenu | null;
   /** 正在选炮击目标的炮兵位置 */
@@ -173,7 +176,7 @@ export function createGame(rows = 10): GameState {
     historyTurnStart: 0,
     boardRows: Math.max(5, Math.min(20, Math.round(rows))),
     selectedPiece: null,
-    railPlan: [],
+    railsUsedThisTurn: 0,
     menu: null,
     aiming: null,
     moving: null,
@@ -323,7 +326,7 @@ function startTurn(state: GameState, player: Player): void {
   state.turnNumber += 1;
   state.historyTurnStart = state.history.length;
   state.selectedPiece = null;
-  state.railPlan = [];
+  state.railsUsedThisTurn = 0;
   clearSelection(state);
   // R11：上一回合就已经停住（满 5 格 / 撞要塞 / 出界）的发生器，
   // 本回合才放开转向；本回合刚停住的要等到下一个己方回合。
@@ -354,57 +357,10 @@ function startTurn(state: GameState, player: Player): void {
     (logs.length > 0 ? "（" + logs.join("；") + "）" : "");
 }
 
-/**
- * 只结算铁路，不换手（R28）。
- * 铺铁路与「下一回合」拆成两个按钮后，铺完还能继续开炮 / 拆除 / 操作其他棋子。
- * 返回 true 表示这次铺轨成立；false 表示没有可结算的铁路或计划不合法。
- */
-export function settleRailway(state: GameState): boolean {
-  if (state.winner) return false;
-  state.buildNotice = null;
-  if (state.turnUsed) {
-    emit(state, "invalid");
-    state.message = "本回合已经行动过了，不能再铺铁路";
-    return false;
-  }
-  if (state.railPlan.length === 0) {
-    emit(state, "invalid");
-    state.message = "还没有点选铁路格";
-    return false;
-  }
-  if (!canPlaceRailway(state.board, state.currentPlayer, state.railPlan)) {
-    emit(state, "invalid");
-    state.message = "这些铁路格不合法，请重新点选或清空";
-    return false;
-  }
-  pushHistory(state);
-  for (const cell of state.railPlan) {
-    getCell(state.board, cell.row, cell.col).railway = true;
-  }
-  state.turnUsed = true;
-  markPlaced(state);
-  state.railPlan = [];
-  state.selectedPiece = null;
-  clearSelection(state);
-  settle(state);
-  emit(state, "rail");
-  if (!state.winner) {
-    state.message = "铁路已铺设，本回合行动用掉了；仍可开炮 / 拆除，完成后点「下一回合」";
-  }
-  return true;
-}
-
-/** 结算铁路并换手；如果还有没结算的铁路，先按「铺设铁路」处理 */
+/** 换手（R29：铁路点一格立即铺设，不再有「结算铁路」这一步） */
 export function endTurn(state: GameState): void {
   if (state.winner) return;
   state.buildNotice = null;
-  if (!state.turnUsed && state.railPlan.length > 0) {
-    if (!settleRailway(state)) return;
-    emit(state, "endturn");
-    if (state.winner) return;
-    startTurn(state, otherPlayer(state.currentPlayer));
-    return;
-  }
   pushHistory(state);
   emit(state, "endturn");
   startTurn(state, otherPlayer(state.currentPlayer));
@@ -417,25 +373,29 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
   // 再次点击同一个候选栏：退出部署模式（R16）
   if (choice !== null && state.selectedPiece === choice) {
     clearSelection(state);
-    state.railPlan = [];
     state.selectedPiece = null;
     state.message = "已取消选择";
     emit(state, "click");
     return;
   }
-  if (state.turnUsed) {
+  // R29：铁路不占回合行动，所以行动用掉后仍然可以补铺；其它棋子照旧锁定
+  if (state.turnUsed && choice !== "railway") {
     emit(state, "invalid");
     state.message = "本回合已经行动过了，请点「进入下一回合」";
+    return;
+  }
+  if (choice === "railway" && state.railsUsedThisTurn >= RAIL_PER_TURN) {
+    emit(state, "invalid");
+    state.message = "本回合铁路已铺满 3 格，请先执行其它行动或进入下一回合";
     return;
   }
   // 拆除不占本回合行动（规则），所以拆过一次之后仍然可以正常选棋子建造，
   // 这里不再用 demolitionUsed 拦截，否则「拆完还能建造」的规则就被破坏了。
   clearSelection(state);
-  state.railPlan = [];
   state.selectedPiece = choice;
   if (choice) emit(state, "click");
   if (choice === "railway") {
-    state.message = "点选 1~3 格铁路，然后点「铺设铁路」结算";
+    state.message = "点选己方补给内的格子立即铺铁路（每回合最多 3 格，不占行动）";
     return;
   }
   state.message = choice ? "请点击棋盘上荧光格落子" : "已取消选择";
@@ -475,7 +435,6 @@ export function handleCellClick(state: GameState, coord: Coord): void {
     const target = pieceAt(state.board, coord);
     if (target && target.owner === state.currentPlayer) {
       state.selectedPiece = null;
-      state.railPlan = [];
       state.message = "已退出建造模式";
     }
   }
@@ -566,32 +525,41 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   if (state.selectedPiece) {
     const ruleCache = makeRuleCache(state.board, state.currentPlayer);
     if (state.selectedPiece === "railway") {
-      const nextCells = getRailwayNextCells(state.board, state.currentPlayer, state.railPlan);
-      const already = state.railPlan.some((cell) => sameCoord(cell, coord));
-      if (already) {
-        state.railPlan = state.railPlan.filter((cell) => !sameCoord(cell, coord));
-        emit(state, "click");
-        state.message = "已取消该格，当前 " + state.railPlan.length + "/3 格";
+      // R29：点一格立即铺设，不占回合行动；每格都必须在己方补给内
+      if (state.railsUsedThisTurn >= RAIL_PER_TURN) {
+        emit(state, "invalid");
+        state.message = "本回合铁路已铺满 3 格";
+        state.buildNotice = state.message;
         return;
       }
-      if (!nextCells.some((cell) => sameCoord(cell, coord))) {
-        // 点到了不可建造的格子：尽量说清原因，阴影模式下这条提示会浮在棋盘上
+      if (!canRailAt(state.board, state.currentPlayer, coord, ruleCache.supply)) {
+        // 点到了不可铺设的格子：尽量说清原因，阴影模式下这条提示会浮在棋盘上
         const target = getCell(state.board, coord.row, coord.col);
-        let reason = "该格不在可铺铁路的范围内";
+        let reason = "该格不在己方补给内，不能铺铁路";
         if (target.gas) reason = "该格被毒气覆盖，不能铺铁路";
+        else if (target.railway) reason = "该格已经有铁路了";
         else if (target.piece && target.piece.owner !== state.currentPlayer) {
           reason = "该格有敌方单位，不能铺铁路";
-        } else if (target.railway) {
-          reason = "该格已经有铁路了";
+        } else if (target.piece) {
+          reason = "该格有己方非步兵单位，不能铺铁路";
         }
         emit(state, "invalid");
         state.message = reason;
         state.buildNotice = reason;
         return;
       }
-      state.railPlan.push(coord);
-      emit(state, "click");
-      state.message = "已点选 " + state.railPlan.length + "/3 格";
+      pushHistory(state);
+      getCell(state.board, coord.row, coord.col).railway = true;
+      state.railsUsedThisTurn += 1;
+      markPlaced(state);
+      // 新铁路可能立刻接通 / 切断补给线，炮兵状态要同步
+      syncArtillerySupply(state);
+      settle(state);
+      emit(state, "rail");
+      if (!state.winner) {
+        state.message =
+          "已铺第 " + state.railsUsedThisTurn + "/3 格铁路（不占本回合行动）";
+      }
       return;
     }
     const type = state.selectedPiece;
@@ -982,7 +950,7 @@ export function getHighlightCells(state: GameState): Coord[] {
   if (state.moving) return artilleryMoveTargets(state, state.moving);
   if (state.selectedPiece) {
     if (state.selectedPiece === "railway") {
-      return getRailwayNextCells(state.board, state.currentPlayer, state.railPlan);
+      return getRailwayCells(state.board, state.currentPlayer);
     }
     return getPlaceableCells(state.board, state.currentPlayer, state.selectedPiece);
   }
@@ -1077,7 +1045,6 @@ export function fastCloneState(state: GameState): GameState {
     turnedArtillery: state.turnedArtillery.slice(),
     outOfSupplyArtillery: state.outOfSupplyArtillery.slice(),
     resupplyLockedArtillery: state.resupplyLockedArtillery.slice(),
-    railPlan: state.railPlan.map((coord: Coord) => ({ ...coord })),
     serials: { ...state.serials },
     history: [],
     events: [],

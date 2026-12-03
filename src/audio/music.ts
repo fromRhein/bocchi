@@ -1,0 +1,403 @@
+import { audio } from "./engine";
+
+/** 一首配乐：显示名 + 相对 public/audio/music 的文件名 */
+type Track = {
+  title: string;
+  file: string;
+};
+
+const TRACKS: Track[] = [
+  { title: "v0.1 舒伯特第九交响曲 第二乐章", file: "v0.1-(schubert-sym.9-mvt.2).mp3" },
+  { title: "v0.2 肖斯塔科维奇第八交响曲 第二乐章", file: "v0.2-(shostakovich-sym.8-mvt.2).mp3" },
+  { title: "v0.3 肖斯塔科维奇第七交响曲 第二乐章", file: "v0.3-(rozhdestvensky-sym.7-mvt.2).mp3" },
+];
+
+/** 默认音量；不持久化，每次启动都是 0.3 */
+const DEFAULT_VOLUME = 0.3;
+
+/** 格式化成 m:ss */
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const minute = Math.floor(total / 60);
+  const second = total % 60;
+  return minute + ":" + String(second).padStart(2, "0");
+}
+
+/**
+ * 背景音乐播放器。
+ *
+ * 只负责播放列表、进度与界面；音量出口统一交给 audio 引擎的 musicGain，
+ * 这样配乐与环境音、音效共用一套混音。元素本身用 HTMLAudioElement 流式播放，
+ * 不整段解码（三首曲子都是十几分钟）。
+ */
+class MusicPlayer {
+  private tracks: Track[] = TRACKS.map((track) => ({ ...track }));
+  /** 播放顺序（元素是 tracks 下标），可由用户拖动改变 */
+  private order: number[] = TRACKS.map((_, index) => index);
+  /** 当前曲目在 tracks 里的下标 */
+  private index = 0;
+  private volume = DEFAULT_VOLUME;
+  /** 用户手动暂停后，后续手势不再自动续播 */
+  private userPaused = false;
+  private element: HTMLAudioElement | null = null;
+  private panel: HTMLElement | null = null;
+  private titleEl: HTMLElement | null = null;
+  private playButton: HTMLButtonElement | null = null;
+  private seekEl: HTMLInputElement | null = null;
+  private timeEl: HTMLElement | null = null;
+  private volumeEl: HTMLInputElement | null = null;
+  private volumeValueEl: HTMLElement | null = null;
+  private listEl: HTMLElement | null = null;
+  private scrubbing = false;
+  private dragFrom: number | null = null;
+  private dragged = false;
+  /** 随机播放的历史，便于以后做「上一首」回退 */
+  private shuffleHistory: number[] = [];
+
+  /** 建元素、接引擎、搭面板；重复调用无副作用 */
+  init(): void {
+    if (this.element !== null) return;
+
+    const element = new Audio();
+    element.preload = "metadata";
+    element.loop = false;
+    element.volume = this.volume;
+    this.element = element;
+    // 接进 musicGain；AudioContext 还没建立时引擎会记住这个元素，unlock 后再接
+    audio.attachMusic(element);
+    audio.setMusicVolume(this.volume);
+
+    element.addEventListener("ended", () => this.autoNext());
+    element.addEventListener("play", () => this.render());
+    element.addEventListener("pause", () => this.render());
+    element.addEventListener("timeupdate", () => this.updateProgress());
+    element.addEventListener("loadedmetadata", () => this.updateProgress());
+    element.addEventListener("durationchange", () => this.updateProgress());
+
+    this.buildPanel();
+    this.loadTrack(this.index, false);
+    this.render();
+  }
+
+  /** 首次用户手势后调用；手动暂停过就不再自动播放 */
+  start(): void {
+    if (this.element === null) this.init();
+    if (this.userPaused) return;
+    const element = this.element;
+    if (element === null) return;
+    if (element.src === "") {
+      this.loadTrack(this.index, true);
+      return;
+    }
+    if (element.paused) void element.play().catch(() => {});
+  }
+
+  play(): void {
+    if (this.element === null) this.init();
+    this.userPaused = false;
+    const element = this.element;
+    if (element === null) return;
+    if (element.src === "") {
+      this.loadTrack(this.index, true);
+      return;
+    }
+    void element.play().catch(() => {});
+    this.render();
+  }
+
+  pause(): void {
+    this.userPaused = true;
+    this.element?.pause();
+    this.render();
+  }
+
+  /** 随机下一首：从列表里选一首不是当前的；只有一首时重播当前 */
+  next(): void {
+    if (this.order.length > 1) {
+      const candidates = this.order.filter((item) => item !== this.index);
+      const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? this.index;
+      this.shuffleHistory.push(this.index);
+      this.loadTrack(pick, true);
+      return;
+    }
+    const element = this.element;
+    if (element !== null) {
+      element.currentTime = 0;
+      this.play();
+    }
+  }
+
+  /** 列表里的上一首（到头回绕） */
+  prev(): void {
+    const position = this.order.indexOf(this.index);
+    const previous = this.order[(position - 1 + this.order.length) % this.order.length];
+    if (previous === undefined) return;
+    this.loadTrack(previous, true);
+  }
+
+  /** 拖动进度条后跳转（秒） */
+  seek(seconds: number): void {
+    const element = this.element;
+    if (element === null || !Number.isFinite(element.duration)) return;
+    element.currentTime = Math.max(0, Math.min(element.duration, seconds));
+    this.updateProgress();
+  }
+
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    audio.setMusicVolume(this.volume);
+    if (this.volumeEl !== null) this.volumeEl.value = String(Math.round(this.volume * 100));
+    if (this.volumeValueEl !== null) this.volumeValueEl.textContent = Math.round(this.volume * 100) + "%";
+  }
+
+  /** 把 order 里第 from 个位置移到第 to 个位置 */
+  moveTrack(from: number, to: number): void {
+    if (from === to) return;
+    if (from < 0 || from >= this.order.length || to < 0 || to >= this.order.length) return;
+    const moved = this.order.splice(from, 1)[0];
+    if (moved === undefined) return;
+    this.order.splice(to, 0, moved);
+    this.render();
+  }
+
+  togglePanel(): void {
+    if (this.panel === null) this.init();
+    const panel = this.panel;
+    if (panel === null) return;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) this.render();
+  }
+
+  closePanel(): void {
+    if (this.panel !== null) this.panel.hidden = true;
+  }
+
+  /** 侧栏行里的 ♪ 按钮；每次调用返回一个新节点，两套界面各放一个 */
+  button(): HTMLButtonElement {
+    const node = document.createElement("button");
+    node.type = "button";
+    node.className = "action-button ghost music-launch";
+    node.textContent = "♪";
+    node.title = "音乐";
+    node.dataset.action = "music";
+    node.addEventListener("click", () => this.togglePanel());
+    return node;
+  }
+
+  /** 刷新面板上的曲名、按钮状态、列表与进度 */
+  render(): void {
+    const element = this.element;
+    if (this.titleEl !== null) {
+      this.titleEl.textContent = this.tracks[this.index]?.title ?? "";
+    }
+    if (this.playButton !== null) {
+      this.playButton.textContent = element !== null && !element.paused ? "⏸" : "▶";
+      this.playButton.title = element !== null && !element.paused ? "暂停" : "播放";
+    }
+    if (this.volumeEl !== null) this.volumeEl.value = String(Math.round(this.volume * 100));
+    if (this.volumeValueEl !== null) this.volumeValueEl.textContent = Math.round(this.volume * 100) + "%";
+    this.renderList();
+    this.updateProgress();
+  }
+
+  private loadTrack(index: number, autoplay: boolean): void {
+    const element = this.element;
+    const track = this.tracks[index];
+    if (element === null || track === undefined) return;
+    this.index = index;
+    element.src = new URL("audio/music/" + track.file, document.baseURI).href;
+    element.load();
+    this.render();
+    if (autoplay) this.play();
+  }
+
+  private autoNext(): void {
+    // 播完自动随机下一首；这不是「手势后续播」，所以不受 userPaused 阻挡
+    this.userPaused = false;
+    this.next();
+  }
+
+  private updateProgress(): void {
+    const element = this.element;
+    if (element === null) return;
+    const duration = Number.isFinite(element.duration) ? element.duration : 0;
+    if (this.seekEl !== null && !this.scrubbing) {
+      const ratio = duration > 0 ? element.currentTime / duration : 0;
+      this.seekEl.value = String(Math.round(Math.max(0, Math.min(1, ratio)) * 1000));
+    }
+    if (this.timeEl !== null) {
+      this.timeEl.textContent = formatTime(element.currentTime) + " / " + formatTime(duration);
+    }
+  }
+
+  private buildPanel(): void {
+    const panel = document.createElement("div");
+    panel.className = "music-panel";
+    panel.hidden = true;
+
+    const head = document.createElement("div");
+    head.className = "music-head";
+    head.append(this.makeText("div", "music-title", "音乐"));
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "music-close";
+    close.textContent = "×";
+    close.title = "关闭";
+    close.addEventListener("click", () => this.closePanel());
+    head.append(close);
+
+    const now = this.makeText("div", "music-now", "未在播放");
+    this.titleEl = now;
+
+    const controls = document.createElement("div");
+    controls.className = "music-controls";
+
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.className = "music-button";
+    prev.textContent = "⏮";
+    prev.title = "上一首";
+    prev.addEventListener("click", () => this.prev());
+
+    const play = document.createElement("button");
+    play.type = "button";
+    play.className = "music-button music-play";
+    play.textContent = "▶";
+    play.title = "播放";
+    play.addEventListener("click", () => {
+      if (this.element !== null && !this.element.paused) this.pause();
+      else this.play();
+    });
+    this.playButton = play;
+
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "music-button";
+    next.textContent = "⏭";
+    next.title = "下一首";
+    next.addEventListener("click", () => this.next());
+
+    controls.append(prev, play, next);
+
+    const progress = document.createElement("div");
+    progress.className = "music-progress";
+    const seek = document.createElement("input");
+    seek.type = "range";
+    seek.className = "music-seek";
+    seek.min = "0";
+    seek.max = "1000";
+    seek.step = "1";
+    seek.value = "0";
+    seek.addEventListener("pointerdown", () => {
+      this.scrubbing = true;
+    });
+    const stopScrub = (): void => {
+      this.scrubbing = false;
+    };
+    seek.addEventListener("pointerup", stopScrub);
+    seek.addEventListener("pointercancel", stopScrub);
+    seek.addEventListener("change", stopScrub);
+    seek.addEventListener("input", () => {
+      const element = this.element;
+      if (element === null || !Number.isFinite(element.duration)) return;
+      const ratio = Number(seek.value) / 1000;
+      element.currentTime = element.duration * Math.max(0, Math.min(1, ratio));
+      this.updateProgress();
+    });
+    this.seekEl = seek;
+    const time = this.makeText("span", "music-time", "0:00 / 0:00");
+    this.timeEl = time;
+    progress.append(seek, time);
+
+    const volumeRow = document.createElement("div");
+    volumeRow.className = "music-volume";
+    volumeRow.append(this.makeText("span", "music-volume-label", "音量"));
+    const volume = document.createElement("input");
+    volume.type = "range";
+    volume.className = "music-volume-range";
+    volume.min = "0";
+    volume.max = "100";
+    volume.step = "1";
+    volume.value = String(Math.round(this.volume * 100));
+    volume.addEventListener("input", () => this.setVolume(Number(volume.value) / 100));
+    this.volumeEl = volume;
+    const volumeValue = this.makeText("span", "music-volume-value", Math.round(this.volume * 100) + "%");
+    this.volumeValueEl = volumeValue;
+    volumeRow.append(volume, volumeValue);
+
+    const list = document.createElement("div");
+    list.className = "music-list";
+    this.listEl = list;
+
+    panel.append(head, now, controls, progress, volumeRow, list);
+    document.body.append(panel);
+    this.panel = panel;
+  }
+
+  private renderList(): void {
+    const list = this.listEl;
+    if (list === null) return;
+    list.replaceChildren();
+    for (let position = 0; position < this.order.length; position += 1) {
+      const trackIndex = this.order[position];
+      const track = this.tracks[trackIndex];
+      if (track === undefined) continue;
+      const row = document.createElement("div");
+      row.className = "music-track";
+      row.draggable = true;
+      row.dataset.position = String(position);
+      if (trackIndex === this.index) row.classList.add("active");
+
+      const grip = this.makeText("span", "music-grip", "⋮⋮");
+      const name = this.makeText("span", "music-name", track.title);
+      row.append(grip, name);
+
+      row.addEventListener("click", () => {
+        if (this.dragged) return;
+        if (trackIndex !== this.index) this.loadTrack(trackIndex, true);
+      });
+      row.addEventListener("dragstart", (event) => {
+        this.dragFrom = position;
+        row.classList.add("dragging");
+        if (event.dataTransfer !== null) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", String(position));
+        }
+      });
+      row.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        row.classList.add("drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
+      row.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const raw = event.dataTransfer?.getData("text/plain") ?? "";
+        const from = this.dragFrom ?? Number(raw);
+        this.dragged = true;
+        this.moveTrack(from, position);
+        window.setTimeout(() => {
+          this.dragged = false;
+        }, 0);
+      });
+      row.addEventListener("dragend", () => {
+        this.dragFrom = null;
+        row.classList.remove("dragging");
+        this.renderList();
+      });
+
+      list.append(row);
+    }
+  }
+
+  private makeText(tag: string, className: string, text: string): HTMLElement {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
+  }
+}
+
+/** 全局唯一的音乐播放器：两种玩法共用，切回抽签也不停 */
+export const music = new MusicPlayer();

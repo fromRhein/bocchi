@@ -29,7 +29,7 @@ import {
   MAX_ARTILLERY,
   MAX_POISON,
   canPlacePiece,
-  canPlaceRailway,
+  canRailAt,
   collectRailNetwork,
   countPieces,
   getPlaceableCells,
@@ -50,9 +50,9 @@ import type {
   Player,
 } from "../game/types";
 
-/** 即时制行动点档位：每秒 0.5 / 1 / 1.5 点 */
+/** 即时制行动点档位：每秒 0.3 / 0.6 / 1.0 点 */
 export type InstantTier = 0 | 1 | 2;
-export const AP_RATE: Record<InstantTier, number> = { 0: 0.5, 1: 1, 2: 1.5 };
+export const AP_RATE: Record<InstantTier, number> = { 0: 0.3, 1: 0.6, 2: 1.0 };
 
 /** 建造与升级消耗的行动点 */
 export const BUILD_COST: Record<BuildChoice, number> = {
@@ -131,6 +131,8 @@ interface QueuedCommand {
   cost: number;
   player: Player;
   choice?: BuildChoice;
+  /** 入队时立刻播放一次的操作音（恢复执行时不再重播） */
+  sound?: SoundId;
   run: () => boolean;
 }
 
@@ -352,11 +354,12 @@ export function placeableCells(state: InstantState, player: Player, choice: Buil
   if (unitLimitReached(state, player, choice, true)) return [];
   if (choice === "railway") {
     const result: Coord[] = [];
+    const supply = supplyFor(state, player);
     for (let row = 1; row <= state.rows; row++) {
       for (let col = 1; col <= state.board[0].length; col++) {
         const coord = { row, col };
         if (reservedAt(state, coord)) continue;
-        if (canPlaceRailway(state.board, player, [coord])) result.push(coord);
+        if (canRailAt(state.board, player, coord, supply)) result.push(coord);
       }
     }
     return result;
@@ -372,6 +375,7 @@ function payAndRun(
   cost: number,
   run: () => boolean,
   choice?: BuildChoice,
+  sound?: SoundId,
 ): ActionResult {
   if (state.winner !== null) return { ok: false };
   const available = apOf(state, player);
@@ -380,8 +384,10 @@ function payAndRun(
   }
   if (state.paused) {
     addAp(state, player, -cost);
-    state.queue.push({ label, cost, player, choice, run });
-    state.message = "操作已进入队列，恢复后统一生效";
+    state.queue.push({ label, cost, player, choice, sound, run });
+    // 暂停时操作不会立刻执行，但仍然要让玩家听到“已经记下”的反馈
+    if (sound) state.events.push(sound);
+    state.message = "已记下：" + label + "（暂停中，恢复后执行）";
     return OK;
   }
   if (!run()) return { ok: false };
@@ -396,14 +402,20 @@ export function setPaused(state: InstantState, paused: boolean): void {
   state.paused = paused;
   if (!paused) {
     const commands = state.queue.splice(0, state.queue.length);
+    let failed = 0;
     for (const command of commands) {
+      // 入队时已经播放过音效，恢复执行时把这一条命令新产生的音效截掉
+      const soundMark = state.events.length;
+      const ok = command.run();
+      state.events.splice(soundMark);
       // 队列里的命令已经预扣过行动点，执行失败就退回去
-      if (!command.run()) {
+      if (!ok) {
+        failed += 1;
         addAp(state, command.player, command.cost);
-        state.message = "队列里有操作已失效，行动点已退回";
       }
     }
-    if (commands.length > 0) state.message = "已恢复，队列中的操作已生效";
+    if (failed > 0) state.message = "已恢复，有 " + failed + " 项操作失效，行动点已退回";
+    else if (commands.length > 0) state.message = "已恢复，排队的 " + commands.length + " 项操作已生效";
   } else {
     state.message = "已暂停：可以继续操作，恢复后统一生效";
   }
@@ -442,22 +454,41 @@ export function placeAt(
   if (state.winner !== null) return { ok: false };
   if (unitLimitReached(state, player, choice, true)) return fail(state, "这种棋子的数量已达上限");
   if (reservedAt(state, coord)) return fail(state, "这一格正在建造中");
+  const supply = supplyFor(state, player);
   if (choice === "railway") {
-    if (!canPlaceRailway(state.board, player, [coord])) return fail(state, "这一格不能铺铁路");
-  } else {
-    if (!canPlacePiece(state.board, player, choice, coord)) {
-      return fail(state, "这一格不能建造" + choiceName(choice));
+    // 铁路不进入建造计时：点一格就立刻落成，只扣 1 点行动点
+    if (!canRailAt(state.board, player, coord, supply)) return fail(state, "这一格不能铺铁路");
+    const available = apOf(state, player);
+    if (available + 1e-9 < BUILD_COST.railway) {
+      return fail(state, "行动点不够（需要 1 点，现在 " + available.toFixed(1) + " 点）");
     }
+    addAp(state, player, -BUILD_COST.railway);
+    getCell(state.board, coord.row, coord.col).railway = true;
+    syncSupplyClocks(state);
+    state.events.push("rail");
+    state.message = "铁路已铺好（-1 行动点）";
+    return OK;
+  }
+  if (!canPlacePiece(state.board, player, choice, coord)) {
+    return fail(state, "这一格不能建造" + choiceName(choice));
+  }
+  if (state.paused) {
+    // 暂停时建造直接排入工作列表：立刻扣点、棋盘上就能看到 ghost 与进度，
+    // 但计时冻结（job.start 取当前游戏时间），恢复后才开始推进
+    const available = apOf(state, player);
+    if (available + 1e-9 < BUILD_COST[choice]) {
+      return fail(state, "行动点不够（需要 " + BUILD_COST[choice] + " 点，现在 " + available.toFixed(1) + " 点）");
+    }
+    addAp(state, player, -BUILD_COST[choice]);
+    startBuildJob(state, player, choice, coord, orientation, facing);
+    state.message = "已暂停：建造已排入，恢复后计时";
+    return OK;
   }
   const label = "建造" + choiceName(choice);
   return payAndRun(state, player, label, BUILD_COST[choice], () => {
     if (unitLimitReached(state, player, choice)) return false;
     if (reservedAt(state, coord)) return false;
-    if (choice === "railway") {
-      if (!canPlaceRailway(state.board, player, [coord])) return false;
-    } else if (!canPlacePiece(state.board, player, choice, coord)) {
-      return false;
-    }
+    if (!canPlacePiece(state.board, player, choice, coord)) return false;
     startBuildJob(state, player, choice, coord, orientation, facing);
     return true;
   }, choice);
@@ -532,7 +563,7 @@ export function fire(state: InstantState, player: Player, coord: Coord, target: 
     state.lastSpread = target;
     afterBoardChange(state);
     return true;
-  });
+  }, undefined, "fire");
 }
 
 /** 炮兵转向：1 点行动点，转向后 5 秒不能开炮 */
@@ -547,7 +578,7 @@ export function turnArtillery(state: InstantState, player: Player, coord: Coord)
     state.events.push("turn");
     state.message = "炮兵已转向";
     return true;
-  });
+  }, undefined, "turn");
 }
 
 /** 毒气转向：1 点行动点，旧毒气留在原地并停止蔓延 */
@@ -573,7 +604,7 @@ export function turnGas(state: InstantState, player: Player, coord: Coord, facin
     state.events.push("turn");
     state.message = "毒气发生器转向，旧毒气开始逐格消散";
     return true;
-  });
+  }, undefined, "turn");
 }
 
 /** 步兵升级为工兵：4 点行动点、2 秒，升级后永久不能移动 */
@@ -600,7 +631,7 @@ export function upgrade(state: InstantState, player: Player, coord: Coord): Acti
     state.events.push("place");
     state.message = "步兵开始升级（2 秒）";
     return true;
-  });
+  }, undefined, "place");
 }
 
 /** 工兵/步兵爆炸：不消耗行动点；工兵要等升级后的 5 秒冷却 */
@@ -622,7 +653,7 @@ export function bomb(state: InstantState, player: Player, coord: Coord): ActionR
     state.mode = "idle";
     afterBoardChange(state);
     return true;
-  });
+  }, undefined, "bomb");
 }
 
 /** 要塞展开：建成 10 秒后才能展开，2 点行动点、2 秒 */
@@ -650,7 +681,7 @@ export function expandFortress(state: InstantState, player: Player, coord: Coord
     state.events.push("expand");
     state.message = "要塞开始展开（2 秒）";
     return true;
-  });
+  }, undefined, "expand");
 }
 
 /** 拆除：工兵对铁路或屏障，每格 3 秒，不消耗行动点 */
@@ -676,7 +707,7 @@ export function demolish(state: InstantState, player: Player, coord: Coord, targ
     state.events.push("remove");
     state.message = "工兵开始拆除（3 秒）";
     return true;
-  });
+  }, undefined, "remove");
 }
 
 /** 沿铁路移动：不消耗行动点，每 0.5 秒走一格 */
@@ -696,7 +727,7 @@ export function moveAlongRail(state: InstantState, player: Player, from: Coord, 
     state.mode = "idle";
     state.message = "开始沿铁路移动（每 0.5 秒一格）";
     return true;
-  });
+  }, undefined, "move");
 }
 
 /** 在连通铁路里找一条最短路径（含起点与终点） */
@@ -778,6 +809,12 @@ function processJobs(state: InstantState): void {
     const cell = getCell(state.board, job.coord.row, job.coord.col);
     if (job.kind === "build") {
       const choice = job.choice!;
+      // 建造期间补给可能被切断：完成时再校验一次，失效则退款
+      if (!isSuppliedAt(state, job.owner, job.coord)) {
+        addAp(state, job.owner, job.cost);
+        state.message = "补给已断，建造取消，行动点已退回";
+        continue;
+      }
       if (choice === "railway") {
         if (cell.railway || cell.gas) {
           addAp(state, job.owner, job.cost);

@@ -11,7 +11,9 @@ import {
 import {
   canPickRailCell,
   canPlacePiece,
-  canPlaceRailway,
+  canRailAt,
+  getRailwayCells,
+  makeRuleCache,
   countPieces,
   getPlaceableCells,
   isDiagonalBlocked,
@@ -127,30 +129,26 @@ describe("建造与铁路", () => {
     expect(isDiagonalBlocked(board, { row: 2, col: 1 }, { row: 3, col: 2 })).toBe(true);
   });
 
-  it("铁路可以铺在己方步兵身上", () => {
+  it("铁路可以铺在己方步兵身上，但不能铺在补给外", () => {
     const board = createInitialBoard();
+    const supply = makeRuleCache(board, "red").supply;
     expect(canPickRailCell(board, "red", { row: 2, col: 1 })).toBe(true);
     expect(canPickRailCell(board, "red", { row: 8, col: 16 })).toBe(false);
-    expect(canPlaceRailway(board, "red", [{ row: 2, col: 1 }])).toBe(true);
+    expect(canRailAt(board, "red", { row: 2, col: 1 }, supply)).toBe(true);
+    expect(canRailAt(board, "red", { row: 2, col: 2 }, supply)).toBe(true);
+    // 蓝方大本营附近不在红方补给里
+    expect(canRailAt(board, "red", { row: 7, col: 16 }, supply)).toBe(false);
   });
 
-  it("三格连通铁路只要起点接壤；不连通要每格接壤", () => {
+  it("铁路逐格判定：新铺的铁路立刻把补给往前推", () => {
     const board = createInitialBoard();
-    expect(
-      canPlaceRailway(board, "red", [
-        { row: 2, col: 2 },
-        { row: 2, col: 3 },
-        { row: 2, col: 4 },
-      ]),
-    ).toBe(true);
-    // (9,3) 远离红方，不连通的三格里有它就不合法
-    expect(
-      canPlaceRailway(board, "red", [
-        { row: 2, col: 2 },
-        { row: 2, col: 3 },
-        { row: 9, col: 3 },
-      ]),
-    ).toBe(false);
+    const before = getRailwayCells(board, "red");
+    expect(before.some((cell) => cell.row === 2 && cell.col === 2)).toBe(true);
+    // 补给还传不到 (2,3)，先铺下 (2,2) 才轮得到它
+    expect(before.some((cell) => cell.row === 2 && cell.col === 3)).toBe(false);
+    getCell(board, 2, 2).railway = true;
+    const after = getRailwayCells(board, "red");
+    expect(after.some((cell) => cell.row === 2 && cell.col === 3)).toBe(true);
   });
 
   it("炮兵上限 3 个", () => {
@@ -995,13 +993,21 @@ describe("R23/R24 毒气音效、操作反馈与旧状态清理", () => {
     expect(state.events).toContain("click");
   });
 
-  it("铁路不合法时点进入下一回合会响非法音效并保留提示", () => {
+  it("铁路点一格立即铺好、不占行动、每回合最多三格", () => {
     const state = createGame();
-    state.railPlan = [{ row: 1, col: 1 }];
+    selectPiece(state, "railway");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(getCell(state.board, 2, 2).railway).toBe(true);
+    expect(state.turnUsed).toBe(false);
+    expect(state.railsUsedThisTurn).toBe(1);
+    handleCellClick(state, { row: 2, col: 3 });
+    handleCellClick(state, { row: 2, col: 4 });
+    expect(state.railsUsedThisTurn).toBe(3);
     state.events = [];
-    endTurn(state);
+    handleCellClick(state, { row: 3, col: 2 });
     expect(state.events).toContain("invalid");
-    expect(state.message).toContain("铁路");
+    expect(state.message).toContain("铺满");
+    expect(getCell(state.board, 3, 2).railway).toBe(false);
   });
 
   it("换手时只清掉棋盘上已经消失的炮兵记录，对手的记录要留着", () => {

@@ -74,7 +74,7 @@ const BELL_VOLUME = 0.6;
 /** 环境音音量（源本身很轻，只在背景里若有若无） */
 const AMBIENT_VOLUME = 0.16;
 /** 配乐音量（按需求比音效小） */
-const MUSIC_VOLUME = 0.12;
+const MUSIC_VOLUME = 0.3;
 /** 音效总线增益 */
 const SFX_MASTER_VOLUME = 0.9;
 
@@ -113,10 +113,53 @@ class SoundEngine {
   /** 正在播放的两条长音轨（流式播放，不整段解码） */
   private loops: LoopPlayer[] = [];
   /** WebAudio 不可用时的退化播放器 */
-  private fallback: { music: HTMLAudioElement; ambient: HTMLAudioElement } | null = null;
+  private fallback: { ambient: HTMLAudioElement } | null = null;
+  /** 音乐播放器交来的元素；AudioContext 建好后接进 musicGain */
+  private musicElement: HTMLAudioElement | null = null;
+  /** createMediaElementSource 对同一元素只能调用一次，用 WeakSet 记住已接过的 */
+  private musicAttached = new WeakSet<HTMLAudioElement>();
+  private musicVolume = MUSIC_VOLUME;
   private visibilityBound = false;
   /** 最近一次播放各音效的时间，用来压掉同一次点击产生的重复音 */
   private lastPlayed = new Map<SoundId, number>();
+
+  /**
+   * 交给引擎一个音乐元素，由 musicGain 统一控制音量。
+   * 必须在它开始播放之前调用；AudioContext 还没建立时会先记住，createContext 后补接。
+   */
+  attachMusic(element: HTMLAudioElement): void {
+    this.musicElement = element;
+    this.attachMusicElement();
+  }
+
+  /** 设置音乐总线音量（0~1）；元素已接进 WebAudio 时改母线，否则改元素自身音量 */
+  setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume));
+    if (this.musicGain !== null) this.musicGain.gain.value = this.musicVolume;
+    const element = this.musicElement;
+    if (element !== null && !this.musicAttached.has(element)) {
+      element.volume = this.musicVolume;
+    }
+  }
+
+  /** 把音乐元素接进 musicGain；没有 WebAudio 时退回元素自身音量 */
+  private attachMusicElement(): void {
+    const element = this.musicElement;
+    if (element === null) return;
+    if (this.ctx === null || this.musicGain === null) {
+      if (this.fallback !== null) element.volume = this.musicVolume;
+      return;
+    }
+    if (this.musicAttached.has(element)) return;
+    try {
+      const source = this.ctx.createMediaElementSource(element);
+      source.connect(this.musicGain);
+      element.volume = 1;
+      this.musicAttached.add(element);
+    } catch {
+      element.volume = this.musicVolume;
+    }
+  }
 
   /** 引擎是否真的在跑（上下文存在且为 running，这时播放一定有声音） */
   isRunning(): boolean {
@@ -239,6 +282,8 @@ class SoundEngine {
 
     this.ambientGain = ctx.createGain();
     this.ambientGain.gain.value = AMBIENT_VOLUME;
+    // 音乐元素可能在 AudioContext 建立之前就交给引擎了，这里补接一次
+    this.attachMusicElement();
     this.ambientGain.connect(this.masterGain);
   }
 
@@ -308,7 +353,7 @@ class SoundEngine {
   private startLoops(): void {
     if (this.ctx === null || this.loopsStarted) return;
     this.loopsStarted = true;
-    this.startLoopElement("music/theme.ogg", this.musicGain, MUSIC_VOLUME);
+    // 配乐改由 music.ts 的播放器接管，这里只保留环境音
     this.startLoopElement("ambient/open_air.ogg", this.ambientGain, AMBIENT_VOLUME);
   }
 
@@ -356,14 +401,15 @@ class SoundEngine {
   /** 退化通路：直接用 HTMLAudioElement 播（只在没有 WebAudio 时用） */
   private startFallback(): void {
     if (this.fallback !== null) return;
-    const music = new Audio(audioUrl("music/theme.ogg"));
-    music.loop = true;
-    music.volume = MUSIC_VOLUME;
+
+
+
     const ambient = new Audio(audioUrl("ambient/open_air.ogg"));
     ambient.loop = true;
     ambient.volume = AMBIENT_VOLUME;
-    this.fallback = { music, ambient };
-    void music.play().catch(() => {});
+    this.fallback = { ambient };
+    this.attachMusicElement();
+
     void ambient.play().catch(() => {});
   }
 

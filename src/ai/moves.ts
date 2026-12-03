@@ -14,10 +14,9 @@ import {
 } from "../game/game";
 import type { ActionKind, GameState } from "../game/game";
 import {
-  canPlaceRailway,
   getPlaceableCells,
-  getRailwayFirstCells,
-  getRailwayNextCells,
+  getRailwayCells,
+  // R29: 铁路单格立即铺设，不再使用延伸计划
   makeRuleCache,
   sapperBarrierTargets,
   sapperRailTargets,
@@ -100,7 +99,7 @@ export function mechanicOf(move: BotMove): Mechanic | null {
 
 /** 深拷贝局面（机器人推演用，不带走历史栈与音效队列） */
 function cloneState(state: GameState): GameState {
-  // fastCloneState 已是完整深拷贝（board / 炮兵记录 / railPlan / serials），
+  // fastCloneState 已是完整深拷贝（board / 炮兵记录 / serials），
   // 比 JSON.parse(JSON.stringify(...)) 快一个数量级，且不会丢掉 undefined 字段的语义。
   return fastCloneState(state);
 }
@@ -199,15 +198,9 @@ export function enumerateForSearch(state: GameState): BotMove[] {
         }
       }
     }
-    const firsts = sortByBaseDistance(getRailwayFirstCells(state.board, player).slice(), player).slice(0, 4);
-    for (const first of firsts) {
-      if (canPlaceRailway(state.board, player, [first])) moves.push({ kind: "rail", cells: [first] });
-      for (const second of getRailwayNextCells(state.board, player, [first]).slice(0, 2)) {
-        if (canPlaceRailway(state.board, player, [first, second])) {
-          moves.push({ kind: "rail", cells: [first, second] });
-        }
-      }
-    }
+    // R29：铁路点一格立即铺设，候选收敛成单格
+    const railCells = sortByBaseDistance(getRailwayCells(state.board, player), player).slice(0, 4);
+    for (const cell of railCells) moves.push({ kind: "rail", cells: [cell] });
   }
 
   moves.push(...actionMoves(state));
@@ -215,24 +208,12 @@ export function enumerateForSearch(state: GameState): BotMove[] {
   return moves;
 }
 
-/** 1~3 格铁路计划：先铺 1 格，再在合法延伸里补到 2、3 格 */
+/** R29：单格铁路计划（每回合上限 3 格，由多次点击累计） */
 function railwayPlans(state: GameState): BotMove[] {
   const player = state.currentPlayer;
   const plans: BotMove[] = [];
-  const firsts = sortByBaseDistance(getRailwayFirstCells(state.board, player).slice(), player).slice(0, MAX_RAIL_STARTS);
-  for (const first of firsts) {
-    if (canPlaceRailway(state.board, player, [first])) plans.push({ kind: "rail", cells: [first] });
-    for (const second of getRailwayNextCells(state.board, player, [first]).slice(0, 3)) {
-      if (canPlaceRailway(state.board, player, [first, second])) {
-        plans.push({ kind: "rail", cells: [first, second] });
-      }
-      for (const third of getRailwayNextCells(state.board, player, [first, second]).slice(0, 2)) {
-        if (canPlaceRailway(state.board, player, [first, second, third])) {
-          plans.push({ kind: "rail", cells: [first, second, third] });
-        }
-      }
-    }
-  }
+  const cells = sortByBaseDistance(getRailwayCells(state.board, player), player).slice(0, MAX_RAIL_STARTS);
+  for (const cell of cells) plans.push({ kind: "rail", cells: [cell] });
   return plans;
 }
 

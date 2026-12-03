@@ -52,14 +52,14 @@ function build(state: InstantState, choice: BuildChoice): Coord {
 }
 
 describe("即时制：行动点与暂停队列", () => {
-  it("三档分别每秒增加 0.5 / 1 / 1.5 点，暂停时计时和点数冻结", () => {
+  it("三档分别每秒增加 0.3 / 0.6 / 1.0 点，暂停时计时和点数冻结", () => {
     const slow = start(0);
     tick(slow, 1000);
     expect(slow.ap - 20).toBeCloseTo(AP_RATE[0], 5);
 
     const normal = start(1);
     tick(normal, 1500);
-    expect(normal.ap - 20).toBeCloseTo(1.5, 5);
+    expect(normal.ap - 20).toBeCloseTo(0.9, 5);
 
     const fast = start(2);
     tick(fast, 1000);
@@ -77,37 +77,35 @@ describe("即时制：行动点与暂停队列", () => {
     const state = start();
     const botBefore = apOf(state, "blue");
     tick(state, 1000);
-    expect(apOf(state, "red")).toBeCloseTo(21, 5);
-    expect(apOf(state, "blue")).toBeCloseTo(botBefore + 1, 5);
+    expect(apOf(state, "red")).toBeCloseTo(20.6, 5);
+    expect(apOf(state, "blue")).toBeCloseTo(botBefore + 0.6, 5);
 
     const coord = firstPlace(state, "infantry");
     expect(placeAt(state, "red", "infantry", coord, "horizontal", "up").ok).toBe(true);
-    expect(apOf(state, "red")).toBeCloseTo(19, 5);
-    expect(apOf(state, "blue")).toBeCloseTo(botBefore + 1, 5);
+    expect(apOf(state, "red")).toBeCloseTo(18.6, 5);
+    expect(apOf(state, "blue")).toBeCloseTo(botBefore + 0.6, 5);
   });
 
-  it("暂停时建造只排队并预扣点数，恢复后按顺序执行", () => {
+  it("暂停时建造立即排入并预扣点数，恢复后按剩余时间完成", () => {
     const state = start();
     const coord = firstPlace(state, "infantry");
     setPaused(state, true);
     const result = placeAt(state, "red", "infantry", coord, "horizontal", "up");
     expect(result.ok).toBe(true);
-    expect(state.queue).toHaveLength(1);
-    // 队列对玩家不可见：提示里不出现条数和具体操作
-    expect(state.message).toBe("操作已进入队列，恢复后统一生效");
-    expect(state.jobs).toHaveLength(0);
+    expect(state.queue).toHaveLength(0);
+    expect(state.message).toContain("已暂停");
+    expect(state.jobs).toHaveLength(1);
     expect(state.ap).toBe(18);
     expect(getCell(state.board, coord.row, coord.col).piece).toBeNull();
 
     setPaused(state, false);
-    expect(state.message).toBe("已恢复，队列中的操作已生效");
     expect(state.queue).toHaveLength(0);
     expect(state.jobs).toHaveLength(1);
     tick(state, BUILD_TIME.infantry);
     expect(getCell(state.board, coord.row, coord.col).piece?.type).toBe("infantry");
   });
 
-  it("每方最多 3 个炮兵：已建成、建造中和暂停队列都计入上限", () => {
+  it("每方最多 3 个炮兵：已建成、建造中和暂停中的建造都计入上限", () => {
     const state = start();
     state.ap = 40;
     const cells = placeableCells(state, "red", "artillery");
@@ -119,7 +117,7 @@ describe("即时制：行动点与暂停队列", () => {
     expect(placeAt(state, "red", "artillery", cells[3]!, "horizontal", "up").ok).toBe(false);
     expect(state.message).toContain("上限");
 
-    // 暂停时队列里的炮兵也占名额，不能靠排队绕过 3 个的上限
+    // 暂停时建造中的炮兵也占名额，不能靠反复点击绕过 3 个的上限
     const queued = start();
     queued.ap = 40;
     setPaused(queued, true);
@@ -128,7 +126,7 @@ describe("即时制：行动点与暂停队列", () => {
       expect(placeAt(queued, "red", "artillery", spots[i]!, "horizontal", "up").ok).toBe(true);
     }
     expect(placeAt(queued, "red", "artillery", spots[3]!, "horizontal", "up").ok).toBe(false);
-    expect(queued.queue).toHaveLength(3);
+    expect(queued.queue).toHaveLength(0);
     setPaused(queued, false);
     expect(queued.queue).toHaveLength(0);
     expect(queued.jobs.filter((job) => job.kind === "build")).toHaveLength(3);
@@ -136,15 +134,18 @@ describe("即时制：行动点与暂停队列", () => {
 
   it("队列里的操作恢复时失效，会退还原先扣掉的行动点", () => {
     const state = start();
-    const coord = firstPlace(state, "infantry");
+    const coord = baseInfantryCells("red")[0]!;
     setPaused(state, true);
-    expect(placeAt(state, "red", "infantry", coord, "horizontal", "up").ok).toBe(true);
-    // 恢复前这一格被别的东西占了：队列执行时应当失败并退款
-    getCell(state.board, coord.row, coord.col).gas = "blue";
+    expect(upgrade(state, "red", coord).ok).toBe(true);
+    expect(state.queue).toHaveLength(1);
+    expect(state.ap).toBe(16);
+    // 恢复前这个步兵消失了：队列执行时应当失败并退款
+    getCell(state.board, coord.row, coord.col).piece = null;
     setPaused(state, false);
     expect(state.queue).toHaveLength(0);
     expect(state.jobs).toHaveLength(0);
     expect(state.ap).toBe(20);
+    expect(state.message).toContain("失效");
   });
 });
 
@@ -181,6 +182,17 @@ describe("即时制：建造时间与冷却", () => {
 });
 
 describe("即时制：毒气与铁路", () => {
+  it("铁路点一格立即落成并扣 1 点行动点，不进入建造计时", () => {
+    const state = start();
+    const coord = firstPlace(state, "railway");
+    const apBefore = state.ap;
+    expect(placeAt(state, "red", "railway", coord, "horizontal", "up").ok).toBe(true);
+    expect(getCell(state.board, coord.row, coord.col).railway).toBe(true);
+    expect(state.ap).toBeCloseTo(apBefore - 1, 5);
+    expect(state.jobs).toHaveLength(0);
+    expect(state.queue).toHaveLength(0);
+    expect(state.message).toContain("铁路");
+  });
   it("毒气第一次在 3 秒后蔓延；停住后转向，旧毒气开始逐格消散", () => {
     const state = start();
     const coord = build(state, "poison");

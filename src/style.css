@@ -1378,3 +1378,279 @@ body {
     max-height: 68dvh;
   }
 }
+
+/* ---------- 音乐播放器 ---------- */
+.action-button.music-launch {
+  min-width: 34px;
+  padding: 6px 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.music-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(70dvh, 560px);
+  padding: 14px;
+  border: 2px solid #6d6250;
+  border-radius: 8px;
+  background: #fbf7eb;
+  box-shadow: 0 12px 36px rgba(45, 38, 28, 0.25);
+  font-size: 12px;
+  color: #3a332b;
+}
+
+.music-panel[hidden] {
+  display: none;
+}
+
+.music-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.music-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #4a4136;
+}
+
+.music-close {
+  border: none;
+  padding: 0 2px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  color: #6a6155;
+  cursor: pointer;
+}
+
+.music-close:hover {
+  color: #8a1f14;
+}
+
+.music-now {
+  font-weight: 700;
+  line-height: 1.4;
+  color: #242424;
+}
+
+.music-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.music-button {
+  min-width: 40px;
+  padding: 4px 8px;
+  border: 1px solid #9c8f78;
+  border-radius: 5px;
+  background: #f7f2e6;
+  color: #242424;
+  font-size: 15px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.music-button:hover {
+  background: #ffe9a8;
+}
+
+.music-button.music-play {
+  min-width: 52px;
+  border-color: #6b8f45;
+  background: #d7e9c3;
+  font-weight: 700;
+}
+
+.music-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.music-seek {
+  flex: 1;
+  min-width: 0;
+  accent-color: #6b8f45;
+}
+
+.music-time {
+  flex: none;
+  font-size: 11px;
+  color: #6a6155;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.music-volume-label {
+  flex: none;
+  color: #6a6155;
+}
+
+.music-volume-range {
+  flex: 1;
+  min-width: 0;
+  accent-color: #6b8f45;
+}
+
+.music-volume-value {
+  flex: none;
+  width: 35px;
+  text-align: right;
+  color: #6a6155;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.music-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.music-track:hover {
+  background: #f4eddd;
+}
+
+.music-track.active {
+  border-color: #9cbb77;
+  background: #e6efd7;
+  font-weight: 700;
+}
+
+.music-track.dragging {
+  opacity: 0.5;
+}
+
+.music-track.drag-over {
+  border-top-color: #6b8f45;
+}
+
+.music-grip {
+  flex: none;
+  color: #a39a8a;
+  font-size: 10px;
+  letter-spacing: -1px;
+  cursor: grab;
+}
+
+.music-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 通用确认框 ---------- */
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(30, 26, 20, 0.45);
+}
+
+.confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(360px, 100%);
+  padding: 20px 22px;
+  border: 2px solid #6d6250;
+  border-radius: 8px;
+  background: #fbf7eb;
+  box-shadow: 0 12px 36px rgba(45, 38, 28, 0.25);
+}
+
+.confirm-text {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #3a332b;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 即时制：建造中的半透明棋子与暂停队列 ---------- */
+.piece.job-ghost {
+  z-index: 2;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.queue-list {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed #c9bfa8;
+  border-radius: 5px;
+  background: #faf5e6;
+}
+
+.queue-title {
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #6a6155;
+}
+
+.queue-item {
+  position: relative;
+  padding-left: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4a4136;
+}
+
+.queue-item::before {
+  content: "·";
+  position: absolute;
+  left: 2px;
+}
+
+@media (max-width: 760px) {
+  .music-panel {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 60dvh;
+  }
+
+  .confirm-card {
+    width: 100%;
+  }
+}

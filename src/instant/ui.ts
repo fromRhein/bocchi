@@ -4,11 +4,13 @@ import {
   getCell,
   inBounds,
   isInfantryLike,
+  makePiece,
 } from "../game/board";
 import { isParalyzedByGas } from "../game/effects";
 import { audio } from "../audio/engine";
+import { music } from "../audio/music";
 import { computeSupplyCells } from "../game/supply";
-import type { BuildChoice, Coord, Direction8, Orientation, Piece, Player } from "../game/types";
+import type { BuildChoice, Coord, Direction8, Orientation, Piece, PieceType, Player } from "../game/types";
 import { createPaletteIcon, createPieceIcon } from "../ui/icons";
 import { renderMarkdown } from "../ui/markdown";
 import rulesText from "../../rules.md?raw";
@@ -393,6 +395,15 @@ export function mountInstant(
       track.append(fill);
       box.append(track);
       node.append(box);
+      // 建造中的格子：显示半透明棋子，暂停时进度停在 0%
+      if (job.kind === "build" && job.choice && job.choice !== "railway" && !cell.piece) {
+        const ghostPiece = makePiece(job.choice as PieceType, job.owner);
+        if (job.choice === "artillery") ghostPiece.orientation = job.orientation ?? "horizontal";
+        if (job.choice === "poison") ghostPiece.facing = job.facing ?? "up";
+        const ghostNode = el("span", "piece job-ghost " + job.owner);
+        ghostNode.append(createPieceIcon(ghostPiece));
+        node.append(ghostNode);
+      }
     }
 
     if (cell.piece) {
@@ -459,12 +470,22 @@ export function mountInstant(
     const row = el("div", "panel-row");
     row.append(
       button(state.paused ? "继续" : "暂停", "action-button primary", () => handlers.onPause(), "pause"),
-      button("重新开始", "action-button ghost", () => handlers.onRestart(), "restart"),
+      button("重启", "action-button ghost", () => handlers.onRestart(), "restart"),
       button("查看规则", "action-button ghost", () => openRules(), "rules"),
+      music.button(),
     );
     box.append(row);
-    box.append(el("div", "instant-hint", state.paused ? "已暂停 · 操作恢复后统一生效" : "空格暂停 / 继续"));
-    box.append(el("div", "message", state.paused ? "暂停中：现在点按钮会先进队列" : state.message));
+    box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续"));
+    box.append(el("div", "message", state.message));
+    if (state.paused) {
+      const pending = state.queue.filter((command) => command.player === state.humanSide);
+      if (pending.length > 0) {
+        const list = el("div", "queue-list");
+        list.append(el("div", "queue-title", "待执行（" + pending.length + "）"));
+        for (const command of pending) list.append(el("div", "queue-item", command.label));
+        box.append(list);
+      }
+    }
     return box;
   }
 

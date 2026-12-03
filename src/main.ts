@@ -1,5 +1,6 @@
 import "./style.css";
 import { audio } from "./audio/engine";
+import { music } from "./audio/music";
 import type { SoundId } from "./audio/engine";
 import { configureBoard } from "./game/board";
 import { chooseBotTurnPlan, searchStats } from "./ai/search";
@@ -17,7 +18,6 @@ import {
   normalizeBarrierOwners,
   handleCellClick,
   selectPiece,
-  settleRailway,
   undo,
 } from "./game/game";
 import type { GameState } from "./game/game";
@@ -31,9 +31,11 @@ import {
   demolish,
   expandFortress,
   fire,
+  BUILD_COST,
   moveAlongRail,
   pieceAt,
   placeAt,
+  unitLimitReached,
   setPaused,
   tick,
   turnArtillery,
@@ -42,6 +44,7 @@ import {
 } from "./instant/engine";
 import type { ActionResult, InstantState } from "./instant/engine";
 import { mountInstant } from "./instant/ui";
+import { openConfirmDialog } from "./ui/confirm";
 import type { InstantAction, InstantHandlers, InstantView } from "./instant/ui";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -143,9 +146,13 @@ const UNLOCK_EVENTS = ["pointerdown", "touchend", "click", "keydown"] as const;
 
 function unlockAudio(): void {
   audio.unlock();
+  // 同一手势里起播配乐，否则自动播放策略会把音乐挡掉
+  music.start();
   if (!audio.isRunning()) return;
   for (const name of UNLOCK_EVENTS) window.removeEventListener(name, unlockAudio);
 }
+
+music.init();
 
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
@@ -592,14 +599,6 @@ const turnHandlers: GameHandlers = {
     redraw();
     maybeBotTurn();
   },
-  onSettleRailway() {
-    if (!humanCanAct()) return;
-    settleRailway(state);
-    flushSounds();
-    finishIfWon();
-    redraw();
-    schedulePrefetch();
-  },
   onUndo() {
     if (!humanCanAct()) return;
     const ok = undo(state);
@@ -644,8 +643,10 @@ const turnHandlers: GameHandlers = {
   onDraw() {
     startMatch();
   },
-  onRestart() {
-    backToDraw();
+  async onRestart() {
+    audio.playNote();
+    const ok = await openConfirmDialog("确定要重启对局吗？当前进度会丢失。");
+    if (ok) backToDraw();
   },
   onThinkChange(ms) {
     if (match.phase !== "draw") return;
@@ -698,31 +699,62 @@ function flushInstantSounds(): void {
   }
 }
 
-/** 即时制操作结束后的统一反馈：暂停时只响排队音，恢复后统一出声 */
+/** 即时制操作结束后的统一反馈：暂停中也立刻出声，建造成功后保持连续建造模式 */
 function finishInstantAction(result: ActionResult | null): void {
   const current = instant;
   if (current === null) return;
   if (result !== null && result.ok) {
-    if (current.paused) audio.playPauseNote();
-    else flushInstantSounds();
+    flushInstantSounds();
     if (current.winner !== null) {
       match.phase = "over";
       match.locked = true;
     }
-    current.mode = "idle";
+    if (current.mode === "place" && current.placeChoice !== null) {
+      // 连续建造：数量到上限才退出放置模式，否则可以继续点空格
+      if (unitLimitReached(current, current.humanSide, current.placeChoice, true)) {
+        current.mode = "idle";
+        current.placeChoice = null;
+        current.message = "这种棋子的数量已达上限，已退出建造";
+      }
+    } else {
+      current.mode = "idle";
+    }
   } else if (result !== null) {
     audio.play("invalid");
     current.message = result.reason ?? "现在不能这样做";
+    // 点下去才发现点数不够或到上限：退出已经无效的建造模式，避免继续误点
+    if (
+      current.mode === "place" &&
+      current.placeChoice !== null &&
+      (current.message.includes("行动点不够") || current.message.includes("数量已达上限"))
+    ) {
+      current.mode = "idle";
+      current.placeChoice = null;
+    }
   }
   redraw();
 }
 
 const instantHandlers: InstantHandlers = {
   onPalette(choice) {
-    if (instant === null || instant.winner !== null) return;
-    instant.selected = null;
-    instant.mode = "place";
-    instant.placeChoice = choice;
+    const current = instant;
+    if (current === null || current.winner !== null) return;
+    if (unitLimitReached(current, current.humanSide, choice, true)) {
+      current.message = "这种棋子的数量已达上限";
+      audio.play("invalid");
+      redraw();
+      return;
+    }
+    const cost = BUILD_COST[choice];
+    if (current.ap + 1e-9 < cost) {
+      current.message = "行动点不够（需要 " + cost + " 点，现在 " + current.ap.toFixed(1) + " 点）";
+      audio.play("invalid");
+      redraw();
+      return;
+    }
+    current.selected = null;
+    current.mode = "place";
+    current.placeChoice = choice;
     audio.playNote();
     redraw();
   },
@@ -814,9 +846,10 @@ const instantHandlers: InstantHandlers = {
     if (!current.paused) flushInstantSounds();
     redraw();
   },
-  onRestart() {
+  async onRestart() {
     audio.playNote();
-    backToDraw();
+    const ok = await openConfirmDialog("确定要重启对局吗？当前进度会丢失。");
+    if (ok) backToDraw();
   },
 };
 

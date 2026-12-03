@@ -85,7 +85,7 @@ function progressed(before: GameState, after: GameState): boolean {
   if (before.currentPlayer !== after.currentPlayer) return true;
   if (before.turnUsed !== after.turnUsed) return true;
   if (before.demolitionUsed !== after.demolitionUsed) return true;
-  if (before.railPlan.length !== after.railPlan.length) return true;
+  if (before.railsUsedThisTurn !== after.railsUsedThisTurn) return true;
   return boardFingerprint(before.board) !== boardFingerprint(after.board);
 }
 
