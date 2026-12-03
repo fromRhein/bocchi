@@ -11,7 +11,7 @@
 
 **纸质版试玩&参与策划：Ada  Mesmer、李三光pro_office**
 
-***排名不分先后***
+*排名不分先后。因试玩人数过多无法一一列出，仅提供参与设计者的名单。*
 
 **Deepseek-Harness + Deepseek-V4.1flash、Claude-opus5.5**
 
