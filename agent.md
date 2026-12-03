@@ -687,6 +687,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **坑**：OPS 编辑不改 mtime，Vite 会继续供旧模块；改样式/源码后 `touch` 或重启 dev server 再跑 ui-check。`.confirm-overlay` 若低于 `.match-overlay` 会按钮点不到。即时制单测点棋盘前必须先切 `mode=instant` 并抽签。`Board` 是 0 基存储、坐标是 1 基，测试直接 `board[row][col]` 会改错格，必须走 `getCell`。铁路判定重建缓存后新铁路立刻导通补给，允许沿新线连续向纵深铺。
 - **涉及文件**：`src/game/rules.ts`、`src/game/game.ts`、`src/instant/engine.ts`、`src/instant/ui.ts`、`src/instant/instant.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/ui/confirm.ts`、`src/audio/engine.ts`、`src/audio/music.ts`、`src/style.css`、`src/ai/moves.ts`、`src/ai/bot.ts`、`src/ai/search.ts`、`scripts/ui-check.mjs`、三首 mp3、`agent.md`。
 
+### 3.23 R29.2：D:\ 一键本地部署批处理
+
+- **批处理**：新增 `D:\bocchi-local-test.bat`（纯 ASCII，位于 git 仓库外）。双击默认：定位 `%~dp0bocchi` → 检查 Node/pnpm → 仅在 `node_modules\.modules.yaml` 缺失时 `pnpm install --frozen-lockfile --prefer-offline` → `pnpm build` → 从 4173 起找空闲端口 → 独立窗口运行 `pnpm exec vite preview --host 127.0.0.1 --port <port> --strictPort` → 等端口就绪后打开 `http://127.0.0.1:<port>/`。
+- **参数**：`--dev` 跳过构建直接起 5173 dev server；`--port N` 指定起始端口；`--no-open` 不打开浏览器（自动验证用）；`--help` 打印用法。服务窗口关闭即停止；主窗口只负责启动，默认 5 秒后自动退出。
+- **边界**：项目/Node/pnpm 缺失、install/build 失败、指定端口占用、40 秒未就绪都会给出可读错误；`--no-open` 下不 pause，直接非零退出；路径全部加引号。
+- **验证**：`cmd /c "D:\bocchi-local-test.bat --no-open --port 5199"` 完成依赖检查 + build（29 modules，`dist/assets/index-BwMJPOS8.js` 136.32kB、`index-BjIDT1QH.css` 18.85kB、`botWorker-DRyl46a9.js` 36.35kB）并起 preview；`curl` 返回 200；Playwright 抽签进入对局、160 格、音乐三行文件名正确、pageErrors []。关闭服务后无 LISTENING。
+- **坑**：`shift` 会改变 `%0`，用法里的 `%~nx0` 必须先存 `SELF`；`start` 起的服务窗口会让调用它的前台命令一直等待，自动验证要用后台任务并 kill 整棵进程树；已有 `node_modules` 时 `pnpm install` 仍可能很慢，因此只在 `node_modules\.modules.yaml` 缺失时安装。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -723,3 +731,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R27 | 对局内按钮与棋盘点击改音符盒（随机音高），开始界面保留普通 click；规则层 click 与文档级补音二选一，避免同一次点击双响；109 个单测、构建通过，按用户要求直接推送 |
 | R28 | 即时制：双方同时行动、AP 0.5/1/1.5、暂停队列（不暴露条数 / 操作名）、真实时间建造 / 冷却 / 毒气 / 移动 / 迷雾、独立机器人；回合制铁路「铺设铁路」与「下一回合」拆分；删除本地双人；补给失联重连冷却、单位上限；123 个单测、构建、本地 ui-check 通过 |
 | R29 | 音乐播放器（三首 mp3、拖拽排序、随机下一首、进度 / 音量）；删抽签说明；即时制 AP 0.3/0.6/1.0、暂停建造立即扣点 / 显示 ghost、连续建造、队列音效去重与真实消息；回合制铁路改逐格立即铺设（每回合 3 格、不占行动、须补给），即时制铁路立即落成；重启确认；124 个单测、构建、本地 ui-check 通过 |
+| R29.2 | `D:\bocchi-local-test.bat` 一键本地部署（依赖检查 / build / preview / 浏览器）；`--dev` / `--port` / `--no-open`；构建与 Playwright 验证通过 |
