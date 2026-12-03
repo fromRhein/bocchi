@@ -1,5 +1,11 @@
-import { inBounds } from "../game/board";
-import type { BuildChoice, Coord, Direction8, Orientation } from "../game/types";
+/**
+ * 旧版即时制机器人（R28 时期的随机实现）——仅作归档与胜率对照基准，不再被游戏引用。
+ *
+ * 原文件：src/instant/bot.ts。R30 起即时制机器人改为 src/instant/bot/ 下的分层实现，
+ * 本文件保留下来，供 src/instant/bot/match.test.ts 做「新对旧」胜率对照。
+ */
+import { inBounds } from "../src/game/board";
+import type { BuildChoice, Coord, Direction8, Orientation } from "../src/game/types";
 import {
   apOf,
   artilleryReady,
@@ -17,13 +23,13 @@ import {
   turnGas,
   turnArtillery,
   upgrade,
-} from "./engine";
-import type { ActionResult, InstantState } from "./engine";
+} from "../src/instant/engine";
+import type { ActionResult, InstantState } from "../src/instant/engine";
 
 /** 机器人每次思考后至少隔 300ms 再动，避免一帧内把点数花光 */
 const BOT_INTERVAL = 300;
 
-type Owned = { coord: Coord; piece: import("../game/types").Piece };
+type Owned = { coord: Coord; piece: import("../src/game/types").Piece };
 
 function randomOf<T>(items: T[]): T | null {
   if (items.length === 0) return null;
@@ -180,9 +186,8 @@ function tryBuild(state: InstantState): ActionResult | null {
 }
 
 /**
- * 即时制机器人：每 300ms 尝试一步。
+ * 旧版即时制机器人：每 300ms 尝试一步。
  * 优先级：开炮 > 毒气转向 > 爆炸 > 沿铁路移动 > 防守展开 > 炮口转向 > 升级 > 建造。
- * 所有操作都走引擎，和玩家共用同一套点数、冷却与暂停规则。
  */
 export function stepInstantBot(state: InstantState): ActionResult | null {
   if (state.paused || state.winner !== null) return null;

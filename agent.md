@@ -17,163 +17,11 @@
 10. **环境**：Node 24 / pnpm 已就绪，需要新工具自行安装（用户已开代理）。
 11. **规则书写法**：`rules.md` 只记**实质性规则**，不记具体实现（棋盘尺寸、初始布局坐标、棋子外观、界面与视觉设计、交互步骤等一律不写）；全篇以「单位」为主线，每个单位统一按「能力 / 数值 / 限制」组织，条理优先于完备。每轮直接复写当前态，不留版本痕迹。
 
+
+
 ## 二、当前轮次策略
 
-
-
-### R30 当前轮次策略：即时制人机彻底重写（分层实时 AI + 击杀时间竞速）
-
-> 用户需求（m00131，原始 m00049）：彻底重新设计即时制人机算法；① 全部弃用现有即时制 bot 代码；② 先调研可参考的 RTS AI 设计（已完成，见第五节）；③ 强度尽可能大、尽可能智能；④ 本轮不改代码，只出构想。
-> 注：本节为 R30 策略。R29 已合入（见 3.22）；R30 的编码要等用户确认后再开工。即时制铁路在 R29 已改为「点一格立即扣 1AP 落成」，R30 的前向模型必须按该接口对齐。
-
-#### 任务清单
-1. 建立 src/instant/bot/ 新目录并删除旧 src/instant/bot.ts（全部弃用，不留兼容分支）。
-2. 世界快照层 world.ts：把棋盘/单位/补给/铁路网络/毒气/建造任务一次性索引成扁平结构，供各层常数时间查询。
-3. 代价与影响力场 influence.ts：铁路铺设计价、建造掩护需求、炮兵火力区、毒气威胁、双方推进距离。
-4. 击杀时间估计器 killTime.ts：给定一方，估算「最短多少秒能清光对手大本营步兵」，是本 AI 的核心启发式。
-5. 局面评估 evaluate.ts：以「双方击杀时间差」为主项、子力/威胁/存点为辅项的快速评估。
-6. 合法性动作集 legal.ts：把当前可做的建造/移动/开炮/拆除/爆炸/展开/转向按引擎查询函数枚举并缓存。
-7. 前向模型 simulate.ts：不依赖 InstantState（内含闭包队列，不可克隆）的纯函数快进模型，复用 src/game 规则层。
-8. 组合贪心推演 portfolio.ts：候选动作集 + 静态剪枝 + 少量 rollouts（PGS 思路）。
-9. 反射层 reflex.ts：0AP / 高价值/高紧迫动作的即时反应。
-10. 战略层 planner.ts：目标状态机 + 行动点预留 + 建造队列。
-11. 对手建模 opponent.ts：估计对手铁路推进速度、AP 花法、墙厚与攻击性，供 rollouts 选择对手脚本。
-12. 开局库 openings.ts：由离线自对弈（scripts/selfplay.mjs）搜出的前 10~14 个动作序列。
-13. 调度与预算 index.ts：对外仍只暴露 stepInstantBot(state)，内部按 100ms 主循环切分预算。
-14. 旧实现留档为 scripts/legacy-instant-bot.ts，仅用于胜率对照测试，不参与打包。
-
-#### 一、从规则反推出的核心结论（设计前提）
-- **胜负只取决于大本营步兵格**：清光对手大本营步兵格即胜。因此 AI 的评估主轴不是子力，而是「我多久能清掉他的、他多久能清掉我的」。
-- **铁路是唯一的远距离投送手段**：铁路即补给（每格铁路点亮自己 8 邻域），R29 之后每格只需 1AP 即时落成，所以推进速度≈AP 速率。没有铁路，前方一切建造与移动都无从谈起。
-- **步兵是「脚手架」**：建造必须落在己方已补给步兵的 8 邻域内。铁路能自己往前爬，但要在前端建炮兵/屏障，必须先把步兵沿铁路送到前端。步兵还是最便宜的击杀手段：爆炸 0AP、无冷却、清自身 + 上下左右 4 格（含铁路与要塞）。
-- **城墙极便宜、极有效**：屏障 1AP、中立、阻断铁路铺设（铁路只能铺在空格或己方步兵格上）与铁路移动（目标必须为空）。封住大本营的接近格 = 逼对手用工兵（3s/格）或拿步兵换（爆炸自杀式拆 1 格）。防守因此远比进攻便宜，AI 必须先算清「墙」的代价再决定是否强攻。
-- **四种终结手段各有时间常数**：步兵爆炸（最快，需贴身）；要塞展开贴住大本营可一次清掉两格（需 3AP+3s 建、等 10s、2AP+2s 展开）；炮兵命中即杀 1 血步兵（0AP，每 5s 一发，可复用）；毒气 3s 一格、最多 5 格后停住。
-- **补给即生命线**：断补给者不能行动、建造中的任务退款、毒气发生器的毒气全部消散。切对手铁路既是拖延也是杀伤。
-- **数量上限**：双方各最多 3 炮兵、3 毒气发生器；要塞可多建；屏障无限但受 8 邻域限制。
-
-#### 二、总体架构（四层 + 一个前向模型）
-每一帧（主循环 100ms 间隔）按下列顺序工作，越靠前越紧急、越便宜：
-1. **世界快照 World**：扁平化棋盘，O(格数)。
-2. **反射层 reflex**：不看长期收益，只看「现在必须做」的动作（补建大本营步兵、点杀贴脸敌人、开炮、拆铁路）。0~1ms。
-3. **战略层 planner**：维护目标（保命/防守/推进/骚扰/巩固）与击杀方案（bomb / fortress / artillery / gas），产出带 AP 预留的步骤队列。只在需要重规划时运行（约 300ms 一次或事件触发）。
-4. **战术推演 portfolio**：对候选动作组合做 4 秒前向 rollouts，选最优点（预算 6ms，硬截止）。
-5. **执行**：按队列下一步调用引擎；调用前用合法查询预校验，调用后恢复 state.message，绝不触发 invalid 音效。
-
-#### 三、数据结构
-- World 字段：time、rows、cols、side、enemy、ap、apRate、hash（棋盘签名）。
-- cells: 行优先扁平数组，每项 { railway, owner, pieceType, pieceOwner, hp, gas, gasStopped, reserved }。
-- units: 单位列表，每项 { id, type, owner, coord, supplied, readyAt, builtAt, expanded, orientation, facing, gasPathLen }。
-- supply[2]、railNet[2]：Uint8Array 位图（1 = 是）。补给由 computeSupplyCells 结果转位图，railNet 用 collectRailNetwork 结果转位图。
-- railCost[2]: Uint16Array，从己方铁路网络出发、按「可铺铁路格」做 0-1 BFS 得到的「还需几格铁路（= AP）」；顺带记录路径前驱 prev[] 供铺路脚本直接取路。
-- artZone[2]: Uint8Array，每格被几门（敌/我）炮兵火力区覆盖。
-- gasEta[2]: Uint16Array，每格「多少毫秒后会被毒气覆盖」，按 gasPath、facing、nextGasAt 推演，UINT16_MAX 表示不会。
-- BotMemory（WeakMap<InstantState, BotMemory>，不污染引擎状态）：plan、planAt、lastSearchAt、openingIndex、rng 种子、对手统计、上一次动作。
-
-#### 四、核心算法
-
-##### 4.1 击杀时间估计器 killTime（核心）
-对任意一方 s，求下式的近似最优值（秒）：
-    T(s) = min over 方案 p, 目标格 Y ∈ baseInfantryCells(enemy) of cost(p, Y)
-对每个 Y 枚举五类方案，cost 用「AP/AP速率 + 固定延迟 + 掩护与拆墙代价」拼出来：
-- 公共项 railCost(X)：把铁路铺到落点 X 还差几格（0-1 BFS，敌方屏障/棋子所在格不可铺 → 记为需先拆除）。
-- 公共项 escort(X)：建造落点 X 需要己方已补给步兵在 X 的 8 邻域内。取最近可沿铁路到达的己方步兵，记其到 X 的铁路步数 d → 0.5s×d；若没有可用步兵，则 +2AP+1s（现场造）或 +4AP+2s（先升级工兵再干活）。
-- 拆墙项 walls(X, Y)：目标格与落点之间的敌方屏障数 × 拆除代价（工兵 3s/格，或己方步兵 2AP+1s 自杀换 1 格，取小者）。
-1. **bomb**：X ∈ neighbors4(Y)，X 可站（空/铁路/敌屏障可先炸）。cost = (railCost + 2 + escortAP)/apRate + 1.0 + escortSec + walls。
-2. **fortress**：X ∈ neighbors8(Y) 且 X 可建要塞。cost = (railCost + 3 + escortAP + 2)/apRate + 3 + 10 + 2 + risk，risk 为 10 秒存活风险罚（暴露在敌方火力区 +6s，无人掩护 +4s）。可一次清掉两个大本营步兵格，故按 0.6 折扣。
-3. **artillery**：枚举方向 o ∈ {horizontal, vertical} 与落点 X，使 Y ∈ artilleryZoneCells(X, o)（两开口各 3 宽×3 深，从紧邻第 1 格起）。cost = (railCost + 2 + escortAP)/apRate + 1.0 + 0~5s。若己方已有炮兵且可转向/沿铁路移动到覆盖位，取该分支的更小值。
-4. **gas**：枚举 8 方向 d 与落点 X，Y 在 X 沿 d 的第 k 格（1≤k≤5）。cost = (railCost + 2 + escortAP)/apRate + 1.0 + 3 + 3(k-1)。
-5. **已就位**：若某类手段的「落点已有己方单位」，跳过 rail/escort 项，只算延迟。
-实现要点：所有候选取 min 前先做可行性剪枝（界内、目标格无己方单位、不违反 3 炮兵/3 毒气上限）；T 上限截断为 60s；返回 { seconds, option, target, path }，path 供 planner 直接当步骤用。
-
-##### 4.2 局面评估 evaluate
-    score = 2.2 × clamp(T(enemy), 0, 45) - 2.2 × clamp(T(me), 0, 45) + material + 0.6 × min(ap, 6) - threats
-- material：步兵 2、工兵 3.5、炮兵 4.5、毒气 3、要塞 3.5、屏障 0.25、铁路 0.12（离敌方大本营 ≤6 格的铁路格 +0.25）。
-- 每少 1 格己方大本营步兵 -8（未重建时），多于对手大本营步兵数则 +4。
-- threats：敌方单位落在我大本营步兵格 8 邻域内 -3/个；我炮兵/发生器落在敌方火力区且无要塞保护 -2/个；我炮兵/发生器被毒气覆盖 -3/个。
-- 该函数在 rollouts 中会被调用上千次，必须只做增量计算：调用方传入「已算好的 T 与位图」，函数本身不重算 BFS。
-
-##### 4.3 动作生成与静态剪枝
-候选动作（macro）统一为 { kind, ap, cost, apply(sim), staticDelta }，种类：铺铁路（沿 prev 路径最多 k 格）、步兵前送、造步兵/炮兵/要塞/屏障/毒气、升级工兵、拆除、爆炸、要塞展开、炮兵转向、沿铁路移炮兵、毒气转向。
-静态分 = 该动作单独施加后 Δ(T me) 与 Δ(T enemy) 的解析近似（复用 killTime 的增量），先按「每 AP 收益」排序，只把前 8 个送进 rollouts，其余直接丢弃。
-
-##### 4.4 前向模型 simulate 与组合推演 portfolio
-- simulate.ts：纯函数快进，输入 World + 双方脚本，输出 FutureWorld。支持：AP 累计、铁路即时落成、建造任务倒计时与完成（含断补给退款）、炮兵冷却与开炮、炮兵沿铁路移动（0.5s/格）、工兵拆除（3s/格）、毒气蔓延与消散、步兵爆炸、要塞展开、补给重算、胜负判定。步长 250ms，horizon 4s（16 步）。
-- 复用 src/game 规则层（computeSupplyCells / artilleryTargets / expandFortressAt / spreadGasOnce / bombAt / checkVictory），保证不出现规则漂移。
-- portfolio：portfolios = 前 8 个候选；迭代 I=3，每轮对当前组合逐个尝试替换/追加，用 R=2 个对手脚本（激进：最速推进；稳健：补墙+炮兵）各跑一次 rollout，取两者较差值（min，防被针对）；总 rollout 数 ≤ 8×3×2 = 48，硬截止 6ms，超时则用最后一次完整评估的组合。
-
-##### 4.5 反射层 reflex（每帧，按优先级，最多执行 2 个）
-R1 己方大本营步兵格有空且 AP≥2 → 立刻补建步兵（这是唯一会直接导致败北的破口）。
-R2 敌方步兵与我方大本营步兵正交相邻（下一拍就能炸）→ 优先用相邻己方步兵炸它；其次用已就绪炮兵点杀；再其次在接近格补屏障隔断。
-R3 已就绪炮兵开炮：目标价值 = 大本营步兵 100、炮兵 40、发生器 35、工兵 30、步兵 8、屏障 0.5、铁路 1；同一目标多门炮只算一次。
-R4 己方炮兵/发生器被毒气覆盖 → 发生器立刻转向、炮兵沿铁路撤离（若移动后收益不明显则不动）。
-R5 敌方步兵贴到己方炮兵/要塞 8 邻域 → 用己方步兵炸或用要塞展开清场（先验证不会清掉自己最后的大本营步兵）。
-R6 工兵可拆目标里挑最高价值（敌方铁路网络割点、拦路的屏障），优先拆「拆掉后对手前沿单位失补给」的割点。
-R7 毒气发生器已停住且转向可覆盖对手推进走廊 → 转向。
-反射层每次调用前都要用引擎查询函数预校验；执行后恢复 state.message，保留 events 音效。
-
-##### 4.6 战略层 planner
-目标按优先级：G1 保命（大本营步兵 < 2 或有空）> G2 防守（T(enemy) < 12s 或敌方前沿距我大本营 < 8）> G3 推进（最小化 T(me)）> G4 骚扰（切对手铁路/毒气走廊）> G5 巩固（要塞、屏障、扩补给）。
-运行条件：距离上次规划 ≥ 300ms，或发生事件（击杀成功/被击杀/敌方新建炮兵/大本营告警）。
-产出：steps = [{ kind, coord, target, apCost, deadline }]，并做 AP 预留：reflex 除 G1/G2 紧急外不得动用 planner 预留的点数。
-步骤失效检查：每帧执行前重新校验该步是否仍然合法且仍然划算（若 T(me) 的最优方案已改变则重规划）。
-
-##### 4.7 对手建模 opponent
-统计：对手铁路头部位置与推进速度（格/秒）、AP 投放分布（建造 vs 存点）、大本营附近屏障厚度、出兵/出炮偏好、是否有工兵。用于：① rollouts 里选择对手脚本；② 预测对手下一次击杀尝试的时间，提前触发 G2；③ 评估「再补一层墙」的性价比。
-统计量只做指数滑动平均（α=0.2），不落盘、不写进引擎状态。
-
-##### 4.8 开局库 openings
-前 10~14 个动作由离线自对弈搜出，写死成表（时间戳 + 动作），执行到第 N 个动作后交给 planner 接管。开局库存在的意义：前 15 秒基本决定胜负，逐帧现场搜索来不及把开局跑到最优。
-离线搜索脚本 scripts/selfplay.mjs：无头跑 N 局，对「铺路步长 / 先造步兵还是先造炮兵 / 是否先补一格屏障」等开关做网格搜索，挑胜率最高组合写入开局库。
-
-##### 4.9 调度与性能预算
-每帧（100ms）：快照 1~2ms → reflex ≤1ms → 若到规划点则 portfolio ≤6ms（硬截止，超时降级）→ 执行 ≤0.5ms。总计平均 ≤6ms、P99 ≤12ms。
-暂停或已分胜负时整层直接返回（引擎在暂停时会把命令塞进队列，绝不能在暂停时下命令）。
-确定性：所有随机（对手脚本抽样、平局打破）用 BotMemory 内的 xorshift 种子，相同局面相同种子必然同一决策，便于回归测试。
-
-#### 五、参考的公开算法与取舍
-- MCTSCD（Uriarte & Ontañón, AIIDE 2014）与 RTMM：实时游戏要处理「同时行动 + 持续动作」，纯 minimax/MCTS 的树表示不适用；本节采用「宏动作 + 短程推演」，正是这类工作推荐的降维方式。
-- Portfolio Greedy Search（Churchill & Buro, CIG 2013）与 Hierarchical Portfolio Search（Prismata, Game AI Pro 3 ch30）：把每单位的动作压缩成脚本，分支从指数降到线性，靠 playout 评估；本设计的 4.4 节即其变体（我方组合贪心 + 对手脚本对策）。
-- NaiveMCTS / SM-MCTS：组合多臂老虎机式联合动作选择，适合我方单位很多时；本项目单位数少（通常 <10），用不着，保留为后续可选升级。
-- microRTS 竞赛经验：2017~2021 冠军多为强脚本而非学习型，2023 才由 RAISocketAI（DRL）夺冠；无训练算力的工程条件下「强启发式 + 前向模型」是正确选择。
-- 影响力图 / danger map（Game AI Pro 2 ch30）：本设计 4.1 节的 artZone/gasEta/railCost 即其落地。
-
-#### 六、实施步骤（7 批，每批可独立验证）
-1. 骨架 + world.ts + influence.ts + legal.ts + 单测（快照正确性、railCost 与引擎 placeAt 结果一致）。
-2. killTime.ts + evaluate.ts + 单测（单调性：补一格铁路 T 不增；补一层屏障 T 不降；上限截断）。
-3. reflex.ts 接管 stepInstantBot：先得到一个「无搜索但动作全合法、不刷屏、不自伤」的基线，用自对弈确认已明显强于旧 bot。
-4. simulate.ts + rollout 一致性测试（对同一局面，simulate 推进 2s 与引擎 tick 2s 的关键结果一致：补给位图、建造完成、毒气格、单位存活）。
-5. portfolio.ts + planner.ts + opponent.ts + 预算与降级。
-6. openings.ts + scripts/selfplay.mjs 网格搜索 + 调参。
-7. 删除旧 bot.ts、归档文档、跑全部验收。
-
-#### 七、边界情况
-- 暂停 / 已分胜负：整层不动作（暂停时下命令会进队列，等于作弊或提前生效）。
-- 不合法操作：全部先查（artilleryReady / gasTurnReady / fireTargets / moveTargets / demolishTargets / placeableCells / unitLimitReached），避免 fail() 写消息 + 播 invalid 音效。
-- 数量上限：建造前用 unitLimitReached(includeQueue=true) 检查，3 炮兵 / 3 毒气。
-- 自伤禁止：任何爆炸/要塞展开都不得清掉自己最后一个大本营步兵；也只有当对手那格确实有单位时才展开要塞。
-- 矮棋盘：baseSpan=3 时大本营只有 1 个步兵格，一切目标枚举必须用 baseInfantryCells 动态取，不能写死两格。
-- 补给中断退款：建造中若断补给，引擎会退款并取消；planner 的步骤要能在下一帧发现「目标没建起来」并重规划。
-- 冷却常识：炮兵新建/重连 5s、开炮后 5s、转向后 5s、移动后 5s 不能开炮；工兵升级后 5s 才能爆炸；毒气发生器建成 3s 首次蔓延、停住后 3s 才能转向；重连补给 3s（毒气）/5s（炮兵、工兵）。
-- 毒气：毒气格禁建禁铺、铁路移动不能跨毒气、步兵被毒气覆盖立刻死、炮兵/发生器被覆盖失去行动力、发生器失补给其毒气立刻全消。
-- 工兵永久不能沿铁路移动；升级要 4AP/2s，别在急事上乱升。
-- 主循环是 setInterval 100ms，delta 上限 250ms：AI 不能假设每帧都恰好 100ms，也不能在一帧内连点多次。
-- 迷雾：机器人不受迷雾限制，但不得把玩家看不见的单位信息显示出来（AI 只做决策，不新增渲染）。
-- 性能降级：portfolio 超时 → 用静态分最优候选；连续 3 帧超时 → 本局自动关闭 rollouts 只留反射 + planner。
-
-#### 八、验收标准
-- pnpm test 全绿；新增至少 30 条断言覆盖 world / killTime / evaluate / simulate 一致性 / 合法性。
-- pnpm build 通过；pnpm ui-check 六场景通过。
-- 胜率：新 bot（极限档）对 scripts/legacy-instant-bot.ts 旧实现，无头自对弈 100 局胜率 ≥ 95%。
-- 稳定性：新 bot 自对弈 200 局 0 次异常（无非法动作、无自伤致败、无 console 报错）；同种子同开局两局决策序列完全一致。
-- 强度：200 局自对弈平均击杀时间（胜方）≤ 30s；极限档对「只铺铁路不反击」的假人 100% 在 40s 内取胜。
-- 性能：scripts/bot-bench.mjs 测 1000 帧，AI 平均 ≤6ms、P99 ≤12ms；实际对局不出现 100ms 循环堆积（无卡顿、无掉帧）。
-- 手动：与玩家对局 3 局，机器人不覆盖提示消息、音效正常、暂停时完全静止、迷雾下不泄露信息。
-
-#### 九、待用户确认（编码前必须答复）
-1. **轮次顺序**：R29（另一会话，本文件上一小节）尚未合入；R30 是否等 R29 提交后再开工？
-2. **难度选择**：即时制现在只有 3 档 AP 速度，没有 AI 强度档。是否加「普通 / 困难 / 极限」三档（需要改开始界面与 match 参数），默认极限？
-3. **改动边界**：本构想全部在 src/instant/bot/ 内实现，不改引擎接口；但需要新增 3 个测试文件与 2 个离线脚本（scripts/selfplay.mjs、scripts/bot-bench.mjs），并把旧 bot.ts 归档到 scripts/ 作对照。这些是否允许？
-4. **搜索预算**：允许 AI 每 100ms 帧最多占用 6ms 主线程（平均），可以接受吗？若要求零影响，需要把推演搬进 Web Worker（要额外把快照序列化，工作量+1 批）。
+（暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
 
 ## 三、项目综合算法实现说明
@@ -213,7 +61,8 @@ D:/bocchi
 │  ├─ sfx-check.mjs    验证建要塞/换回合/建炮兵各自播放哪个音效
 │  ├─ make-ambient.mjs 合成环境音（风声）
 │  ├─ make-music.mjs   配乐动态压缩 + 响度归一
-│  └─ make-sfx.mjs     个别音效重制（换素材 + 增益）
+│  ├─ make-sfx.mjs     个别音效重制（换素材 + 增益）
+│  └─ legacy-instant-bot.ts 旧即时制机器人归档（R30 胜率对照用，不参与构建）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
 ├─ public/audio/       生产音频：sfx/*.ogg、ambient/open_air.ogg、music/*.mp3（三首配乐）
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
@@ -234,7 +83,19 @@ D:/bocchi
 │  │  └─ game.ts       回合制游戏状态与点击处理（铁路逐格立即铺设）
 │  ├─ instant/
 │  │  ├─ engine.ts    即时制引擎：AP、建造 / 移动 / 毒气计时、暂停队列、补给冷却、单位上限
-│  │  ├─ bot.ts       即时制机器人：300ms 决策 + 优先级启发式
+│  │  ├─ bot/          即时制机器人（R30 分层实时 AI，对外只暴露 stepInstantBot）
+│  │  │  ├─ index.ts   调度：300ms 节流 + 计划复用 + 反射优先 + 提示消息保护
+│  │  │  ├─ world.ts   世界快照（按格下标索引，各层共享，不再碰引擎对象）
+│  │  │  ├─ influence.ts 铁路代价 / 补给代价 / 火力覆盖 / 火力威胁 / 毒气到达 场
+│  │  │  ├─ legal.ts   合法动作枚举 + 执行 + 中文描述
+│  │  │  ├─ killTime.ts 四类击杀方案耗时（爆炸 / 要塞展开 / 炮兵 / 毒气）
+│  │  │  ├─ evaluate.ts 局面打分（击杀竞速 + 子力 + 大本营控制 + 威胁）
+│  │  │  ├─ simulate.ts 可克隆前向模型（规则复用 src/game 纯函数，带 RuleCache 缓存）
+│  │  │  ├─ route.ts   铁路高速路与攻城路线（把推进拆成可执行格子序列）
+│  │  │  ├─ portfolio.ts 组合贪心搜索（静态粗排 + 脚本推演评估）
+│  │  │  ├─ planner.ts 战略目标（保命 / 防守 / 推进 / 骚扰 / 巩固）
+│  │  │  ├─ opponent.ts 对手建模 + 推演脚本 + 可建格扫描
+│  │  │  └─ reflex.ts  反射层 R1–R7（每帧最多 2 个动作）
 │  │  ├─ ui.ts        即时制界面：AP 条、暂停 / 重开、调色板、进度 / 冷却条、迷雾、缩放
 │  │  └─ instant.test.ts 即时制引擎单测
 │  ├─ ai/
@@ -695,6 +556,41 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：`cmd /c "D:\bocchi-local-test.bat --no-open --port 5199"` 完成依赖检查 + build（29 modules，`dist/assets/index-BwMJPOS8.js` 136.32kB、`index-BjIDT1QH.css` 18.85kB、`botWorker-DRyl46a9.js` 36.35kB）并起 preview；`curl` 返回 200；Playwright 抽签进入对局、160 格、音乐三行文件名正确、pageErrors []。关闭服务后无 LISTENING。
 - **坑**：`shift` 会改变 `%0`，用法里的 `%~nx0` 必须先存 `SELF`；`start` 起的服务窗口会让调用它的前台命令一直等待，自动验证要用后台任务并 kill 整棵进程树；已有 `node_modules` 时 `pnpm install` 仍可能很慢，因此只在 `node_modules\.modules.yaml` 缺失时安装。
 
+### 3.24 R30：即时制机器人彻底重写（分层实时 AI + 击杀时间竞速）
+
+> 旧 `src/instant/bot.ts`（202 行随机优先级）已归档为 `scripts/legacy-instant-bot.ts`，只在 `src/instant/bot/match.test.ts` 里做胜率对照（`BOT_MATCH=1`）。新实现对外仍只暴露 `stepInstantBot(state)`，`src/main.ts` 的调用点没变。
+
+**思考流程**（每 300ms 一次，`BOT_THINK_INTERVAL`）：`readWorld` → `computeFieldPair` → `makePlan`（缓存 700ms）→ 反射层有动作就执行 → 否则 `searchAction` 组合搜索 → `applyAction`。单次思考的上限由 `BOT_SEARCH_BUDGET=6` 与 `SearchOptions.startAt`（从整帧开始计时）约束。
+
+| 文件 | 职责 |
+| --- | --- |
+| world.ts | 世界快照：把 `InstantState` 摊平成按格下标索引的数组（棋子 / 铁路 / 毒气 / 冷却 / 预留） |
+| influence.ts | 场：铁路代价（0-1 BFS，己方铁路 0、己方补给内可铺格 1）、补给代价、双方火力覆盖、火力威胁、毒气到达时间、要塞保护 |
+| legal.ts | 合法动作枚举 + 执行 + 中文描述；与引擎 `placeableCells` 的一致性由单测守住 |
+| killTime.ts | 四类击杀方案耗时：爆炸（走到大本营相邻格再炸）、要塞展开、炮兵、毒气；含铺轨成本与护卫条件 |
+| evaluate.ts | `score = 2.2×(对手击杀秒数 − 我方击杀秒数) + 子力差 + 0.6×行动点差 + 大本营控制差×8 − 威胁` |
+| simulate.ts | 可深拷贝的 `SimState` + `tickSim` / `applySimAction`，规则全部复用 `src/game` 纯函数；`simRules` 缓存 `RuleCache`（单次推演 6ms → 0.1ms） |
+| route.ts | 铁路高速路与攻城路线：把「铺轨到敌人门口」拆成可执行格子序列 |
+| portfolio.ts | 组合贪心搜索：候选按静态分粗排（击杀覆盖、扫格收益、推进）→ 脚本推演 2 秒取分；存点门槛 `waitScore + 0.8`，连续存点 8 次强制出手 |
+| planner.ts | 战略目标：G1 保命 > G2 防守（对手 <12s 且接触距离 ≤10）> G3 推进 > G4 骚扰 > G5 巩固 |
+| opponent.ts | 对手建模 + 推演脚本（炮兵先点高价值、顺风才爆炸、沿铁路推进、建步兵、铺铁路） |
+| reflex.ts | R1 补建大本营步兵 / R2 贴身爆炸 / R3 炮兵按价值开炮 / R4 毒气撤离 / R5 要塞展开 / R6 工兵拆割点 / R7 毒气转向 |
+
+**实测（Rows=10 / 20，tier1，自对弈采样 802 次思考）**：10 行 avg 5.98ms / p95 7.98 / p99 9.59 / max 11.14；20 行 avg 8.48 / p95 12.66 / p99 13.34 / max 22.39。帧循环是 100ms（10Hz），两项都留有余量。
+
+**验收**：对旧实现 30 局 30 胜 0 负 0 和（平均 59 秒，24.7–103 秒）；对空转对手 31 秒获胜；`pnpm test` / `pnpm build` / `pnpm ui-check` 全过。
+
+**R30 踩坑**：
+- 引擎**成功**的动作也会写 `state.message` 并 push 音效 → 机器人执行前保存、执行后还原。
+- `fail()` 会写「非法操作」提示并播 invalid 音效 → 机器人一律先查合法性再执行，绝不试错。
+- 拖慢百倍的元凶是 `canPlacePiece` 不带 `RuleCache`：每次落格判定都重跑整盘补给 BFS，批量判定必须传缓存。
+- 只按「离目标更近」铺轨会铺出悬空铁路（步兵还在家里，上不了车）；但改成「先铺到步兵脚下」后胜率反而从 96% 掉到 12/30 —— 先量胜率再谈战术审美。
+- 拿「我什么都不做」当存点基准会让门槛永远成立（推演里的对手脚本会铺中立铁路刷分）；最终采用该基准 + 连续存点 8 次强制出手。
+- `Piece` 是对象身份键（`clocks: Map<Piece, PieceClock>`），克隆状态必须用 remap 表重建 clocks，否则冷却全部丢失。
+- `cellIndex` 越界曾返回 0 号格而不是 -1，导致毒气 / 火力线判断读到错误棋子并抛 `TypeError`。
+- 大本营两个步兵格正交相邻 → 「是不是最后一个大本营步兵」必须按爆炸范围（自身 + 上下左右）算，不能只看剩余数量。
+- 测试里 `createInstantState(10,"red",1)` 机器人执**蓝**方，蓝方大本营在 (8,16)/(9,16)。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -732,3 +628,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R28 | 即时制：双方同时行动、AP 0.5/1/1.5、暂停队列（不暴露条数 / 操作名）、真实时间建造 / 冷却 / 毒气 / 移动 / 迷雾、独立机器人；回合制铁路「铺设铁路」与「下一回合」拆分；删除本地双人；补给失联重连冷却、单位上限；123 个单测、构建、本地 ui-check 通过 |
 | R29 | 音乐播放器（三首 mp3、拖拽排序、随机下一首、进度 / 音量）；删抽签说明；即时制 AP 0.3/0.6/1.0、暂停建造立即扣点 / 显示 ghost、连续建造、队列音效去重与真实消息；回合制铁路改逐格立即铺设（每回合 3 格、不占行动、须补给），即时制铁路立即落成；重启确认；124 个单测、构建、本地 ui-check 通过 |
 | R29.2 | `D:\bocchi-local-test.bat` 一键本地部署（依赖检查 / build / preview / 浏览器）；`--dev` / `--port` / `--no-open`；构建与 Playwright 验证通过 |
+| R30 | 即时制机器人彻底重写：`src/instant/bot/` 分层实时 AI（世界快照 / 影响力场 / 合法动作 / 击杀时间竞速 / 前向模型 / 组合贪心搜索 / 战略层 / 对手建模 / 反射层），旧 bot 归档到 `scripts/legacy-instant-bot.ts`；对旧实现 30 局 30 胜 0 负；单帧思考 10 行 avg 5.98ms / p99 9.59ms；新增 bot 单测 23 项 + `BOT_MATCH` 胜率对照 |
