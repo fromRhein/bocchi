@@ -1013,13 +1013,14 @@ body {
   flex-direction: column;
   align-items: stretch;
   gap: 14px;
+  justify-content: space-evenly;
   min-width: 0;
   overflow: auto;
   padding-right: 6px;
   padding-bottom: 2px;
 }
 
-/* R32：设置项沿整列均匀分布，主按钮不再单独贴底留出大块空白 */
+/* R32：设置项在左栏内均匀分布，不再把空白堆在底部 */
 .match-left .action-button.primary {
   width: 100%;
 }
@@ -1051,6 +1052,7 @@ body {
 .match-readme-body {
   flex: 1;
   min-height: 0;
+  max-height: min(42vh, 420px);
   overflow: auto;
   padding: 0 6px 6px 0;
   font-size: 12.5px;

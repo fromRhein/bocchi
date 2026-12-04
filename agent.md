@@ -607,7 +607,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 **验收**：`npx tsc --noEmit`、`pnpm test`（151 passed / 2 skipped）、`pnpm build`、`pnpm ui-check`（pageErrors 空）全过。ui-check 新增场景 G（真实慢按暂停 / 建造 / 落子，AP 只扣一次）与场景 H（迷雾炮兵：瞄准提示可见、`.fog-aim-zone` 9 个、命中后目标 hp=null），场景 C 改验时间流逝控制器（tier 1→2→0→1、rate 0.6→1.0→0.3）。`BOT_MATCH=1 BOT_MATCH_GAMES=10` 对旧即时 bot 10 局 10 胜（46.3–134.8 秒）。
 ### 3.26 R32：界面收口、即时制提示归属与机器人纠偏
 
-**A. 抽签页左栏**：`.match-left` 保持 `flex column; gap:14px`，删除 `.match-left .action-button.primary` 的 `margin-top:auto`（保留 `width:100%`），开始按钮紧随载入 / 迷雾，不再单独贴底留白；未新增任何文案。实测回合制 mode y87 / 思考 y136 / 棋盘 y185 / 迷雾 y227 / 载入 y268 / 开始 y317，即时制 mode y87 / 棋盘 y136 / 迷雾 y178 / 开始 y215。
+**A. 抽签页左栏**：`.match-left` 保持 `flex column; gap:14px`，删除 `.match-left .action-button.primary` 的 `margin-top:auto`（保留 `width:100%`），并加 `justify-content: space-evenly`，设置项在左栏内均匀分布，主按钮不再贴底也不再把空白堆到底部；`.match-readme-body` 加 `max-height: min(42vh, 420px)`，卡片高度随 README 收缩到约 479px（900px 高视口），左右两栏底边对齐（实测 635px），回合制开始按钮 y575、即时制 y547，未新增任何文案。
 
 **B. 即时制提示归属**：`InstantState` 新增 `messageOwner: Player | null`。动作入口（`placeAt` / `fire` / `turnArtillery` / `turnGas` / `upgrade` / `bomb` / `expandFortress` / `demolish` / `moveAlongRail`）写 `player`；`setPaused` / `setInstantTier` 写 `humanSide`；`processJobs` / `processMoves` 写 `job.owner`；`processGas` 写毒气所属 `player`；胜负消息写 `null`。`bot/index.ts` 与 `bot/reflex.ts` 执行前后连 `messageOwner` 一起保存恢复；`main.ts` 的 `finishInstantAction` / `onPalette` 写 `humanSide`，`startInstantMatch` 清空 message 与 owner。`instant/ui.ts` 的 `renderStatus` 只显示 `owner === null || owner === humanSide` 的消息，有消息只渲染一行 `.message`，否则显示 `.instant-hint`；删除底部 `.panel.instant-help` 小字。
 
@@ -662,4 +662,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R29.2 | `D:\bocchi-local-test.bat` 一键本地部署（依赖检查 / build / preview / 浏览器）；`--dev` / `--port` / `--no-open`；构建与 Playwright 验证通过 |
 | R30 | 即时制机器人彻底重写：`src/instant/bot/` 分层实时 AI（世界快照 / 影响力场 / 合法动作 / 击杀时间竞速 / 前向模型 / 组合贪心搜索 / 战略层 / 对手建模 / 反射层），旧 bot 归档到 `scripts/legacy-instant-bot.ts`；对旧实现 30 局 30 胜 0 负；单帧思考 10 行 avg 5.98ms / p99 9.59ms；新增 bot 单测 23 项 + `BOT_MATCH` 胜率对照 |
 | R31 | 修复即时制真人点击失灵（每帧全量重绘跨按压 → 手势补偿层派发合成 click；ui-check 新增真实慢按场景）；回合制铺过铁路后禁止再建造其它棋子（AI 同步停发）；铁路铺设收紧为「有源」（己方补给内 + 己方步兵接壤或四邻己方铁路）；迷雾下炮兵瞄准/开炮补可见反馈（`.fog-aim-zone` + 消息不再被阴影吞掉）；建造音效恢复各自采样；AP 档位搬进对局内时间流逝控制器（< / 暂停 / >）；151 个单测、构建、ui-check 全过，对旧即时 bot 10 局 10 胜 |
-| R32 | 抽签页左栏紧凑排版；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |
+| R32 | 抽签页左栏紧凑排版、设置项均匀分布、README 高度收紧；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |
