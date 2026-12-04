@@ -359,11 +359,13 @@ export function runActions(state: InstantState, world: World, actions: BotAction
   const me = world.me;
   const applied: BotAction[] = [];
   const previousMessage = state.message;
+  const previousMessageOwner = state.messageOwner;
   for (const action of actions) {
     if (actionCost(action) > apOf(state, me)) break;
     if (!applyAction(state, world, action).ok) continue;
     applied.push(action);
   }
   state.message = previousMessage;
+  state.messageOwner = previousMessageOwner;
   return applied;
 }

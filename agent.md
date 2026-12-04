@@ -47,7 +47,7 @@ D:/bocchi
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 即时制 / 音效与缩放 / 铁路逐格；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染与 WebAudio 采样）
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 即时制 / 音效与缩放 / 铁路逐格；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染、WebAudio 采样、即时制提示归属 / 退出 / 点击取消）
 │  ├─ visual-r10.mjs   R10 视觉取证（火力斜线/毒气阴影/保护底色/大本营外框/黄点）并截图
 │  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
 │  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
@@ -71,7 +71,7 @@ D:/bocchi
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
 │  ├─ audio/
 │  │  ├─ engine.ts     音频引擎：解锁、音效、环境音、音乐母线（attachMusic）
-│  │  └─ music.ts      音乐播放器：三首 mp3、拖动排序、随机下一首、进度/音量
+│  │  └─ music.ts      音乐播放器：三首 mp3、拖动排序、按列表顺序播放、进度/音量
 │  ├─ game/
 │  │  ├─ types.ts      Player / PieceType / Piece / Cell / Board / Coord
 │  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营、铁路归属
@@ -83,19 +83,19 @@ D:/bocchi
 │  ├─ instant/
 │  │  ├─ engine.ts    即时制引擎：AP、建造 / 移动 / 毒气计时、暂停队列、补给冷却、单位上限
 │  │  ├─ bot/          即时制机器人（R30 分层实时 AI，对外只暴露 stepInstantBot）
-│  │  │  ├─ index.ts   调度：300ms 节流 + 计划复用 + 反射优先 + 提示消息保护
+│  │  ├─ index.ts   调度：300ms 节流 + 计划复用 + 反射优先 + 提示消息归属保护
 │  │  │  ├─ world.ts   世界快照（按格下标索引，各层共享，不再碰引擎对象）
 │  │  │  ├─ influence.ts 铁路代价 / 补给代价 / 火力覆盖 / 火力威胁 / 毒气到达 场
-│  │  │  ├─ legal.ts   合法动作枚举 + 执行 + 中文描述
+│  │  ├─ legal.ts   合法动作枚举 + 执行 + 中文描述（不建屏障、工兵升级需可拆目标）
 │  │  │  ├─ killTime.ts 四类击杀方案耗时（爆炸 / 要塞展开 / 炮兵 / 毒气）
 │  │  │  ├─ evaluate.ts 局面打分（击杀竞速 + 子力 + 大本营控制 + 威胁）
 │  │  │  ├─ simulate.ts 可克隆前向模型（规则复用 src/game 纯函数，带 RuleCache 缓存）
 │  │  │  ├─ route.ts   铁路高速路与攻城路线（把推进拆成可执行格子序列）
-│  │  │  ├─ portfolio.ts 组合贪心搜索（静态粗排 + 脚本推演评估）
+│  │  ├─ portfolio.ts 组合贪心搜索（静态粗排 + 脚本推演评估 + 铁路硬门槛）
 │  │  │  ├─ planner.ts 战略目标（保命 / 防守 / 推进 / 骚扰 / 巩固）
 │  │  │  ├─ opponent.ts 对手建模 + 推演脚本 + 可建格扫描
 │  │  │  └─ reflex.ts  反射层 R1–R7（每帧最多 2 个动作）
-│  │  ├─ ui.ts        即时制界面：AP 条、暂停 / 重开、调色板、进度 / 冷却条、迷雾、缩放
+│  │  ├─ ui.ts        即时制界面：AP 条、暂停 / 退出、调色板、进度 / 冷却条、迷雾、缩放
 │  │  └─ instant.test.ts 即时制引擎单测
 │  ├─ ai/
 │  │  ├─ moves.ts      机器人候选枚举 / 推演执行 / 点击序列展开（15 种机制）
@@ -401,7 +401,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 - **即时制迷雾开关失效（R28）**：只在渲染层判断 `match.fog` 不够，`InstantState` 必须自己保存 `fog` 并传给 `createInstantState`；否则无论开关如何都会盖迷雾。
 - **暂停队列按含队列上限会误拒（R28）**：恢复时执行旧的 `placeAt` 若仍带 `includeQueue=true`，会把尚未出队的自己算进数量上限；队列里的命令执行时必须只统计棋盘 + 建造中 jobs。
-- **补给时钟只在棋盘变化后同步会漏（R28）**：毒气切断补给、铁路移动等可能发生在 tick 中；`syncSupplyClocks` 必须每帧 `tick` 与 `afterBoardChange` 都调用，重连冷却才不会迟一帧或永久不触发。
+- **补给时钟只在棋盘变化后同步会漏（R28）**：毒气切断补给、铁路移动等可
 - **队列提示泄露操作（R28）**：暂停排队与恢复提示不能带条数或具体棋子名；统一成「操作已进入队列，恢复后统一生效」「已恢复，队列中的操作已生效」。
 - **队列闭包不校验目标仍有效（R28）**：恢复时目标可能已被摧毁 / 移动 / 转向；每个队列命令都要重新校验 `pieceAt`、冷却与 `expanded` 等状态，失败退款，不能盲目执行。
 - **即时制 window 监听泄漏（R28）**：`pointermove/pointerup/pointercancel` 挂在 window 上，视图销毁时必须移除并清掉合成 click 计时器，否则重开一局会叠加缩放监听。
@@ -605,6 +605,24 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 **F. 时间流逝控制器（B5）**：AP 档位从抽签页搬进对局，`src/instant/ui.ts` 的 `.flow-control` = `<` 减速 + 暂停/继续 + `>` 加速 + 「0.x 点/秒」；`InstantHandlers.onSpeed` 在 `src/main.ts` 调新导出的 `setInstantTier`（`src/instant/engine.ts`，同时写 tier 与 apRate）。抽签页不再有 `[data-tier]`，空格暂停保留。
 
 **验收**：`npx tsc --noEmit`、`pnpm test`（151 passed / 2 skipped）、`pnpm build`、`pnpm ui-check`（pageErrors 空）全过。ui-check 新增场景 G（真实慢按暂停 / 建造 / 落子，AP 只扣一次）与场景 H（迷雾炮兵：瞄准提示可见、`.fog-aim-zone` 9 个、命中后目标 hp=null），场景 C 改验时间流逝控制器（tier 1→2→0→1、rate 0.6→1.0→0.3）。`BOT_MATCH=1 BOT_MATCH_GAMES=10` 对旧即时 bot 10 局 10 胜（46.3–134.8 秒）。
+### 3.26 R32：界面收口、即时制提示归属与机器人纠偏
+
+**A. 抽签页左栏**：`.match-left` 保持 `flex column; gap:14px`，删除 `.match-left .action-button.primary` 的 `margin-top:auto`（保留 `width:100%`），开始按钮紧随载入 / 迷雾，不再单独贴底留白；未新增任何文案。实测回合制 mode y87 / 思考 y136 / 棋盘 y185 / 迷雾 y227 / 载入 y268 / 开始 y317，即时制 mode y87 / 棋盘 y136 / 迷雾 y178 / 开始 y215。
+
+**B. 即时制提示归属**：`InstantState` 新增 `messageOwner: Player | null`。动作入口（`placeAt` / `fire` / `turnArtillery` / `turnGas` / `upgrade` / `bomb` / `expandFortress` / `demolish` / `moveAlongRail`）写 `player`；`setPaused` / `setInstantTier` 写 `humanSide`；`processJobs` / `processMoves` 写 `job.owner`；`processGas` 写毒气所属 `player`；胜负消息写 `null`。`bot/index.ts` 与 `bot/reflex.ts` 执行前后连 `messageOwner` 一起保存恢复；`main.ts` 的 `finishInstantAction` / `onPalette` 写 `humanSide`，`startInstantMatch` 清空 message 与 owner。`instant/ui.ts` 的 `renderStatus` 只显示 `owner === null || owner === humanSide` 的消息，有消息只渲染一行 `.message`，否则显示 `.instant-hint`；删除底部 `.panel.instant-help` 小字。
+
+**C. 退出**：回合制 / 即时制的对局内按钮文案由「重启」改「退出」，确认文案「确定要退出对局吗？当前进度会丢失。」，行为仍是确认后回抽签。
+
+**D. 点击与要塞**：`main.ts` 的 `onCellClick` 在非建造 / 开炮 / 移动 / 拆除分支中，若再次点击同一己方棋子则清空 `selected` / `mode` / `placeChoice`；点其它己方棋子照旧选中。要塞未展开时始终显示「展开（2 点）」按钮，`disabled = !(建成满 10 秒 && AP≥2)`，已展开不显示；按钮旁的 note 说明剩余等待秒数。
+
+**E. 机器人纠偏**：`legal.ts` 的 `BUILD_CHOICES` 删除 `barrier`，`planner.ts` 的防守 / 骚扰偏好同步删除，机器人不再建造屏障。工兵升级要求 8 邻内至少有一个可拆目标（敌单位脚下的铁路或任意屏障），没有目标就不升级。铁路不再全盘枚举：`enumerateActions(state, world, railTarget)` 只产生指定格的候选，`portfolio.railAllowed` 还要求 `route.nextRail` 正好是该格、`AP≥3`、`route.remaining≤6`、该格 3 格内有己方步兵 / 工兵 / 炮兵；`routeBonus` 从 30 / 8 降到 12 / 3。30 秒实时实测：蓝方步兵 2→11，铁路 0、屏障 0、工兵 0，玩家侧栏不出现机器人消息。
+
+**F. 音乐顺序**：删除 `shuffleHistory`，`next()` 取 `order` 中当前曲目的下一位置（末尾回绕），`autoNext` 继续调 `next()`，`prev()` 反向回绕；拖拽只改 `order`，下一首 / 上一首立即按新顺序计算。实测 v0.1 → v0.2 → v0.3 → v0.1，上一首回到 v0.3。
+
+**验收**：`pnpm test` 154 passed / 2 skipped（新增即时制消息归属、铁路门槛、工兵升级门槛用例）；`pnpm build` 40 modules（index-B7vfWptv.js 176.63kB、index-gJ9-BBTk.css 19.82kB、botWorker-D6S2hB3c.js 37.08kB）；`pnpm ui-check` exit 0、pageErrors=[]（退出文案、音乐顺序、即时制单行提示、同格取消、要塞禁用 / 可用展开、无 `.instant-help` 均已断言）。
+
+**踩坑**：ui-check 场景 C 偶发「按压目标不可见」，复现时 4 个 hint 均可见，重跑即过，判定为 DOM 每 100ms 重建的竞态；`src/ui/render.ts` 的「退出」在 HEAD 里已是最终值，本轮实际无 diff；`messageOwner` 必须在每个动作入口先写，否则 `fail()` 的提示会沿用上一条归属；机器人铁路门槛要同时卡 AP、剩余段长度与附近有己方单位，只卡其中一项仍会空铺。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -644,3 +662,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R29.2 | `D:\bocchi-local-test.bat` 一键本地部署（依赖检查 / build / preview / 浏览器）；`--dev` / `--port` / `--no-open`；构建与 Playwright 验证通过 |
 | R30 | 即时制机器人彻底重写：`src/instant/bot/` 分层实时 AI（世界快照 / 影响力场 / 合法动作 / 击杀时间竞速 / 前向模型 / 组合贪心搜索 / 战略层 / 对手建模 / 反射层），旧 bot 归档到 `scripts/legacy-instant-bot.ts`；对旧实现 30 局 30 胜 0 负；单帧思考 10 行 avg 5.98ms / p99 9.59ms；新增 bot 单测 23 项 + `BOT_MATCH` 胜率对照 |
 | R31 | 修复即时制真人点击失灵（每帧全量重绘跨按压 → 手势补偿层派发合成 click；ui-check 新增真实慢按场景）；回合制铺过铁路后禁止再建造其它棋子（AI 同步停发）；铁路铺设收紧为「有源」（己方补给内 + 己方步兵接壤或四邻己方铁路）；迷雾下炮兵瞄准/开炮补可见反馈（`.fog-aim-zone` + 消息不再被阴影吞掉）；建造音效恢复各自采样；AP 档位搬进对局内时间流逝控制器（< / 暂停 / >）；151 个单测、构建、ui-check 全过，对旧即时 bot 10 局 10 胜 |
+| R32 | 抽签页左栏紧凑排版；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |

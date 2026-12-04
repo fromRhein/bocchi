@@ -647,7 +647,7 @@ const turnHandlers: GameHandlers = {
   },
   async onRestart() {
     audio.playNote();
-    const ok = await openConfirmDialog("确定要重启对局吗？当前进度会丢失。");
+    const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
     if (ok) backToDraw();
   },
   onThinkChange(ms) {
@@ -716,6 +716,7 @@ function finishInstantAction(result: ActionResult | null): void {
       if (unitLimitReached(current, current.humanSide, current.placeChoice, true)) {
         current.mode = "idle";
         current.placeChoice = null;
+        current.messageOwner = current.humanSide;
         current.message = "这种棋子的数量已达上限，已退出建造";
       }
     } else {
@@ -723,6 +724,7 @@ function finishInstantAction(result: ActionResult | null): void {
     }
   } else if (result !== null) {
     audio.play("invalid");
+    current.messageOwner = current.humanSide;
     current.message = result.reason ?? "现在不能这样做";
     // 点下去才发现点数不够或到上限：退出已经无效的建造模式，避免继续误点
     if (
@@ -741,6 +743,7 @@ const instantHandlers: InstantHandlers = {
   onPalette(choice) {
     const current = instant;
     if (current === null || current.winner !== null) return;
+    current.messageOwner = current.humanSide;
     if (unitLimitReached(current, current.humanSide, choice, true)) {
       current.message = "这种棋子的数量已达上限";
       audio.play("invalid");
@@ -782,8 +785,18 @@ const instantHandlers: InstantHandlers = {
     } else {
       const piece = pieceAt(current, coord);
       if (piece !== null && piece.owner === current.humanSide) {
-        current.selected = coord;
-        current.mode = "idle";
+        const same =
+          current.selected !== null &&
+          current.selected.row === coord.row &&
+          current.selected.col === coord.col;
+        if (same) {
+          current.selected = null;
+          current.mode = "idle";
+          current.placeChoice = null;
+        } else {
+          current.selected = coord;
+          current.mode = "idle";
+        }
         audio.playNote();
       } else {
         audio.play("invalid");
@@ -860,7 +873,7 @@ const instantHandlers: InstantHandlers = {
   },
   async onRestart() {
     audio.playNote();
-    const ok = await openConfirmDialog("确定要重启对局吗？当前进度会丢失。");
+    const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
     if (ok) backToDraw();
   },
 };
@@ -912,7 +925,8 @@ function startInstantMatch(
   };
   instant = createInstantState(boardRows, humanSide, instantTier, fog);
   instant.botNext = 0;
-  instant.message = "双方同时行动：行动点自动增长，空格或按钮暂停。";
+  instant.message = "";
+  instant.messageOwner = null;
   instantView = mountInstant(app!, instant, instantHandlers);
   instantLastAt = performance.now();
   instantTimer = window.setInterval(instantLoop, 100);

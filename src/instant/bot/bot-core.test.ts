@@ -114,6 +114,42 @@ describe("机器人：合法动作集", () => {
     expect(moves.length).toBeGreaterThan(0);
   });
 
+  it("铁路候选可以只给一个目标格，null 时不产生铁路", () => {
+    const state = start();
+    const world = readWorld(state);
+    const rails = placeableCells(state, "blue", "railway");
+    expect(rails.length).toBeGreaterThan(0);
+    const target = rails[0]!;
+    const none = enumerateActions(state, world, null).filter(
+      (action) => action.kind === "build" && action.choice === "railway",
+    );
+    expect(none).toEqual([]);
+    const one = enumerateActions(state, world, target).filter(
+      (action) => action.kind === "build" && action.choice === "railway",
+    );
+    expect(one).toHaveLength(1);
+    expect(one[0]!.kind === "build" ? one[0]!.coord : null).toEqual(target);
+  });
+
+  it("工兵升级只在邻格有可拆目标时出现", () => {
+    const state = start();
+    const unit = { row: 8, col: 12 };
+    const target = { row: 7, col: 12 };
+    for (let col = 12; col <= 15; col += 1) state.board[7]![col - 1]!.railway = true;
+    state.board[unit.row - 1]![unit.col - 1]!.piece = { type: "infantry", owner: "blue", hp: 1 };
+    state.board[target.row - 1]![target.col - 1]!.railway = true;
+    state.board[target.row - 1]![target.col - 1]!.piece = { type: "infantry", owner: "red", hp: 1 };
+    const withTarget = enumerateActions(state, readWorld(state)).filter(
+      (action) => action.kind === "upgrade" && action.coord.row === unit.row && action.coord.col === unit.col,
+    );
+    expect(withTarget).toHaveLength(1);
+    state.board[target.row - 1]![target.col - 1]!.piece = null;
+    const without = enumerateActions(state, readWorld(state)).filter(
+      (action) => action.kind === "upgrade" && action.coord.row === unit.row && action.coord.col === unit.col,
+    );
+    expect(without).toEqual([]);
+  });
+
   it("暂停时不产生任何动作", () => {
     const state = start();
     state.paused = true;

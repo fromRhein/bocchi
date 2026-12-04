@@ -546,13 +546,18 @@ export function mountInstant(
     box.append(flow);
     const row = el("div", "panel-row");
     row.append(
-      button("重启", "action-button ghost", () => handlers.onRestart(), "restart"),
+      button("退出", "action-button ghost", () => handlers.onRestart(), "restart"),
       button("查看规则", "action-button ghost", () => openRules(), "rules"),
       music.button(),
     );
     box.append(row);
-    box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续，< / > 调整速度"));
-    box.append(el("div", "message", state.message));
+    const canSeeMessage =
+      state.message !== "" && (state.messageOwner === null || state.messageOwner === state.humanSide);
+    if (canSeeMessage) {
+      box.append(el("div", "message", state.message));
+    } else {
+      box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续，< / > 调整速度"));
+    }
     if (state.paused) {
       const pending = state.queue.filter((command) => command.player === state.humanSide);
       if (pending.length > 0) {
@@ -684,8 +689,12 @@ export function mountInstant(
       if (demolishTargets(state, coord).length > 0) row.append(button("拆除", "action-button ghost", () => handlers.onAction("demolish"), "demolish"));
       row.append(button("爆炸（0 点）", "action-button ghost", () => handlers.onAction("bomb"), "bomb"));
     } else if (piece.type === "fortress") {
-      if (!piece.expanded && clockOf(state, piece).builtAt + FORTRESS_READY_DELAY <= state.time && state.ap + 1e-9 >= 2) {
-        row.append(button("展开（2 点）", "action-button", () => handlers.onAction("expand"), "expand"));
+      if (!piece.expanded) {
+        // 未就绪 / 点数不足也显示按钮，用禁用态告诉玩家差什么，而不是看起来没有选项
+        const canExpand = clockOf(state, piece).builtAt + FORTRESS_READY_DELAY <= state.time && state.ap + 1e-9 >= 2;
+        const expandButton = button("展开（2 点）", "action-button", () => handlers.onAction("expand"), "expand");
+        expandButton.disabled = !canExpand;
+        row.append(expandButton);
       }
     } else if (piece.type === "poison") {
       if (gasTurnReady(state, coord)) {
@@ -766,7 +775,6 @@ export function mountInstant(
       renderPalette(state),
       renderCounts(state),
       renderSelection(state),
-      el("div", "panel instant-help", "建造：铁路/屏障 1 点、步兵/炮兵/毒气 2 点、要塞 3 点。开炮和毒气蔓延不花点数，但有恢复时间。"),
     );
     renderWinner(state);
   }

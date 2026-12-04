@@ -159,6 +159,8 @@ export interface InstantState {
   clocks: Map<Piece, PieceClock>;
   events: SoundId[];
   message: string;
+  /** 最近一条提示的归属阵营；null = 双方可见（例如胜负） */
+  messageOwner: Player | null;
   /** 玩家当前选中的棋子（坐标） */
   selected: Coord | null;
   /** 当前操作模式 */
@@ -221,6 +223,7 @@ export function createInstantState(rows: number, humanSide: Player, tier: Instan
     clocks: new Map(),
     events: [],
     message: "即时制开始：双方同时行动，按空格暂停。",
+    messageOwner: null,
     selected: null,
     mode: "idle",
     placeChoice: null,
@@ -238,6 +241,7 @@ export function createInstantState(rows: number, humanSide: Player, tier: Instan
 export function setInstantTier(state: InstantState, tier: InstantTier): void {
   state.tier = tier;
   state.apRate = AP_RATE[tier];
+  state.messageOwner = state.humanSide;
   state.message = "行动点速度已切换为 " + AP_RATE[tier].toFixed(1) + " 点/秒";
 }
 
@@ -385,6 +389,7 @@ function payAndRun(
   sound?: SoundId,
 ): ActionResult {
   if (state.winner !== null) return { ok: false };
+  state.messageOwner = player;
   const available = apOf(state, player);
   if (available + 1e-9 < cost) {
     return fail(state, "行动点不够（需要 " + cost + " 点，现在 " + available.toFixed(1) + " 点）");
@@ -405,6 +410,7 @@ function payAndRun(
 /** 继续/暂停：暂停时所有计时冻结，操作进入队列 */
 export function setPaused(state: InstantState, paused: boolean): void {
   if (state.winner !== null) return;
+  state.messageOwner = state.humanSide;
   if (state.paused === paused) return;
   state.paused = paused;
   if (!paused) {
@@ -458,6 +464,7 @@ export function placeAt(
   orientation: Orientation,
   facing: Direction8,
 ): ActionResult {
+  state.messageOwner = player;
   if (state.winner !== null) return { ok: false };
   if (unitLimitReached(state, player, choice, true)) return fail(state, "这种棋子的数量已达上限");
   if (reservedAt(state, coord)) return fail(state, "这一格正在建造中");
@@ -552,6 +559,7 @@ function startBuildJob(
 
 /** 开炮：不消耗行动点，但每门炮兵每 5 秒一次 */
 export function fire(state: InstantState, player: Player, coord: Coord, target: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "artillery") return fail(state, "这里没有己方炮兵");
   if (!artilleryReady(state, coord)) return fail(state, "炮兵还在冷却、断补给或被毒气瘫痪");
@@ -575,6 +583,7 @@ export function fire(state: InstantState, player: Player, coord: Coord, target: 
 
 /** 炮兵转向：1 点行动点，转向后 5 秒不能开炮 */
 export function turnArtillery(state: InstantState, player: Player, coord: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "artillery") return fail(state, "这里没有己方炮兵");
   if (!artilleryReady(state, coord)) return fail(state, "炮兵还在冷却、断补给或被毒气瘫痪");
@@ -590,6 +599,7 @@ export function turnArtillery(state: InstantState, player: Player, coord: Coord)
 
 /** 毒气转向：1 点行动点，旧毒气留在原地并停止蔓延 */
 export function turnGas(state: InstantState, player: Player, coord: Coord, facing: Direction8): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "poison") return fail(state, "这里没有己方毒气发生器");
   if (!gasTurnReady(state, coord)) return fail(state, "毒气还没停住，或还没到可以转向的时间");
@@ -616,6 +626,7 @@ export function turnGas(state: InstantState, player: Player, coord: Coord, facin
 
 /** 步兵升级为工兵：4 点行动点、2 秒，升级后永久不能移动 */
 export function upgrade(state: InstantState, player: Player, coord: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "infantry") return fail(state, "这里没有己方步兵");
   if (!isSuppliedAt(state, player, coord)) return fail(state, "步兵失去补给，不能升级");
@@ -643,6 +654,7 @@ export function upgrade(state: InstantState, player: Player, coord: Coord): Acti
 
 /** 工兵/步兵爆炸：不消耗行动点；工兵要等升级后的 5 秒冷却 */
 export function bomb(state: InstantState, player: Player, coord: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player) return fail(state, "这里没有己方单位");
   if (piece.type !== "infantry" && piece.type !== "sapper") return fail(state, "只有步兵/工兵可以爆炸");
@@ -665,6 +677,7 @@ export function bomb(state: InstantState, player: Player, coord: Coord): ActionR
 
 /** 要塞展开：建成 10 秒后才能展开，2 点行动点、2 秒 */
 export function expandFortress(state: InstantState, player: Player, coord: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "fortress") return fail(state, "这里没有己方要塞");
   if (piece.expanded) return fail(state, "这个要塞已经展开过");
@@ -693,6 +706,7 @@ export function expandFortress(state: InstantState, player: Player, coord: Coord
 
 /** 拆除：工兵对铁路或屏障，每格 3 秒，不消耗行动点 */
 export function demolish(state: InstantState, player: Player, coord: Coord, target: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, coord);
   if (!piece || piece.owner !== player || piece.type !== "sapper") return fail(state, "这里没有己方工兵");
   if (!demolishTargets(state, coord).some((cell) => coordKey(cell) === coordKey(target))) {
@@ -719,6 +733,7 @@ export function demolish(state: InstantState, player: Player, coord: Coord, targ
 
 /** 沿铁路移动：不消耗行动点，每 0.5 秒走一格 */
 export function moveAlongRail(state: InstantState, player: Player, from: Coord, to: Coord): ActionResult {
+  state.messageOwner = player;
   const piece = pieceAt(state, from);
   if (!piece || piece.owner !== player) return fail(state, "这里没有己方单位");
   if (piece.type !== "infantry" && piece.type !== "artillery") return fail(state, "这个单位不能沿铁路移动");
@@ -777,6 +792,7 @@ function afterBoardChange(state: InstantState): void {
   if (winner !== null && state.winner === null) {
     state.winner = winner;
     state.events.push("win");
+    state.messageOwner = null;
     state.message = (winner === "red" ? "红方" : "蓝方") + "获胜！";
   }
   if (state.winner !== null) {
@@ -802,6 +818,7 @@ export function tick(state: InstantState, deltaMs: number): void {
     if (winner !== null) {
       state.winner = winner;
       state.events.push("win");
+      state.messageOwner = null;
       state.message = (winner === "red" ? "红方" : "蓝方") + "获胜！";
     }
   }
@@ -813,6 +830,7 @@ function processJobs(state: InstantState): void {
   state.jobs = state.jobs.filter((job) => job.finish > state.time);
   for (const job of due) {
     if (state.winner !== null) return;
+    state.messageOwner = job.owner;
     const cell = getCell(state.board, job.coord.row, job.coord.col);
     if (job.kind === "build") {
       const choice = job.choice!;
@@ -908,6 +926,7 @@ function processMoves(state: InstantState): void {
       const moving = state.board.flat().find((cell) => cell.piece === job.piece) ?? null;
       if (!moving || target.piece !== null || target.gas) {
         state.moves = state.moves.filter((item) => item !== job);
+        state.messageOwner = job.owner;
         state.message = "移动被挡住了";
         break;
       }
@@ -955,7 +974,10 @@ function processGas(state: InstantState): void {
             // 毒气停住的那一格开始按 3 秒一格消散，不能在同一帧立刻扣掉
             state.nextDecay[player] = state.time + GAS_INTERVAL;
             markGasCloudStopped(state.board, piece);
-            if (log) state.message = log;
+            if (log) {
+              state.messageOwner = player;
+              state.message = log;
+            }
           }
           state.events.push("gas");
           applyAllGasEffects(state.board);
@@ -973,6 +995,7 @@ function processGas(state: InstantState): void {
 export function forfeit(state: InstantState, winner: Player): void {
   state.winner = winner;
   state.events.push("win");
+  state.messageOwner = null;
   state.message = (winner === "red" ? "红方" : "蓝方") + "获胜！";
 }
 

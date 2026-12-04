@@ -171,6 +171,7 @@ try {
   log("阴影下右栏提示数", await page.locator(".message").count());
   log("阴影下敌方补给线数", await page.locator(".supply-line.red").count());
   log("阴影下我方补给线数", await page.locator(".supply-line.blue").count());
+  log("回合制退出按钮文案", await page.locator('.side [data-action="restart"]').textContent());
 
   // R25：阴影 + 机器人回合时，朝向浮层和按钮灰态也不能出现
   const ghostProbe = await page.evaluate(() => {
@@ -209,6 +210,17 @@ try {
     state.turnUsed = false;
     window.__bocchi.redraw();
   });
+
+  // R32：音乐按列表顺序播放
+  await page.locator(".music-launch").click();
+  await page.waitForSelector(".music-panel:not([hidden])");
+  const musicNames = await page.locator(".music-name").allTextContents();
+  const musicFirst = await page.locator(".music-now").textContent();
+  await page.locator('.music-button[title="下一首"]').click();
+  await page.waitForTimeout(220);
+  const musicSecond = await page.locator(".music-now").textContent();
+  log("音乐按列表顺序下一首", { names: musicNames, first: musicFirst, second: musicSecond, sequential: musicNames.length > 1 && musicNames[1] === musicSecond });
+  await page.locator(".music-close").click();
 
   // R29：铁路点一格立即铺设，不占本回合动作
   await page.locator('[data-choice="railway"]').click();
@@ -296,7 +308,7 @@ try {
   log("结束标题", await page.locator(".match-title").textContent());
   await page.click('.match-overlay [data-action="restart"]');
   await page.waitForSelector(".confirm-overlay");
-  log("重启确认文案", await page.locator(".confirm-text").textContent());
+  log("退出确认文案", await page.locator(".confirm-text").textContent());
   await page.click('[data-action="confirm-ok"]');
   await page.waitForSelector('[data-action="draw"]');
   await page.setInputFiles(".hidden-file", ".tmp/progress.json");
@@ -331,6 +343,7 @@ try {
     const instant = window.__bocchi.getInstant();
     return { mode: match.mode, phase: match.phase, tier: instant.tier, rate: instant.apRate, rows: instant.rows, cells: document.querySelectorAll(".cell").length, fogCells: document.querySelectorAll(".cell.fog").length, apText: document.querySelector(".ap-value")?.textContent };
   }));
+  log("即时制开局只显示提示行", { hint: await page.locator(".instant-status .instant-hint").count(), message: await page.locator(".instant-status .message").count() });
   await page.waitForFunction(() => window.__bocchi.getInstant().ap >= 1.5, undefined, { timeout: 15000 });
   const flowOf = () => page.evaluate(() => {
     const state = window.__bocchi.getInstant();
@@ -361,6 +374,7 @@ try {
     const s = window.__bocchi.getInstant();
     return { paused: s.paused, apSame: Math.abs(s.ap - before.ap) < 0.0001, timeSame: Math.abs(s.time - before.time) < 1 };
   }, pausedAt));
+  log("即时制暂停只显示消息行", { message: await page.locator(".instant-status .message").count(), hint: await page.locator(".instant-hint").count() });
   await slowPress(page.locator('[data-choice="barrier"]'));
   log("即时制暂停可建造提示", await page.locator(".cell.hint").count());
   await slowPress(page.locator(".cell.hint").first());
@@ -606,6 +620,74 @@ try {
     return { hp: target ? target.hp : null, message: state.message, aiming: state.aiming };
   }, fogSetup));
   await page.screenshot({ path: ".tmp/fog-aim.png" });
+  // ---------- 场景 I：即时制点击取消、要塞展开与单行提示（R32） ----------
+  await page.goto(withParams({ first: "human", botms: "0" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-mode="instant"]');
+  await page.click('[data-mode="instant"]');
+  await page.waitForTimeout(80);
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await page.waitForFunction(() => window.__bocchi.getInstant() !== null);
+  await page.waitForTimeout(800);
+  log("即时制开局只显示提示行", { hint: await page.locator(".instant-status .instant-hint").count(), message: await page.locator(".instant-status .message").count() });
+  const humanInf = await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "infantry" && piece.owner === s.humanSide) return { row: row + 1, col: col + 1 };
+      }
+    }
+    return null;
+  });
+  if (humanInf !== null) {
+    const infCell = page.locator('.cell[data-row="' + humanInf.row + '"][data-col="' + humanInf.col + '"]');
+    await infCell.click();
+    const firstSelect = await page.evaluate(() => window.__bocchi.getInstant().selected);
+    await page.waitForTimeout(150);
+    await infCell.click();
+    const secondSelect = await page.evaluate(() => window.__bocchi.getInstant().selected);
+    log("即时制再次点击取消选择", { firstSelect, secondSelect, cancelled: firstSelect !== null && secondSelect === null });
+  }
+  await page.waitForFunction(() => window.__bocchi.getInstant().ap >= 3, undefined, { timeout: 15000 });
+  await page.locator('.palette-item[data-choice="fortress"]').click();
+  await page.locator(".cell.hint").first().click();
+  await page.waitForTimeout(3400);
+  await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "fortress" && piece.owner === s.humanSide) {
+          s.mode = "idle";
+          s.placeChoice = null;
+          s.selected = { row: row + 1, col: col + 1 };
+        }
+      }
+    }
+  });
+  await page.waitForTimeout(250);
+  const readExpand = () => page.evaluate(() => ({
+    buttons: Array.from(document.querySelectorAll(".instant-selection .action-button")).map((b) => ({ text: b.textContent, disabled: b.disabled })),
+    note: document.querySelector(".instant-selection .panel-note")?.textContent ?? null,
+  }));
+  const expandBefore = await readExpand();
+  await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "fortress" && piece.owner === s.humanSide) {
+          const clock = s.clocks.get(piece);
+          if (clock) clock.builtAt = s.time - 11000;
+        }
+      }
+    }
+  });
+  await page.waitForTimeout(250);
+  const expandReady = await readExpand();
+  log("即时制要塞展开按钮", { before: expandBefore, ready: expandReady });
+  log("即时制底部小字已删除", await page.locator(".instant-help").count());
 } catch (error) {
   log("failed", String(error));
   try {

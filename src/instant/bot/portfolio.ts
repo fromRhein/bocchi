@@ -326,6 +326,24 @@ function sweepScore(action: BotAction, world: World): number {
   return hits * SWEEP_CELL + (hits === held.length ? SWEEP_WIN : 0);
 }
 
+/** F18：铁路双方共有，只铺路线末端、攒够 3 点、快到终点且附近有己方单位时才值得铺 */
+function railAllowed(action: BotAction, world: World, route: Route | null): boolean {
+  if (action.kind !== "build" || action.choice !== "railway") return false;
+  if (route === null || route.nextRail === null) return false;
+  const next = route.nextRail;
+  if (action.coord.row !== next.row || action.coord.col !== next.col) return false;
+  if (world.ap + 1e-9 < 3) return false;
+  if (route.remaining > 6) return false;
+  return world.pieces.some(
+    (unit) =>
+      unit.owner === world.me &&
+      (unit.piece.type === "infantry" ||
+        unit.piece.type === "sapper" ||
+        unit.piece.type === "artillery") &&
+      railDistance(unit.coord, next) <= 3,
+  );
+}
+
 /** 按种类截断候选，避免「一百格铁路」把推演预算吃光 */
 function prune(
   actions: BotAction[],
@@ -334,8 +352,6 @@ function prune(
   plan: Plan,
   route: Route | null,
 ): BotAction[] {
-  // F4：行动点还不够 2 点时不再为铁路/屏障拉候选，否则点永远攒不到建步兵的门槛
-  const throttle = world.ap + 1e-9 < 2 && !plan.urgent;
   const builds: BotAction[] = [];
   const rest: BotAction[] = [];
   for (const action of actions) {
@@ -343,8 +359,8 @@ function prune(
       rest.push(action);
       continue;
     }
-    // F8：铁路不再被节流 —— 铺路链是唯一进攻手段，行动点刚好 1 点时最该做的就是铺一格
-    if (throttle && action.choice === "barrier") continue;
+    // F18：铁路必须先通过路线/点数/附近单位门槛，否则机器人会把点数都铺成给对手用的路
+    if (action.choice === "railway" && !railAllowed(action, world, route)) continue;
     builds.push(action);
   }
   const seen = new Set<string>();
@@ -371,10 +387,10 @@ function prune(
 /** F9：该格在铁路高速路上的价值（树梢 30 分，链上其它格子 8 分） */
 function routeBonus(coord: { row: number; col: number }, route: Route): number {
   if (route.nextRail !== null && route.nextRail.row === coord.row && route.nextRail.col === coord.col) {
-    return 30;
+    return 12;
   }
   for (const cell of route.path) {
-    if (cell.row === coord.row && cell.col === coord.col) return 8;
+    if (cell.row === coord.row && cell.col === coord.col) return 3;
   }
   return 0;
 }
@@ -536,7 +552,7 @@ export function searchAction(
     createSim(world), me, foe, plan, horizonMs, stepMs, deadline, myBase, foeBase, false,
   );
 
-  const actions = enumerateActions(state, world);
+  const actions = enumerateActions(state, world, route?.nextRail ?? null);
   const pruned = prune(actions, world, fields.mine, plan, route)
     .map((action) => ({
       action,

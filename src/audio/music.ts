@@ -56,8 +56,6 @@ class MusicPlayer {
   private scrubbing = false;
   private dragFrom: number | null = null;
   private dragged = false;
-  /** 随机播放的历史，便于以后做「上一首」回退 */
-  private shuffleHistory: number[] = [];
 
   /** 建元素、接引擎、搭面板；重复调用无副作用 */
   init(): void {
@@ -116,20 +114,12 @@ class MusicPlayer {
     this.render();
   }
 
-  /** 随机下一首：从列表里选一首不是当前的；只有一首时重播当前 */
+  /** 按列表顺序下一首：到末尾回绕到第一首；只有一首时从头重播 */
   next(): void {
-    if (this.order.length > 1) {
-      const candidates = this.order.filter((item) => item !== this.index);
-      const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? this.index;
-      this.shuffleHistory.push(this.index);
-      this.loadTrack(pick, true);
-      return;
-    }
-    const element = this.element;
-    if (element !== null) {
-      element.currentTime = 0;
-      this.play();
-    }
+    const position = this.order.indexOf(this.index);
+    const next = this.order[(position + 1) % this.order.length];
+    if (next === undefined) return;
+    this.loadTrack(next, true);
   }
 
   /** 列表里的上一首（到头回绕） */
@@ -217,7 +207,7 @@ class MusicPlayer {
   }
 
   private autoNext(): void {
-    // 播完自动随机下一首；这不是「手势后续播」，所以不受 userPaused 阻挡
+    // 播完按列表顺序自动下一首；这不是「手势后续播」，所以不受 userPaused 阻挡
     this.userPaused = false;
     this.next();
   }

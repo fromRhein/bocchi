@@ -65,7 +65,6 @@ const BUILD_CHOICES: Exclude<BuildChoice, "railway">[] = [
   "artillery",
   "poison",
   "fortress",
-  "barrier",
 ];
 
 /** 机器人可以执行的一个动作 */
@@ -216,8 +215,21 @@ function railMoves(state: InstantState, world: World, index: number): Coord[] {
   return result;
 }
 
-/** 枚举当前局面上所有合法动作 */
-export function enumerateActions(state: InstantState, world: World): BotAction[] {
+/** 工兵升级前先确认身边真有可拆的敌方铁路或屏障，否则升了也只是站着 */
+function hasDemolishTarget(state: InstantState, coord: Coord, foe: Player): boolean {
+  for (const target of sapperRailTargets(state.board, coord)) {
+    const cell = getCell(state.board, target.row, target.col);
+    if (cell.railway && cell.piece !== null && cell.piece.owner === foe) return true;
+  }
+  for (const target of sapperBarrierTargets(state.board, coord)) {
+    const cell = getCell(state.board, target.row, target.col);
+    if (cell.piece?.type === "barrier") return true;
+  }
+  return false;
+}
+
+/** 枚举当前局面上所有合法动作；railTarget 为 undefined 时枚举全盘铁路，null 时不枚举铁路 */
+export function enumerateActions(state: InstantState, world: World, railTarget?: Coord | null): BotAction[] {
   if (world.paused) return [];
   const me = world.me;
   const ap = world.ap;
@@ -296,7 +308,7 @@ export function enumerateActions(state: InstantState, world: World): BotAction[]
         );
         // F15：大本营步兵不升级 —— 工兵永远不能沿铁路移动，等于把守军变成不能出击的靶子
         const isBase = world.baseInfantry[me].includes(unit.index);
-        if (!isBase && !upgrading && ap + 1e-9 >= UPGRADE_COST) {
+        if (!isBase && !upgrading && ap + 1e-9 >= UPGRADE_COST && hasDemolishTarget(state, unit.coord, world.foe)) {
           actions.push({ kind: "upgrade", coord: unit.coord });
         }
         // F11：移开最后一个守军等于把大本营直接送空，不产生候选
@@ -331,11 +343,13 @@ export function enumerateActions(state: InstantState, world: World): BotAction[]
     }
   }
 
-  // 铁路：每格 1 点、点击即落成，所以逐格枚举
-  if (ap + 1e-9 >= BUILD_COST.railway) {
-    for (const cell of world.cells) {
-      if (!suppliedAt(world, me, cell.index)) continue;
-      const coord = { row: cell.row, col: cell.col };
+  // 铁路：每格 1 点、点击即落成。portfolio 只传路线末端一格；不传时全盘枚举（测试/兜底）
+  if (ap + 1e-9 >= BUILD_COST.railway && railTarget !== null) {
+    const coords: Coord[] =
+      railTarget === undefined
+        ? world.cells.map((cell) => ({ row: cell.row, col: cell.col }))
+        : [railTarget];
+    for (const coord of coords) {
       if (!canRailAt(state.board, me, coord, world.supplyKeys[me])) continue;
       if (reservedAt(state, coord)) continue;
       actions.push({

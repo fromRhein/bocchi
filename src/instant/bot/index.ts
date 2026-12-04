@@ -149,8 +149,10 @@ export function stepInstantBot(state: InstantState): ActionResult | null {
   }
   // 机器人的动作不该顶掉玩家看到的那句提示（引擎连成功动作也会写 message）
   const playerMessage = state.message;
+  const playerMessageOwner = state.messageOwner;
   const done = runActions(state, world, actions);
   state.message = playerMessage;
+  state.messageOwner = playerMessageOwner;
   const tEnd = performance.now();
   runtime.lastThink = {
     total: +(tEnd - t0).toFixed(2),

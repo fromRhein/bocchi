@@ -89,7 +89,7 @@ export function makePlan(
   // G2 防守：对方已经能在 12 秒内清掉我的大本营，而且真的已经压到附近（F14）。
   // 只按秒数判会误伤：空铁路是双方共有的，自己铺的进攻链也会让对手的估计时间一起变快。
   if (theirs.seconds < DEFEND_SECONDS && contactDistance(world) <= DEFEND_CONTACT) {
-    const preferred: BuildChoice[] = ["barrier", "infantry", "fortress"];
+    const preferred: BuildChoice[] = ["infantry", "fortress"];
     if (ownCounts.artillery < 2) preferred.push("artillery");
     return plan(
       "defend",
@@ -125,7 +125,7 @@ export function makePlan(
       mine.anchor ?? theirs.anchor,
       1,
       false,
-      ["infantry", "railway", "barrier"],
+      ["infantry", "railway"],
     );
   }
 

@@ -320,6 +320,27 @@ describe("即时制：毒气与铁路", () => {
   });
 });
 
+describe("即时制：消息归属", () => {
+  it("人类操作与暂停带人类归属，机器人操作不顶掉", () => {
+    const state = start();
+    expect(state.messageOwner).toBeNull();
+    setPaused(state, true);
+    expect(state.messageOwner).toBe("red");
+    expect(state.message).toContain("暂停");
+    const occupied = baseInfantryCells("red")[0]!;
+    const failed = placeAt(state, "red", "infantry", occupied, "horizontal", "up");
+    expect(failed.ok).toBe(false);
+    expect(state.messageOwner).toBe("red");
+    setPaused(state, false);
+    state.botAp = 20;
+    const blueCoord = placeableCells(state, "blue", "infantry")[0]!;
+    expect(placeAt(state, "blue", "infantry", blueCoord, "horizontal", "up").ok).toBe(true);
+    expect(state.messageOwner).toBe("blue");
+    tick(state, BUILD_TIME.infantry + 10);
+    expect(state.messageOwner).toBe("blue");
+  });
+});
+
 describe("即时制：胜负与旧存档", () => {
   it("战争迷雾是可选开关，默认关闭", () => {
     expect(createInstantState(10, "red", 1).fog).toBe(false);
