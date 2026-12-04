@@ -112,7 +112,10 @@ export function enumerateCandidates(state: GameState): BotMove[] {
 
   if (!state.turnUsed) {
     const ruleCache = makeRuleCache(state.board, player);
+    // R31：本回合铺过铁路后不能再建造其它棋子（铁路仍可续铺）
+    const buildsLocked = state.railsUsedThisTurn > 0;
     for (const choice of BUILD_PIECES) {
+      if (buildsLocked) break;
       // 先按「离敌方大本营近」排序再截断：否则行优先只留下家门口的前 14 格，
       // 机器人永远看不到前线落点（会一直在家堆单位）。
       const cells = sortByBaseDistance(
@@ -179,7 +182,10 @@ export function enumerateForSearch(state: GameState): BotMove[] {
 
   if (!state.turnUsed) {
     const ruleCache = makeRuleCache(state.board, player);
+    // R31：本回合铺过铁路后不能再建造其它棋子（铁路仍可续铺）
+    const buildsLocked = state.railsUsedThisTurn > 0;
     for (const choice of BUILD_PIECES) {
+      if (buildsLocked) break;
       const cells = sortByBaseDistance(
         getPlaceableCells(state.board, player, choice, ruleCache),
         player,

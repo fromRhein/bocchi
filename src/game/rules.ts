@@ -295,8 +295,35 @@ export function canPickRailCell(board: Board, player: Player, coord: Coord): boo
 }
 
 /**
- * R29：单格铁路是否可铺。
- * 铁路改成「点一格立即铺设」后不再要求与已选格连通，但每一格都必须在己方补给内。
+ * R31：铁路必须「有源」——己方已补给步兵本身、其接壤范围，或与已有己方铁路联通。
+ * 用户新规则：不能再凭补给范围内任意空格凭空铺路。
+ */
+function hasRailwaySource(
+  board: Board,
+  player: Player,
+  coord: Coord,
+  supply: Set<string>,
+): boolean {
+  const cell = getCell(board, coord.row, coord.col);
+  // a) 目标格上就是己方步兵 / 工兵
+  if (cell.piece !== null && cell.piece.owner === player && isInfantryLike(cell.piece)) return true;
+  // b) 8 邻内有己方已补给步兵 / 工兵（接壤范围）
+  for (const near of neighbors8(coord)) {
+    if (!inBounds(near.row, near.col)) continue;
+    const piece = getCell(board, near.row, near.col).piece;
+    if (piece === null || piece.owner !== player || !isInfantryLike(piece)) continue;
+    if (supply.has(coordKey(near))) return true;
+  }
+  // c) 4 邻内有己方（含共有）铁路，可直接延伸
+  for (const near of neighbors4(coord)) {
+    if (!inBounds(near.row, near.col)) continue;
+    if (isOwnRailway(getCell(board, near.row, near.col), player)) return true;
+  }
+  return false;
+}
+
+/**
+ * 单格铁路是否可铺：己方补给内，且必须有源（步兵本身 / 接壤范围 / 已有铁路延伸）。
  * supply 由调用方传入 makeRuleCache(...).supply，刚落成的铁路会立刻推进补给。
  */
 export function canRailAt(
@@ -306,7 +333,8 @@ export function canRailAt(
   supply: Set<string>,
 ): boolean {
   if (!canPickRailCell(board, player, coord)) return false;
-  return supply.has(coordKey(coord));
+  if (!supply.has(coordKey(coord))) return false;
+  return hasRailwaySource(board, player, coord, supply);
 }
 
 /** R29：当前可以铺铁路的全部格子（每格独立判定，互不要求连通） */

@@ -53,7 +53,22 @@ export function computeRoute(world: World, fields: FieldSet, anchor: Coord): Rou
     return cell.type === "infantry" || cell.type === "sapper";
   };
 
-  // 种子分两层：已有铁路（0）在前、己方补给内可落铁路的格子（1）在后，FIFO 即可得到最短路
+  // R31：新建铁路必须有源（己方步兵本身 / 8 邻己方已补给步兵 / 4 邻己方铁路），且只能接在铁路的 4 邻上。
+  const hasSource = (index: number): boolean => {
+    const cell = world.cells[index];
+    if (cell.owner === world.me && (cell.type === "infantry" || cell.type === "sapper")) return true;
+    for (const near of world.adj8[index]) {
+      const other = world.cells[near];
+      if (other.owner !== world.me) continue;
+      if (other.type !== "infantry" && other.type !== "sapper") continue;
+      if (suppliedAt(world, world.me, near)) return true;
+    }
+    for (const near of world.adj4[index]) {
+      if (ownRailAt(world, world.me, near)) return true;
+    }
+    return false;
+  };
+  // 种子分两层：已有铁路（0）在前、有源的己方补给格（1）在后，FIFO 即可得到最短路
   for (let index = 0; index < size; index++) {
     if (!ownRailAt(world, world.me, index)) continue;
     if (!hostable(index)) continue;
@@ -64,13 +79,14 @@ export function computeRoute(world: World, fields: FieldSet, anchor: Coord): Rou
     if (dist[index] === 0) continue;
     if (!hostable(index)) continue;
     if (!suppliedAt(world, world.me, index)) continue;
+    if (!hasSource(index)) continue;
     dist[index] = 1;
     queue.push(index);
   }
   for (let head = 0; head < queue.length; head++) {
     const from = queue[head];
     const step = dist[from] + 1;
-    for (const next of world.adj8[from]) {
+    for (const next of world.adj4[from]) {
       if (dist[next] !== Number.POSITIVE_INFINITY) continue;
       if (!hostable(next)) continue;
       dist[next] = step;

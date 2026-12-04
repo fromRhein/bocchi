@@ -11,7 +11,7 @@
 import { getCell } from "../../game/board";
 import { artilleryTargets } from "../../game/effects";
 import {
-  canPickRailCell,
+  canRailAt,
   collectRailNetwork,
   getPlaceableCells,
   makeRuleCache,
@@ -336,7 +336,7 @@ export function enumerateActions(state: InstantState, world: World): BotAction[]
     for (const cell of world.cells) {
       if (!suppliedAt(world, me, cell.index)) continue;
       const coord = { row: cell.row, col: cell.col };
-      if (!canPickRailCell(state.board, me, coord)) continue;
+      if (!canRailAt(state.board, me, coord, world.supplyKeys[me])) continue;
       if (reservedAt(state, coord)) continue;
       actions.push({
         kind: "build",

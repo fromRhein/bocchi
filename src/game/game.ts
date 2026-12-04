@@ -384,6 +384,12 @@ export function selectPiece(state: GameState, choice: BuildChoice | null): void 
     state.message = "本回合已经行动过了，请点「进入下一回合」";
     return;
   }
+  // R31：本回合铺过铁路后不能再建造其它棋子（仍可继续铺铁路、可执行棋子行动）
+  if (choice !== null && choice !== "railway" && state.railsUsedThisTurn > 0) {
+    emit(state, "invalid");
+    state.message = "本回合已经铺过铁路，只能继续铺铁路或执行棋子行动";
+    return;
+  }
   if (choice === "railway" && state.railsUsedThisTurn >= RAIL_PER_TURN) {
     emit(state, "invalid");
     state.message = "本回合铁路已铺满 3 格，请先执行其它行动或进入下一回合";
@@ -524,6 +530,13 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   // 3) 建造模式
   if (state.selectedPiece) {
     const ruleCache = makeRuleCache(state.board, state.currentPlayer);
+    // R31：铺过铁路后本回合不能再建造其它棋子（选中环节已拦，这里兜底）
+    if (state.selectedPiece !== "railway" && state.railsUsedThisTurn > 0) {
+      emit(state, "invalid");
+      state.message = "本回合已经铺过铁路，只能继续铺铁路或执行棋子行动";
+      state.buildNotice = state.message;
+      return;
+    }
     if (state.selectedPiece === "railway") {
       // R29：点一格立即铺设，不占回合行动；每格都必须在己方补给内
       if (state.railsUsedThisTurn >= RAIL_PER_TURN) {
@@ -948,6 +961,8 @@ export function getHighlightCells(state: GameState): Coord[] {
     return [];
   }
   if (state.moving) return artilleryMoveTargets(state, state.moving);
+    // R31：铺过铁路后本回合不能再建造其它棋子，直接不给高亮
+    if (state.selectedPiece !== "railway" && state.railsUsedThisTurn > 0) return [];
   if (state.selectedPiece) {
     if (state.selectedPiece === "railway") {
       return getRailwayCells(state.board, state.currentPlayer);

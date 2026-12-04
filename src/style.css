@@ -145,6 +145,30 @@ body {
   background: rgba(255, 214, 92, 0.5);
 }
 
+/* R31：迷雾里的炮兵火力区。只画出「能打到这里」的范围，不标记具体目标 */
+.cell.fog-aim {
+  cursor: crosshair;
+}
+
+.fog-aim-zone {
+  position: absolute;
+  inset: 3px;
+  z-index: 6;
+  border-radius: 4px;
+  border: 2px dashed rgba(192, 57, 43, 0.6);
+  background:
+    radial-gradient(circle, rgba(0, 0, 0, 0.3) 0 2px, transparent 2px) center / 12px 12px no-repeat,
+    rgba(255, 240, 232, 0.22);
+  pointer-events: none;
+}
+
+.fog-aim-zone.blue {
+  border-color: rgba(44, 95, 208, 0.6);
+  background:
+    radial-gradient(circle, rgba(0, 0, 0, 0.3) 0 2px, transparent 2px) center / 12px 12px no-repeat,
+    rgba(232, 240, 255, 0.22);
+}
+
 /* 阴影下建造失败的文字提示：浮在棋盘顶部，不占用右侧提示栏 */
 .fog-notice {
   position: absolute;
@@ -969,17 +993,17 @@ body {
 /* R25：对局前弹窗分为左侧设置、右侧 README，底部放仓库链接与版本号 */
 .match-card.draw {
   align-items: stretch;
-  width: min(920px, 94vw);
+  width: min(920px, calc(100vw - 40px));
   max-height: min(86vh, 780px);
-  padding: 20px 22px 14px;
+  padding: 22px 24px 14px;
   gap: 10px;
   overflow: hidden;
 }
 
 .match-columns {
   display: grid;
-  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+  gap: 22px;
   flex: 1;
   min-height: 0;
 }
@@ -988,10 +1012,17 @@ body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
   overflow: auto;
-  padding-right: 2px;
+  padding-right: 6px;
+  padding-bottom: 2px;
+}
+
+/* R31：主按钮贴底，与右栏 README 的底边对齐，避免左栏下半截空荡 */
+.match-left .action-button.primary {
+  margin-top: auto;
+  width: 100%;
 }
 
 .match-left .match-title,
@@ -1654,3 +1685,50 @@ body {
     width: 100%;
   }
 }
+/* R31：即时制时间流逝控制器（< 减速 / 暂停 / > 加速） */
+.flow-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.flow-control .flow-button {
+  min-width: 34px;
+  padding: 6px 0;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.flow-control .action-button.primary {
+  flex: 1;
+}
+
+.flow-control .action-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.flow-speed {
+  margin-left: 2px;
+  font-size: 11px;
+  color: #6a6155;
+  white-space: nowrap;
+}
+
+/* R31：标题页排版微调——README 留出滚动余量、窄屏收窄列宽 */
+.match-readme {
+  padding-left: 22px;
+}
+
+.match-readme-body {
+  padding: 0 10px 14px 0;
+}
+
+@media (max-width: 1000px) {
+  .match-columns {
+    grid-template-columns: minmax(250px, 290px) minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+

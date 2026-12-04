@@ -11,6 +11,11 @@ const TRACKS: Track[] = [
   { file: "v0.3-(prokofiev-sym.7-mvt.2).mp3" },
 ];
 
+/** 显示用曲名：去掉文件扩展名 */
+function trackName(file: string): string {
+  return file.replace(/\.[^.]+$/, "");
+}
+
 /** 默认音量；不持久化，每次启动都是 0.3 */
 const DEFAULT_VOLUME = 0.3;
 
@@ -188,7 +193,7 @@ class MusicPlayer {
   render(): void {
     const element = this.element;
     if (this.titleEl !== null) {
-      this.titleEl.textContent = this.tracks[this.index]?.file ?? "";
+      this.titleEl.textContent = trackName(this.tracks[this.index]?.file ?? "");
     }
     if (this.playButton !== null) {
       this.playButton.textContent = element !== null && !element.paused ? "⏸" : "▶";
@@ -350,7 +355,7 @@ class MusicPlayer {
       if (trackIndex === this.index) row.classList.add("active");
 
       const grip = this.makeText("span", "music-grip", "⋮⋮");
-      const name = this.makeText("span", "music-name", track.file);
+      const name = this.makeText("span", "music-name", trackName(track.file));
       row.append(grip, name);
 
       row.addEventListener("click", () => {

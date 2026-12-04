@@ -61,13 +61,28 @@ export function computeFields(world: World, player: Player): FieldSet {
     shielded: new Uint8Array(size),
   };
 
-  // 1) 铁路铺设代价：己方铁路 = 0；己方补给内可落铁路的格子 = 1；其余沿 8 邻逐格 +1。
+  // 1) 铁路铺设代价（R31 收紧）：己方铁路 = 0；新建一格必须「有源」，且接在铁路链的 4 邻上逐格 +1。
+  //    有源 = 目标格上是己方步兵/工兵、8 邻有己方已补给步兵/工兵、或 4 邻有己方（含共有）铁路。
   const canHostRail = (index: number): boolean => {
     const cell = world.cells[index];
     if (cell.gas) return false;
     if (cell.owner === null) return true;
     if (cell.owner !== player) return false;
     return cell.type === "infantry" || cell.type === "sapper";
+  };
+  const hasRailSource = (index: number): boolean => {
+    const cell = world.cells[index];
+    if (cell.owner === player && (cell.type === "infantry" || cell.type === "sapper")) return true;
+    for (const near of world.adj8[index]) {
+      const other = world.cells[near];
+      if (other.owner !== player) continue;
+      if (other.type !== "infantry" && other.type !== "sapper") continue;
+      if (suppliedAt(world, player, near)) return true;
+    }
+    for (const near of world.adj4[index]) {
+      if (ownRailAt(world, player, near)) return true;
+    }
+    return false;
   };
   const queue: number[] = [];
   for (let index = 0; index < size; index++) {
@@ -76,16 +91,16 @@ export function computeFields(world: World, player: Player): FieldSet {
       queue.push(index);
       continue;
     }
-    if (canHostRail(index) && suppliedAt(world, player, index)) {
+    if (canHostRail(index) && suppliedAt(world, player, index) && hasRailSource(index)) {
       fields.railCost[index] = 1;
       queue.push(index);
     }
   }
-  // 边权都是 +1 且种子按 0/1 分层，用普通 BFS 即可得到最短铺路链
+  // 边权都是 +1 且种子按 0/1 分层，用普通 BFS 即可得到最短铺路链；新铁路只能接在已有铁路的 4 邻（R31）
   for (let head = 0; head < queue.length; head++) {
     const from = queue[head];
     const reached = fields.railCost[from];
-    for (const next of world.adj8[from]) {
+    for (const next of world.adj4[from]) {
       if (fields.railCost[next] !== Number.POSITIVE_INFINITY) continue;
       if (!canHostRail(next)) continue;
       fields.railCost[next] = reached + 1;

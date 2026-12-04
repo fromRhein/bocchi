@@ -140,6 +140,25 @@ describe("建造与铁路", () => {
     expect(canRailAt(board, "red", { row: 7, col: 16 }, supply)).toBe(false);
   });
 
+  it("铁路铺设要有源：只沾到补给但没有己方铁路或已补给步兵不行（R31）", () => {
+    const board = createInitialBoard();
+    getCell(board, 2, 2).railway = true;
+    const supply = makeRuleCache(board, "red").supply;
+    // (3,3) 与铁路斜邻、确实在补给里，但四邻没有铁路、八邻没有己方已补给步兵
+    expect(supply.has("3,3")).toBe(true);
+    expect(canRailAt(board, "red", { row: 3, col: 3 }, supply)).toBe(false);
+    // 四邻有己方铁路就成立
+    expect(canRailAt(board, "red", { row: 2, col: 3 }, supply)).toBe(true);
+  });
+
+  it("铁路可以接在己方已补给步兵的接壤范围内（R31）", () => {
+    const board = createInitialBoard();
+    const supply = makeRuleCache(board, "red").supply;
+    // (4,2) 是大本营步兵 (3,1) 的接壤格，没有任何铁路
+    expect(supply.has("4,2")).toBe(true);
+    expect(canRailAt(board, "red", { row: 4, col: 2 }, supply)).toBe(true);
+  });
+
   it("铁路逐格判定：新铺的铁路立刻把补给往前推", () => {
     const board = createInitialBoard();
     const before = getRailwayCells(board, "red");
@@ -991,6 +1010,45 @@ describe("R23/R24 毒气音效、操作反馈与旧状态清理", () => {
     state.events = [];
     cancelPending(state);
     expect(state.events).toContain("click");
+  });
+
+  it("铺过铁路后本回合不能再建造其他棋子（R31）", () => {
+    const state = createGame();
+    selectPiece(state, "railway");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(state.railsUsedThisTurn).toBe(1);
+
+    state.events = [];
+    selectPiece(state, "infantry");
+    expect(state.selectedPiece).not.toBe("infantry");
+    expect(state.events).toContain("invalid");
+    expect(state.message).toContain("铺过铁路");
+
+    // 铁路本身还能继续铺，铺满三格才停（被拒的建造选择不会取消已选中的铁路）
+    expect(state.selectedPiece).toBe("railway");
+    handleCellClick(state, { row: 2, col: 3 });
+    expect(getCell(state.board, 2, 3).railway).toBe(true);
+    expect(state.railsUsedThisTurn).toBe(2);
+    expect(state.turnUsed).toBe(false);
+  });
+
+  it("先建造后仍可铺铁路，铺过铁路后棋子行动不受影响（R31）", () => {
+    const state = createGame();
+    selectPiece(state, "infantry");
+    handleCellClick(state, { row: 2, col: 2 });
+    expect(getCell(state.board, 2, 2).piece?.type).toBe("infantry");
+    expect(state.turnUsed).toBe(true);
+
+    selectPiece(state, "railway");
+    handleCellClick(state, { row: 2, col: 3 });
+    expect(getCell(state.board, 2, 3).railway).toBe(true);
+    expect(state.turnUsed).toBe(true);
+
+    // 铺过铁路之后仍然能结束回合，行动没有被锁死
+    state.events = [];
+    endTurn(state);
+    expect(state.currentPlayer).toBe("blue");
+    expect(state.events).not.toContain("invalid");
   });
 
   it("铁路点一格立即铺好、不占行动、每回合最多三格", () => {

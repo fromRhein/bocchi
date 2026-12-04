@@ -234,6 +234,13 @@ export function createInstantState(rows: number, humanSide: Player, tier: Instan
   };
 }
 
+/** R31：对局内切换行动点档位（时间流逝控制器的减速/加速） */
+export function setInstantTier(state: InstantState, tier: InstantTier): void {
+  state.tier = tier;
+  state.apRate = AP_RATE[tier];
+  state.message = "行动点速度已切换为 " + AP_RATE[tier].toFixed(1) + " 点/秒";
+}
+
 /** 取棋子的计时器（没有就建一个默认的） */
 export function clockOf(state: InstantState, piece: Piece): PieceClock {
   let clock = state.clocks.get(piece);

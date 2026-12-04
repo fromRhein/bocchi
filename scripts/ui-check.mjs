@@ -61,6 +61,36 @@ async function waitHumanTurn() {
   );
 }
 
+// 真人手势：按下后停留跨过一帧重绘再抬起（R31 真机回归）
+async function slowPress(target, holdMs = 150) {
+  // 整棵面板每 100ms 重建，节点可能在取坐标瞬间被替换：短暂重试几次
+  let box = null;
+  for (let attempt = 0; attempt < 12 && box === null; attempt += 1) {
+    box = await target.boundingBox().catch(() => null);
+    if (box === null) await page.waitForTimeout(60);
+  }
+  if (box === null) throw new Error("按压目标不可见: " + String(target));
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  await page.mouse.up();
+  await page.waitForTimeout(180);
+}
+
+async function pressCell(row, col, holdMs = 150) {
+  const point = await page.evaluate((p) => {
+    const cols = window.__bocchi.getState().board[0].length;
+    const cells = Array.from(document.querySelectorAll(".cell"));
+    const rect = cells[(p.row - 1) * cols + (p.col - 1)].getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  }, { row, col });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  await page.mouse.up();
+  await page.waitForTimeout(180);
+}
+
 try {
   // ---------- 场景 A：对局前设置 + 机器人先手 ----------
   await page.goto(withParams({ first: "bot", botms: "300" }), { waitUntil: "load" });
@@ -288,11 +318,10 @@ try {
   await page.click('[data-mode="instant"]');
   await page.waitForTimeout(100);
   log("即时制抽签界面标题数", await page.locator(".match-title").count());
-  log("即时制档位", await page.locator("[data-tier]").allTextContents());
+  log("抽签页不再有行动点档位", await page.locator("[data-tier]").count());
   log("即时制隐藏思考时间", await page.locator("[data-think]").count());
   log("即时制隐藏载入", await page.locator('[data-action="import"]').count());
   log("即时制迷雾开关", await page.locator('[data-fog="toggle"]').count());
-  await page.click('[data-tier="2"]');
   await page.check('[data-fog="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
@@ -303,7 +332,28 @@ try {
     return { mode: match.mode, phase: match.phase, tier: instant.tier, rate: instant.apRate, rows: instant.rows, cells: document.querySelectorAll(".cell").length, fogCells: document.querySelectorAll(".cell.fog").length, apText: document.querySelector(".ap-value")?.textContent };
   }));
   await page.waitForFunction(() => window.__bocchi.getInstant().ap >= 1.5, undefined, { timeout: 15000 });
-  await page.evaluate(() => document.querySelector('[data-action="pause"]')?.click());
+  const flowOf = () => page.evaluate(() => {
+    const state = window.__bocchi.getInstant();
+    return {
+      tier: state.tier,
+      rate: state.apRate,
+      speed: document.querySelector(".flow-speed")?.textContent ?? null,
+      slowerDisabled: document.querySelector('[data-action="slower"]')?.disabled ?? null,
+      fasterDisabled: document.querySelector('[data-action="faster"]')?.disabled ?? null,
+    };
+  });
+  const flowStart = await flowOf();
+  await page.evaluate(() => document.querySelector('[data-action="faster"]')?.click());
+  await page.waitForTimeout(90);
+  const flowFast = await flowOf();
+  await page.evaluate(() => document.querySelector('[data-action="slower"]')?.click());
+  await page.evaluate(() => document.querySelector('[data-action="slower"]')?.click());
+  await page.waitForTimeout(90);
+  const flowSlow = await flowOf();
+  await page.evaluate(() => document.querySelector('[data-action="faster"]')?.click());
+  await page.waitForTimeout(90);
+  log("时间流逝控制器", { start: flowStart, fast: flowFast, slow: flowSlow });
+  await slowPress(page.locator('[data-action="pause"]'));
   await page.waitForTimeout(120);
   const pausedAt = await page.evaluate(() => { const s = window.__bocchi.getInstant(); return { ap: s.ap, time: s.time }; });
   await page.waitForTimeout(400);
@@ -311,11 +361,9 @@ try {
     const s = window.__bocchi.getInstant();
     return { paused: s.paused, apSame: Math.abs(s.ap - before.ap) < 0.0001, timeSame: Math.abs(s.time - before.time) < 1 };
   }, pausedAt));
-  await page.evaluate(() => document.querySelector('[data-choice="barrier"]')?.click());
-  await page.waitForTimeout(100);
+  await slowPress(page.locator('[data-choice="barrier"]'));
   log("即时制暂停可建造提示", await page.locator(".cell.hint").count());
-  await page.evaluate(() => document.querySelector(".cell.hint")?.click());
-  await page.waitForTimeout(120);
+  await slowPress(page.locator(".cell.hint").first());
   log("即时制暂停建造立即排入", await page.evaluate(() => {
     const s = window.__bocchi.getInstant();
     return {
@@ -327,8 +375,7 @@ try {
       ap: s.ap,
     };
   }));
-  await page.evaluate(() => document.querySelector('[data-action="pause"]')?.click());
-  await page.waitForTimeout(180);
+  await slowPress(page.locator('[data-action="pause"]'));
   log("即时制恢复执行", await page.evaluate(() => {
     const s = window.__bocchi.getInstant();
     return { paused: s.paused, queue: s.queue.length, jobs: s.jobs.length, jobDom: document.querySelectorAll(".job").length };
@@ -472,6 +519,93 @@ try {
     for (const row of state.board) for (const cell of row) if (cell.railway) rails += 1;
     return { railsUsed: state.railsUsedThisTurn, rails, turnUsed: state.turnUsed, message: state.message };
   }));
+  // ---------- 场景 G：真人慢速按压跨过整棵重绘仍能操作（R31） ----------
+  await page.goto(withParams({ first: "human" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-mode="instant"]');
+  await page.click('[data-mode="instant"]');
+  await page.waitForTimeout(100);
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await page.waitForFunction(() => window.__bocchi.getInstant() !== null);
+  await page.waitForFunction(() => window.__bocchi.getInstant().ap >= 2.2, undefined, { timeout: 15000 });
+  await slowPress(page.locator('[data-action="pause"]'));
+  log("慢速按压暂停按钮", await page.evaluate(() => window.__bocchi.getInstant().paused));
+  const apBeforeBuild = await page.evaluate(() => window.__bocchi.getInstant().ap);
+  await slowPress(page.locator('[data-choice="barrier"]'));
+  log("慢速按压建造按钮", await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    return { mode: s.mode, choice: s.placeChoice, hints: document.querySelectorAll(".cell.hint").length };
+  }));
+  await slowPress(page.locator(".cell.hint").first());
+  log("慢速按压棋盘格只生效一次", await page.evaluate((before) => {
+    const s = window.__bocchi.getInstant();
+    return { queue: s.queue.length, apDelta: Number((before - s.ap).toFixed(3)), message: s.message };
+  }, apBeforeBuild));
+  await slowPress(page.locator('[data-action="pause"]'));
+  await page.waitForTimeout(700);
+  log("慢速按压后的建造完成", await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    let barriers = 0;
+    for (const row of s.board) for (const cell of row) if (cell.piece?.type === "barrier" && cell.piece.owner === s.humanSide) barriers += 1;
+    return { paused: s.paused, jobs: s.jobs.length, barriers };
+  }));
+  // ---------- 场景 H：迷雾中炮兵瞄准与开炮（R31） ----------
+  await page.goto(withParams({ first: "human" }), { waitUntil: "load" });
+  await page.waitForSelector('[data-fog="toggle"]');
+  await page.check('[data-fog="toggle"]');
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await page.waitForFunction(() => {
+    const match = window.__bocchi.getMatch();
+    const state = window.__bocchi.getState();
+    return match.phase === "playing" && match.locked === false && state.currentPlayer === match.humanSide;
+  }, undefined, { timeout: 90000 });
+  const fogSetup = await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    const me = state.currentPlayer;
+    const foe = me === "red" ? "blue" : "red";
+    const cols = state.board[0].length;
+    const baseCol = me === "red" ? 1 : cols;
+    const dir = me === "red" ? 1 : -1;
+    let baseRow = 0;
+    for (let row = 1; row <= state.board.length; row += 1) {
+      const piece = state.board[row - 1][baseCol - 1].piece;
+      if (piece && piece.owner === me && (piece.type === "infantry" || piece.type === "sapper")) {
+        baseRow = row;
+        break;
+      }
+    }
+    const artRow = baseRow;
+    const artCol = baseCol + dir;
+    const foeRow = baseRow;
+    const foeCol = baseCol + dir * 2;
+    state.board[artRow - 1][artCol - 1].piece = { type: "artillery", owner: me, hp: 1, orientation: "horizontal" };
+    state.board[foeRow - 1][foeCol - 1].piece = { type: "infantry", owner: foe, hp: 1 };
+    window.__bocchi.redraw();
+    const cells = Array.from(document.querySelectorAll(".cell"));
+    return { me, artRow, artCol, foeRow, foeCol, foeFogged: cells[(foeRow - 1) * cols + (foeCol - 1)].classList.contains("fog") };
+  });
+  log("迷雾炮兵布置", fogSetup);
+  await pressCell(fogSetup.artRow, fogSetup.artCol);
+  log("迷雾炮兵可开炮", await page.locator('.panel button[data-action="fire"]').count());
+  await slowPress(page.locator('.panel button[data-action="fire"]'));
+  log("迷雾瞄准反馈", await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    const message = document.querySelector(".message");
+    return {
+      aiming: state.aiming !== null,
+      message: state.message,
+      messageVisible: message !== null && message.getBoundingClientRect().height > 0,
+      fogAimZones: document.querySelectorAll(".cell.fog .fog-aim-zone").length,
+    };
+  }));
+  await pressCell(fogSetup.foeRow, fogSetup.foeCol, 160);
+  log("迷雾中开炮命中", await page.evaluate((p) => {
+    const state = window.__bocchi.getState();
+    const target = state.board[p.foeRow - 1][p.foeCol - 1].piece;
+    return { hp: target ? target.hp : null, message: state.message, aiming: state.aiming };
+  }, fogSetup));
+  await page.screenshot({ path: ".tmp/fog-aim.png" });
 } catch (error) {
   log("failed", String(error));
   try {

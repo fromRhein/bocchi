@@ -23,7 +23,6 @@
 
 （暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
-
 ## 三、项目综合算法实现说明
 
 ### 3.1 技术栈
@@ -591,6 +590,21 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - 大本营两个步兵格正交相邻 → 「是不是最后一个大本营步兵」必须按爆炸范围（自身 + 上下左右）算，不能只看剩余数量。
 - 测试里 `createInstantState(10,"red",1)` 机器人执**蓝**方，蓝方大本营在 (8,16)/(9,16)。
 
+### 3.25 R31：即时制点击根治、铁路行动互斥与铺设有源、迷雾瞄准反馈、时间流逝控制器
+
+**A. 即时制真人点击失灵（根治）**：`instantLoop` 每 100ms 全量重建棋盘与侧栏 DOM；真人按压 80–150ms 会跨过重建边界，浏览器就再不发 `click`（playwright 实测只收到 pointerdown/up）。修法是在 `mountInstant` 只创建一次的稳定 wrapper 上加手势补偿层（`src/instant/ui.ts`）：pointerdown 记录起点，pointerup 满足同 pointerId、位移 ≤8px、时长 ≤700ms 时，用 `elementFromPoint` 取「当帧」节点并派发一次合成 `click`；wrapper 在 capture 阶段吞掉原生 click，保证一次手势只触发一次。R29 没修好的原因：`scripts/ui-check.mjs` 的即时制场景全用 `page.evaluate(node.click())` 合成点击，永远不会跨重建。
+
+**B. 回合制铁路互斥（用户新规）**：本回合铺过 ≥1 格铁路后不能再建造其它棋子，但可继续铺剩余铁路（≤3 格）与执行棋子行动。`src/game/game.ts` 的 selectPiece / placeAt / 建造高亮三处用同一判据，`src/ai/moves.ts` 两个候选枚举器在 `railsUsedThisTurn > 0` 时停发建造，`rules.md` :20 与 :50 改写。
+
+**C. 铁路铺设要有源（两模式）**：`src/game/rules.ts` 的 `canRailAt` 增加私有 `hasRailwaySource`——目标格在己方补给内，且 ① 目标格上是己方步兵/工兵，或 ② 8 邻内有己方已补给步兵/工兵，或 ③ 4 邻内有己方铁路（空铁路也算）。bot 侧 `influence.ts` 的 railCost 与 `route.ts` 的路线 BFS 改成同样的有源种子 + adj4 扩展；规划场不要求「当前已补给」，否则铁路链会在补给边界外一步断掉、击杀时间全变 Infinity。
+
+**D. 迷雾下炮兵开炮（B2）**：点击链路本来就是通的；真因是 R21/R25「阴影下隐藏文字」藏过头——① `src/ui/render.ts` 用 `!fogActive` 把瞄准提示 / 命中 / 取消消息全部隐藏；② fogged 分支提前 return，火力区与目标高亮都不画，玩家瞄准时棋盘毫无变化。修法：fogged 分支给落在火力区内的迷雾格加 `.fog-aim` 与 `.fog-aim-zone`（只画「能打到这里」，不标出目标），消息条件改为「非迷雾，或非幽灵且当前是人类回合」。此前 ui-check 只数 `.cell.fog`，所以一直没暴露。
+
+**E. 建造音效（B4）**：R26 把所有建造事件塞进 `NOTE_EVENTS`（noteblock 随机音高），步兵落子与毒气共用采样。现在 `src/main.ts` 的 `NOTE_EVENTS` 只留 `["click", "place"]`，`poison / artillery / fortress / gas` 回到各自 ogg。
+
+**F. 时间流逝控制器（B5）**：AP 档位从抽签页搬进对局，`src/instant/ui.ts` 的 `.flow-control` = `<` 减速 + 暂停/继续 + `>` 加速 + 「0.x 点/秒」；`InstantHandlers.onSpeed` 在 `src/main.ts` 调新导出的 `setInstantTier`（`src/instant/engine.ts`，同时写 tier 与 apRate）。抽签页不再有 `[data-tier]`，空格暂停保留。
+
+**验收**：`npx tsc --noEmit`、`pnpm test`（151 passed / 2 skipped）、`pnpm build`、`pnpm ui-check`（pageErrors 空）全过。ui-check 新增场景 G（真实慢按暂停 / 建造 / 落子，AP 只扣一次）与场景 H（迷雾炮兵：瞄准提示可见、`.fog-aim-zone` 9 个、命中后目标 hp=null），场景 C 改验时间流逝控制器（tier 1→2→0→1、rate 0.6→1.0→0.3）。`BOT_MATCH=1 BOT_MATCH_GAMES=10` 对旧即时 bot 10 局 10 胜（46.3–134.8 秒）。
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -629,3 +643,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R29 | 音乐播放器（三首 mp3、拖拽排序、随机下一首、进度 / 音量）；删抽签说明；即时制 AP 0.3/0.6/1.0、暂停建造立即扣点 / 显示 ghost、连续建造、队列音效去重与真实消息；回合制铁路改逐格立即铺设（每回合 3 格、不占行动、须补给），即时制铁路立即落成；重启确认；124 个单测、构建、本地 ui-check 通过 |
 | R29.2 | `D:\bocchi-local-test.bat` 一键本地部署（依赖检查 / build / preview / 浏览器）；`--dev` / `--port` / `--no-open`；构建与 Playwright 验证通过 |
 | R30 | 即时制机器人彻底重写：`src/instant/bot/` 分层实时 AI（世界快照 / 影响力场 / 合法动作 / 击杀时间竞速 / 前向模型 / 组合贪心搜索 / 战略层 / 对手建模 / 反射层），旧 bot 归档到 `scripts/legacy-instant-bot.ts`；对旧实现 30 局 30 胜 0 负；单帧思考 10 行 avg 5.98ms / p99 9.59ms；新增 bot 单测 23 项 + `BOT_MATCH` 胜率对照 |
+| R31 | 修复即时制真人点击失灵（每帧全量重绘跨按压 → 手势补偿层派发合成 click；ui-check 新增真实慢按场景）；回合制铺过铁路后禁止再建造其它棋子（AI 同步停发）；铁路铺设收紧为「有源」（己方补给内 + 己方步兵接壤或四邻己方铁路）；迷雾下炮兵瞄准/开炮补可见反馈（`.fog-aim-zone` + 消息不再被阴影吞掉）；建造音效恢复各自采样；AP 档位搬进对局内时间流逝控制器（< / 暂停 / >）；151 个单测、构建、ui-check 全过，对旧即时 bot 10 局 10 胜 |

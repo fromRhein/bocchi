@@ -52,6 +52,8 @@ export interface InstantHandlers {
   onOrientation: (value: Orientation | Direction8) => void;
   onGasTurn: (facing: Direction8) => void;
   onPause: () => void;
+  /** R31：时间流逝控制器，-1 减速 / +1 加速 */
+  onSpeed: (delta: -1 | 1) => void;
   onRestart: () => void;
 }
 
@@ -264,6 +266,68 @@ export function mountInstant(
     true,
   );
 
+  // R31：真人按压通常持续 80–150ms，而 render() 每帧都会把 boardEl / side 整棵重建；
+  // 按下与抬起落在两个已经移除的不同节点上时，浏览器不再派发 click，界面看起来毫无反应。
+  // 这里在稳定容器 wrapper 上加一层手势补偿：把一次按压翻译成一次正常的 click 派发，
+  // 并吞掉原生 click，保证一次手势只触发一次动作。
+  let tapStart: { pointerId: number; x: number; y: number; at: number } | null = null;
+  let swallowNativeClick = false;
+  let replayingClick = false;
+  wrapper.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      tapStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
+      swallowNativeClick = false;
+    },
+    true,
+  );
+  wrapper.addEventListener(
+    "pointerup",
+    (event) => {
+      const start = tapStart;
+      tapStart = null;
+      if (start === null || start.pointerId !== event.pointerId) return;
+      if (pinching || suppressClick) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return;
+      if (performance.now() - start.at > 700) return;
+      // 抬起时取「当帧」的节点：按下时的节点已经随上一帧 render() 被移除
+      const node = document.elementFromPoint(event.clientX, event.clientY);
+      if (node === null) return;
+      if (node.closest(".cell") === null && node.closest("button") === null) return;
+      swallowNativeClick = true;
+      replayingClick = true;
+      node.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        }),
+      );
+      replayingClick = false;
+    },
+    true,
+  );
+  wrapper.addEventListener(
+    "pointercancel",
+    () => {
+      tapStart = null;
+      swallowNativeClick = false;
+    },
+    true,
+  );
+  wrapper.addEventListener(
+    "click",
+    (event) => {
+      if (!swallowNativeClick || replayingClick) return;
+      swallowNativeClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+
   // 毒气消散动画：记住上一帧的毒气格，消失后在原格淡出 0.5 秒
   let previousGas = new Set<string>();
   // 迷雾消散：上一帧被盖住、这一帧露出来的格子淡出 0.5 秒
@@ -467,15 +531,27 @@ export function mountInstant(
     fill.style.width = (clamp(state.ap / 4, 0, 1) * 100).toFixed(0) + "%";
     track.append(fill);
     box.append(track);
+    // R31：行动点档位从抽签页移进对局，和暂停合成一个时间流逝控制器
+    const flow = el("div", "flow-control");
+    const slower = button("<", "action-button flow-button", () => handlers.onSpeed(-1), "slower");
+    slower.disabled = state.tier <= 0;
+    const faster = button(">", "action-button flow-button", () => handlers.onSpeed(1), "faster");
+    faster.disabled = state.tier >= 2;
+    flow.append(
+      slower,
+      button(state.paused ? "继续" : "暂停", "action-button primary", () => handlers.onPause(), "pause"),
+      faster,
+      el("span", "flow-speed", AP_RATE[state.tier].toFixed(1) + " 点/秒"),
+    );
+    box.append(flow);
     const row = el("div", "panel-row");
     row.append(
-      button(state.paused ? "继续" : "暂停", "action-button primary", () => handlers.onPause(), "pause"),
       button("重启", "action-button ghost", () => handlers.onRestart(), "restart"),
       button("查看规则", "action-button ghost", () => openRules(), "rules"),
       music.button(),
     );
     box.append(row);
-    box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续"));
+    box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续，< / > 调整速度"));
     box.append(el("div", "message", state.message));
     if (state.paused) {
       const pending = state.queue.filter((command) => command.player === state.humanSide);

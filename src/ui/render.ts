@@ -479,6 +479,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
           node.append(element("div", "fog-range"));
         }
       }
+      // R31：迷雾里瞄准时也要看得见火力区，否则玩家不知道能往哪开炮
+      if (!ghost && fire.player !== null && fire.cells.has(key)) {
+        node.classList.add("fog-aim");
+        node.append(element("div", "fog-aim-zone " + fire.player));
+      }
       node.addEventListener("click", () => handlers.onCellClick(coord));
       return node;
     }
@@ -798,28 +803,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         }
         thinkRow.append(seg);
         left.append(thinkRow);
-      } else {
-        // 即时制：行动点增长档位（不选思考时间）
-        const tierRow = element("div", "config-row");
-        tierRow.append(element("span", "config-label", "行动点速度"));
-        const tierSeg = element("div", "seg-row");
-        const tierNames = ["0.3 点/秒", "0.6 点/秒", "1.0 点/秒"];
-        for (const tier of [0, 1, 2] as const) {
-          const button = element(
-            "button",
-            "seg-button" + (match.instantTier === tier ? " active" : ""),
-            tierNames[tier],
-          );
-          button.dataset.tier = String(tier);
-          button.addEventListener("click", () => {
-            handlers.onInstantTierChange(tier);
-            for (const child of tierSeg.children) child.classList.toggle("active", child === button);
-          });
-          tierSeg.append(button);
-        }
-        tierRow.append(tierSeg);
-        left.append(tierRow);
       }
+      // 即时制：行动点档位改为对局内的时间流逝控制器（R31），抽签页不再选择速度
 
       // 棋盘大小：只选行数，列数按 1.6 倍自动算；拖动时不整页重绘，避免滑块丢焦点
       const boardRow = element("div", "config-row");
@@ -1097,7 +1082,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     side.append(renderTurnBox(state, ghost));
     // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示；
     // 阴影模式下连普通操作提示也隐藏，只保留棋盘上的建造错误浮层
-    if (!state.winner && !fogActive) side.append(element("div", "message", state.message));
+    // R31：迷雾只该藏对手的信息，玩家自己的操作反馈（瞄准提示、命中、取消）必须可见
+    const humanTurn = match.humanSide !== null && state.currentPlayer === match.humanSide;
+    if (!state.winner && (!fogActive || (!ghost && humanTurn))) {
+      side.append(element("div", "message", state.message));
+    }
 
     // 人机对决：输入锁（机器人操作时人类不能点）+ 抽签/结束遮罩 + 机器人红点
     wrapper.classList.toggle("bot-turn", match.locked);

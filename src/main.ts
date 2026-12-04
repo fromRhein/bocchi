@@ -81,7 +81,7 @@ let match: MatchView = {
   thinkMs: 1000,
   boardRows: 10,
   fog: false,
-  instantTier: 0,
+  instantTier: 1,
 };
 
 /** 机器人本局用过的机制：覆盖奖励与「所有功能都会用」的验证都用它 */
@@ -106,7 +106,9 @@ let prefetchTimer = 0;
 let planRequestSeq = 0;
 
 /** 进入对局后，按钮/棋盘点击与落子统一用音符盒，音高每次随机；其余动作保留自己的音效 */
-const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["click", "place", "fortress", "artillery", "poison"]);
+// R31：落子与按钮仍用音符盒；毒气/炮兵/要塞恢复各自音效，避免「步兵听起来像毒气」
+import { setInstantTier } from "./instant/engine";
+const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["click", "place"]);
 
 /** 把队列里的音效事件播放掉 */
 function flushSounds(): void {
@@ -844,6 +846,16 @@ const instantHandlers: InstantHandlers = {
     audio.playPauseNote();
     // 取消暂停：引擎会按入队顺序执行，音效在这里一起发出
     if (!current.paused) flushInstantSounds();
+    redraw();
+  },
+  // R31：时间流逝控制器——减速 / 加速切换行动点档位
+  onSpeed(delta) {
+    const current = instant;
+    if (current === null) return;
+    const next = Math.min(2, Math.max(0, current.tier + delta)) as 0 | 1 | 2;
+    if (next === current.tier) return;
+    setInstantTier(current, next);
+    audio.playNote();
     redraw();
   },
   async onRestart() {
