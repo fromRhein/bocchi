@@ -35,6 +35,7 @@ import {
   moveAlongRail,
   pieceAt,
   placeAt,
+  placeableCells,
   unitLimitReached,
   setPaused,
   tick,
@@ -401,7 +402,7 @@ function executeBotClick(click: BotClick): void {
       selectPiece(state, click.choice);
       break;
     case "cell":
-      handleCellClick(state, click.coord);
+      handleCellClick(state, click.coord, true);
       break;
     case "action":
       chooseAction(state, click.option);
@@ -716,6 +717,7 @@ function finishInstantAction(result: ActionResult | null): void {
       if (unitLimitReached(current, current.humanSide, current.placeChoice, true)) {
         current.mode = "idle";
         current.placeChoice = null;
+        current.pendingPlace = null;
         current.messageOwner = current.humanSide;
         current.message = "这种棋子的数量已达上限，已退出建造";
       }
@@ -734,6 +736,7 @@ function finishInstantAction(result: ActionResult | null): void {
     ) {
       current.mode = "idle";
       current.placeChoice = null;
+      current.pendingPlace = null;
     }
   }
   redraw();
@@ -743,6 +746,16 @@ const instantHandlers: InstantHandlers = {
   onPalette(choice) {
     const current = instant;
     if (current === null || current.winner !== null) return;
+    if (current.mode === "place" && current.placeChoice === choice) {
+      current.mode = "idle";
+      current.placeChoice = null;
+      current.pendingPlace = null;
+      current.message = "";
+      current.messageOwner = null;
+      audio.playNote();
+      redraw();
+      return;
+    }
     current.messageOwner = current.humanSide;
     if (unitLimitReached(current, current.humanSide, choice, true)) {
       current.message = "这种棋子的数量已达上限";
@@ -760,6 +773,7 @@ const instantHandlers: InstantHandlers = {
     current.selected = null;
     current.mode = "place";
     current.placeChoice = choice;
+    current.pendingPlace = null;
     audio.playNote();
     redraw();
   },
@@ -767,15 +781,41 @@ const instantHandlers: InstantHandlers = {
     const current = instant;
     if (current === null || current.winner !== null) return;
     let result: ActionResult | null = null;
+    const sameSelected =
+      current.selected !== null && current.selected.row === coord.row && current.selected.col === coord.col;
+    if (sameSelected && current.mode !== "idle" && current.pendingPlace === null) {
+      current.mode = "idle";
+      current.placeChoice = null;
+      audio.playNote();
+      redraw();
+      return;
+    }
     if (current.mode === "place" && current.placeChoice !== null) {
-      result = placeAt(
-        current,
-        current.humanSide,
-        current.placeChoice,
-        coord,
-        current.orientation,
-        current.facing,
-      );
+      const choice = current.placeChoice;
+      if (choice === "artillery" || choice === "poison") {
+        if (current.pendingPlace !== null && current.pendingPlace.row === coord.row && current.pendingPlace.col === coord.col) {
+          current.pendingPlace = null;
+          audio.playNote();
+          redraw();
+          return;
+        }
+        const legal = placeableCells(current, current.humanSide, choice).some(
+          (cell) => cell.row === coord.row && cell.col === coord.col,
+        );
+        if (current.ap + 1e-9 < BUILD_COST[choice] || !legal) {
+          current.messageOwner = current.humanSide;
+          current.message = current.ap + 1e-9 < BUILD_COST[choice] ? "行动点不够" : "这里不能放置";
+          audio.play("invalid");
+          redraw();
+          return;
+        }
+        current.selected = null;
+        current.pendingPlace = coord;
+        audio.playNote();
+        redraw();
+        return;
+      }
+      result = placeAt(current, current.humanSide, choice, coord, current.orientation, current.facing);
     } else if (current.mode === "fire" && current.selected !== null) {
       result = fire(current, current.humanSide, current.selected, coord);
     } else if (current.mode === "move" && current.selected !== null) {
@@ -813,6 +853,7 @@ const instantHandlers: InstantHandlers = {
       current.selected = null;
       current.mode = "idle";
       current.placeChoice = null;
+      current.pendingPlace = null;
       audio.playNote();
       redraw();
       return;
@@ -842,6 +883,21 @@ const instantHandlers: InstantHandlers = {
   onOrientation(value) {
     const current = instant;
     if (current === null) return;
+    if (current.mode === "place" && current.pendingPlace !== null && current.placeChoice !== null) {
+      const coord = current.pendingPlace;
+      const choice = current.placeChoice;
+      if (choice === "artillery" && (value === "horizontal" || value === "vertical")) {
+        current.orientation = value;
+      } else if (choice === "poison" && value !== "horizontal" && value !== "vertical") {
+        current.facing = value;
+      } else {
+        return;
+      }
+      current.pendingPlace = null;
+      const result = placeAt(current, current.humanSide, choice, coord, current.orientation, current.facing);
+      finishInstantAction(result);
+      return;
+    }
     if (value === "horizontal" || value === "vertical") current.orientation = value;
     else current.facing = value;
     audio.playNote();

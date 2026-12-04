@@ -166,6 +166,8 @@ export interface InstantState {
   /** 当前操作模式 */
   mode: "idle" | "place" | "fire" | "move" | "demolish";
   placeChoice: BuildChoice | null;
+  /** 放置炮兵/毒气时已选定、等待方向确认的锚点 */
+  pendingPlace: Coord | null;
   orientation: Orientation;
   facing: Direction8;
   /** 毒气停住后下一次自动消散的时间（按阵营） */
@@ -227,6 +229,7 @@ export function createInstantState(rows: number, humanSide: Player, tier: Instan
     selected: null,
     mode: "idle",
     placeChoice: null,
+    pendingPlace: null,
     orientation: "horizontal",
     facing: "up",
     nextDecay: { red: GAS_INTERVAL, blue: GAS_INTERVAL },
@@ -799,6 +802,7 @@ function afterBoardChange(state: InstantState): void {
     state.selected = null;
     state.mode = "idle";
     state.placeChoice = null;
+    state.pendingPlace = null;
   }
 }
 

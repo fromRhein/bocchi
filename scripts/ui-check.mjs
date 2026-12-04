@@ -119,6 +119,12 @@ try {
   log("GitHub 标志", await page.locator(".repo-link .github-logo").count());
   log("版本号", await page.locator(".version-label").textContent());
   await page.screenshot({ path: ".tmp/match-columns.png" });
+  log("开始弹窗比例", await page.evaluate(() => {
+    const card = document.querySelector(".match-card.draw");
+    if (!card) return null;
+    const rect = card.getBoundingClientRect();
+    return { width: Math.round(rect.width), height: Math.round(rect.height), ratio: Number((rect.width / rect.height).toFixed(3)) };
+  }));
 
   const boardSlider = page.locator(".config-slider");
   log("棋盘滑块范围", await boardSlider.evaluate((el) => ({ min: el.min, max: el.max, value: el.value })));
@@ -251,6 +257,28 @@ try {
   log("人类先手格数", await page.locator(".cell").count());
   log("战争迷雾格数", await page.locator(".cell.fog").count());
   log("候选栏数量", await page.locator(".palette-item").count());
+
+  // R33：回合制再次点击同一棋子关闭菜单，菜单不再有取消按钮
+  const baseInf = await page.evaluate(() => {
+    const s = window.__bocchi.getState();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "infantry" && piece.owner === "red") return { row: row + 1, col: col + 1 };
+      }
+    }
+    return null;
+  });
+  if (baseInf !== null) {
+    const baseCell = page.locator('.cell[data-row="' + baseInf.row + '"][data-col="' + baseInf.col + '"]');
+    await baseCell.click();
+    const openMenu = await page.evaluate(() => window.__bocchi.getState().menu !== null);
+    const menuCancel = await page.locator('.menu [data-action="cancel"]').count();
+    await baseCell.click();
+    await page.waitForTimeout(100);
+    const closedMenu = await page.evaluate(() => window.__bocchi.getState().menu === null && window.__bocchi.getState().selectedPiece === null);
+    log("回合制同格再点关闭菜单", { openMenu, menuCancel, closedMenu });
+  }
 
   // 朝向浮层：炮兵放下前先选横 / 竖
   await page.locator('[data-choice="artillery"]').click();
@@ -688,6 +716,68 @@ try {
   const expandReady = await readExpand();
   log("即时制要塞展开按钮", { before: expandBefore, ready: expandReady });
   log("即时制底部小字已删除", await page.locator(".instant-help").count());
+
+  // R33：即时制建造朝向浮层与攻击范围
+  await page.evaluate(() => { window.__bocchi.getInstant().ap = 20; });
+  await page.locator('.palette-item[data-choice="artillery"]').click();
+  await page.locator(".cell.hint").first().click();
+  log("即时制炮兵朝向浮层", {
+    layers: await page.locator(".orient-layer").count(),
+    arrows: await page.locator(".orient-arrow").count(),
+    tip: await page.locator(".orient-tip").textContent(),
+  });
+  await page.locator('.orient-arrow[data-orientation="horizontal"]').first().click();
+  await page.waitForTimeout(1300);
+  await page.locator('.palette-item[data-choice="artillery"]').click();
+  const artCoord = await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "artillery" && piece.owner === s.humanSide) return { row: row + 1, col: col + 1 };
+      }
+    }
+    return null;
+  });
+  if (artCoord !== null) {
+    const artCell = page.locator('.cell[data-row="' + artCoord.row + '"][data-col="' + artCoord.col + '"]');
+    await artCell.click();
+    await page.waitForTimeout(150);
+    const artButtons = await page.locator(".instant-selection .action-button").allTextContents();
+    log("即时制炮兵攻击范围", {
+      cells: await page.locator(".cell.fire-red").count(),
+      cancelButton: artButtons.filter((text) => text.includes("取消")).length,
+    });
+    await artCell.click();
+    await page.waitForTimeout(150);
+    log("即时制再次点击取消选择（炮兵）", await page.evaluate(() => window.__bocchi.getInstant().selected));
+  }
+
+  await page.evaluate(() => { window.__bocchi.getInstant().ap = 20; });
+  await page.locator('.palette-item[data-choice="poison"]').click();
+  await page.locator(".cell.hint").first().click();
+  const poisonArrows = await page.locator(".orient-arrow").count();
+  const poisonTip = await page.locator(".orient-tip").textContent();
+  await page.locator(".orient-arrow").first().click();
+  await page.waitForTimeout(1300);
+  await page.locator('.palette-item[data-choice="poison"]').click();
+  const poisonCoord = await page.evaluate(() => {
+    const s = window.__bocchi.getInstant();
+    for (let row = 0; row < s.board.length; row += 1) {
+      for (let col = 0; col < s.board[row].length; col += 1) {
+        const piece = s.board[row][col].piece;
+        if (piece && piece.type === "poison" && piece.owner === s.humanSide) return { row: row + 1, col: col + 1 };
+      }
+    }
+    return null;
+  });
+  let poisonCells = 0;
+  if (poisonCoord !== null) {
+    await page.locator('.cell[data-row="' + poisonCoord.row + '"][data-col="' + poisonCoord.col + '"]').click();
+    await page.waitForTimeout(150);
+    poisonCells = await page.locator(".cell.zone-gas").count();
+  }
+  log("即时制毒气朝向与范围", { poisonArrows, poisonTip, poisonCells });
 } catch (error) {
   log("failed", String(error));
   try {

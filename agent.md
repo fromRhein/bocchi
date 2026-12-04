@@ -24,6 +24,7 @@
 （暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
 
 ## 三、项目综合算法实现说明
+## 三、项目综合算法实现说明
 
 ### 3.1 技术栈
 
@@ -47,7 +48,7 @@ D:/bocchi
 ├─ .github/workflows/
 │  └─ deploy.yml       推送 main 自动构建 + 发布 GitHub Pages（失败自动开 issue 取证）
 ├─ scripts/
-│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 即时制 / 音效与缩放 / 铁路逐格；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染、WebAudio 采样、即时制提示归属 / 退出 / 点击取消）
+│  ├─ ui-check.mjs     playwright-core 驱动 Edge 跑全流程（机器人先手 / 人类先手 / 结束再来 / 即时制 / 音效与缩放 / 铁路逐格；含虚线位移、规则弹窗、黄点、工兵断言、README 渲染、WebAudio 采样、即时制提示归属 / 退出 / 点击取消、开始卡 3:4、回合制同格取消、即时制火力 / 毒气范围与朝向浮层）
 │  ├─ visual-r10.mjs   R10 视觉取证（火力斜线/毒气阴影/保护底色/大本营外框/黄点）并截图
 │  ├─ audio-probe.mjs  音频取证（destination 前插 AnalyserNode 取 RMS、大小文件对照、虚线位移）
 │  ├─ serve-dist.mjs   把 dist/ 当静态站跑（免 Host 校验、支持 Range，配 cloudflared 隧道用）
@@ -124,7 +125,7 @@ D:/bocchi
 - `pnpm build`：`tsc --noEmit` 类型检查 + 打包到 `dist/`
 - `pnpm test`：全部单测（回合制规则、AI 搜索、行为回归、即时制引擎）
 - `pnpm ui-check`：用真实浏览器跑六场景全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
-- 对局前卡片可选玩法（回合制 / 即时制）；回合制思考时间 1/3/5 秒，即时制行动点档位 0.3/0.6/1.0 每秒；棋盘行数 5~20、战争迷雾两种玩法都可选。设置存在 `match`，不走 URL 参数；`?botms` 只控制回合制机器人点击延迟（默认 500ms）。
+- 对局前卡片可选玩法（回合制 / 即时制）；回合制思考时间 1/3/5 秒，即时制对局内用 < / 暂停 / > 调整速度（0.3/0.6/1.0 点/秒）；棋盘行数 5~20、战争迷雾两种玩法都可选。设置存在 `match`，不走 URL 参数；`?botms` 只控制回合制机器人点击延迟（默认 500ms）。
 - `pnpm preview`：预览构建产物
 - `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
 - `pnpm music`：重做旧版配乐动态压缩 `public/audio/music/theme.ogg`（R29 起播放器改播三首 mp3，不再引用 theme.ogg；需根目录有源曲 `*.m4a`）
@@ -286,16 +287,16 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
   - 脱离补给 `.piece.cutoff`（R10）：**双方都判**（`!supply[piece.owner].has(key)`），并用颜色区分阵营——红方灰红 `#b98d88`、蓝方灰蓝 `#8e9cc0`、中立灰 `#7d7a74`，不再用 `grayscale` 滤镜。
   - 大本营步兵 `.piece.base::before`：`isInfantryLike` 且坐标 ∈ `baseInfantryCells(owner)` 时加一圈 `2px solid currentColor` 圆角外框，颜色跟随自身阵营。
   - 可行动黄点 `.ready-dot`（R10，R11 收紧毒气条件，R12 放开炮兵，R20 补状态）：`readyActionCells` 只按 `state.winner` 早返回，不再整体看 `turnUsed`；炮兵按「未开过炮（`firedArtillery`）+ 未移动过（`movedArtillery`）+ 非刚部署（`deployedArtillery`）+ 未转向（`turnedArtillery`）+ 未因重连补给锁定（`resupplyLockedArtillery`）+ 火力区有目标」独立判定，其余单位仍要求 `!turnUsed`（毒气还要求 `gasTurnReady`），在格子右上角画 8px 黄点；行动后或换手后条件失效，点自动消失。
-- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵 / 毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则 / ♪ 音乐 / 重启」，左侧只有红 / 蓝圆点（`.turn-dot.red|blue`）。
+- 侧栏：`.palette` 候选栏、`.counts` 红蓝双方炮兵 / 毒气剩余、`.panel` 行动菜单 / 朝向浮层 / 拆除确认 / 回合按钮、`.message` 提示、`.winner` 胜负。回合按钮行依次是「下一回合 / 悔棋（人机模式不弹确认）/ 导出进度 / 查看规则 / ♪ 音乐 / 退出」，左侧只有红 / 蓝圆点（`.turn-dot.red|blue`）。即时制选中单位后不再有「取消选择」按钮，再点同一格取消（R33）。
 - 「查看规则」弹窗（R10）：按钮在回合按钮行（导出进度右侧），内容直接 `import rulesText from "../../rules.md?raw"`（单一数据源，规则书改一次弹窗同步），由 `src/ui/markdown.ts` 的极简解析器转 DOM（标题 / 有序无序列表 / 引用 / 粗体 / 粗斜体 / 斜体 / 链接 / 行内代码，全部走 `textContent` 免疫注入）。`.rules-overlay` 固定全屏遮罩 + `.rules-card`（`max-height: 82dvh` 内部滚动），点 ×、点遮罩或按 Esc 关闭。
 - 获胜时不再渲染 `.message` 小字，只留 `.winner`（R10）。
-- 人机对局层（R14，R20 加设置，R28 加即时制）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（回合制：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；即时制：「即时制 · 你：红方」/「机器人：蓝方」）与 `.match-overlay`。`draw` 阶段卡片为两栏（R25）：左栏是模式按钮（回合制 / 即时制）、标题 / 说明、思考时间三档（仅回合制）或行动点档位（仅即时制）、棋盘大小滑块、战争迷雾开关、回合制载入进度、开始对局；右栏 `.match-readme` 用 `?raw` 读取 `README.md` 渲染（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段显示「你赢了！/ 机器人获胜」「再来一局」；遮罩每次重绘先移除再按当前阶段重建，避免叠层。
+- 人机对局层（R14，R20 加设置，R28 加即时制）：`mountGame` 的 `render(state, match)` 额外画两层——`.match-info`（回合制：「你：红方（先手）」/「机器人：蓝方（后手）」/「机器人正在操作…」；即时制：「即时制 · 你：红方」/「机器人：蓝方」）与 `.match-overlay`。`draw` 阶段卡片为宽:高 3:4 的竖版（R33）：上方设置区依次是模式按钮（回合制 / 即时制）、思考时间三档（仅回合制）、棋盘大小滑块、战争迷雾开关、回合制载入进度、开始对局；下方 `.match-readme` 用 `?raw` 读取 `README.md` 渲染（R26 起 README 直接写完整网页 URL，渲染层只保留相对链接兜底）；卡片底部 `.match-footer` 左侧是「查看项目仓库→」+ GitHub logo（新标签打开仓库），右侧是版本号「V0.1 测试版」。`over` 阶段显示「你赢了！/ 机器人获胜」「再来一局」；遮罩每次重绘先移除再按当前阶段重建，避免叠层。
 - 机器人回合给 `.app` 加 `.bot-turn`：`.board` / `.side` 设 `pointer-events: none`，候选栏与行动按钮加 `grayscale(1); opacity: .55`（灰化但保留机器人操作过程可见）。红点 `.bot-cursor` 用 `getBoundingClientRect` 相对 `.app` 定位到目标元素中心（格子用 `.cell[data-row][data-col]`，按钮用 `data-choice` / `data-action` / `data-orientation`），同时给目标元素加 `.bot-hover` 红框；位置来自 `match.cursor`，每次点击前更新，所以人类看到的顺序就是机器人真实点击顺序。迷雾人机模式下再加 `.fog-bot-turn`（R25）：不画红点、朝向浮层、行动菜单和临时高亮，候选栏不渲染 `.disabled`，并用 CSS 抵消 `.bot-turn` 的灰度，做到机器人操作全不可见。
-- 对局前设置（R20，R25 改思考档，R28 加即时制）：模式按钮 `data-mode="turn|instant"`；回合制思考时间三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），即时制行动点三段（`data-tier` 0/1/2，文案 0.3/0.6/1.0 每秒）；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，两种玩法都显示）；「载入进度」按钮只在回合制显示并触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog / instantTier`。
-- 模式切换（R16，R28 改版）：卡片顶部两个按钮 `data-mode="turn|instant"`，选中态加 `.active`；即时制隐藏思考时间、「时间越长…」提示与载入进度，改显示行动点档位；两种模式都可选战争迷雾。切换只改 `match.mode` 并重绘抽签卡片，不开始对局。
+- 对局前设置（R20，R25 改思考档，R28 加即时制）：模式按钮 `data-mode="turn|instant"`；回合制思考时间三段 `.seg-button`（`data-think` 1000/3000/5000，选中 `.active`），即时制不再显示行动点档位（R31 起移到对局内 < / 暂停 / >）；棋盘大小用 `.config-slider`（`data-board-rows`，min 5 / max 20 / step 1），`input` 时调 `handlers.onBoardRowsChange` 并更新「N 行 × M 列」标签，不整页重绘以免拖动掉焦点；战争迷雾用 checkbox（`data-fog`，两种玩法都显示）；「载入进度」按钮只在回合制显示并触发隐藏的 `.hidden-file`（accept json），选择后调 `handlers.onImport(file)` 并清空 value。`startMatch` / `backToDraw` / `importProgress` 都会保留或恢复 `mode / thinkMs / boardRows / fog / instantTier`。
+- 模式切换（R16，R28 改版）：卡片顶部两个按钮 `data-mode="turn|instant"`，选中态加 `.active`；即时制隐藏思考时间、「时间越长…」提示与载入进度；两种模式都可选战争迷雾。切换只改 `match.mode` 并重绘抽签卡片，不开始对局。
 - 渲染层只读 `GameState`，所有状态变更走 `game.ts` 导出函数，改完 `render(state)` 整盘重建（最大 20×32=640 格也无性能问题）。
 - 战争迷雾（R20 起，R21 收紧，R28 扩到即时制）：回合制渲染里 `fogActive = match.fog`，`fogViewer = match.humanSide ?? state.currentPlayer`。`renderCell` 对 `!supply[fogViewer].has(key)` 且没有该玩家棋子的格加 `.fog` + `.fog-cover`，不画铁路 / 毒气 / 棋子并吞点击；己方断补给单位仍露所在格。`createSupplyLinks(state, viewer)` 只画 viewer 一方，敌方补给线隐藏。选铁路时，可建格叠 `.fog-range`（虚线），z-index 6 高于 `.fog-cover`；点到不可建格时棋盘顶部 `.fog-notice` 显示 `state.buildNotice`。阴影下不画 `.bot-cursor`、不追加 `.message`、不显示「机器人正在操作…」，音效仍由 `flushSounds` 播放。机器人回合时 `ghost = fogActive && match.locked`（R25），上述临时反馈、朝向浮层、行动菜单、拆除面板、候选栏 active/disabled 与回合按钮的铁路文案都不渲染。即时制在 `src/instant/ui.ts` 用自己的 `state.fog` 与玩家补给判定迷雾，机器人始终有完整信息。
-- 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。迷雾人机机器人回合（ghost）不创建这层浮层。
+- 朝向浮层（R20）：`renderOrientationOverlay` 把 `.orient-layer` 绝对定位在棋盘内，锚点取 `state.placingAt` 或 `state.turning.coord`；炮兵 4 个箭头（左右=横向、上下=纵向），毒气 8 方向箭头 + 中心取消；按钮按百分比定位，贴边时翻到反侧。迷雾人机机器人回合（ghost）不创建这层浮层。即时制放置炮兵 / 毒气复用同一浮层（R33）：锚点由 `InstantState.pendingPlace` 提供，点棋盘合法格只定锚点，点箭头才真正 `placeAt`。
 
 
 ### 3.7 后续轮次的实现约定
@@ -623,6 +624,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 **踩坑**：ui-check 场景 C 偶发「按压目标不可见」，复现时 4 个 hint 均可见，重跑即过，判定为 DOM 每 100ms 重建的竞态；`src/ui/render.ts` 的「退出」在 HEAD 里已是最终值，本轮实际无 diff；`messageOwner` 必须在每个动作入口先写，否则 `fail()` 的提示会沿用上一条归属；机器人铁路门槛要同时卡 AP、剩余段长度与附近有己方单位，只卡其中一项仍会空铺。
 
+### 3.27 R33：开始弹窗 3:4、同格取消、即时制攻击范围与朝向浮层
+
+- **开始弹窗 3:4**：`.match-card.draw` 改为竖版 `width: min(calc((100dvh - 56px) * 0.75), calc(100vw - 40px), 600px); aspect-ratio: 3 / 4; max-height: calc(100dvh - 40px)`；`.match-columns` 由左右两列改单列 `grid-template-rows: auto minmax(0, 1fr)`，DOM 不变。`.match-left` 去掉 `space-evenly`，设置项紧凑置顶；`.match-readme` 改上边框，`.match-readme-body` 取消 42vh 上限并内部滚动；删除 `@media (max-width:1000px)` 双列覆盖，760px 以下改 `aspect-ratio:auto` 并整卡滚动。1440×900 实测卡片 600×800（比例 0.750），README 在设置区下方滚动，未新增文案。
+- **同格取消**：`src/ui/render.ts` 的 `renderMenu` 删除「取消」按钮；`src/game/game.ts` 的 `handleCellClick(state, coord, fromBot = false)` 在打开菜单前判断 `state.menu` 与点击坐标相同 → `clearSelection` + 清 message + 返回；`fromBot` 为真时跳过，避免 `applyBotMove` 重放炮兵移动后的免费转向时先清掉菜单（R33 曾因此让 `bot.test.ts` 的「移动后免费转向」失败）。即时制 `src/instant/ui.ts` 的 `renderSelection` 删除三处「取消 / 取消选择」按钮；`src/main.ts` 的 `onCellClick` 在开炮 / 移动 / 拆除模式点当前棋子退回 idle；`onPalette` 点击当前建造按钮退出建造。
+- **即时制攻击范围**：`gasPathCells` 从 `src/ui/render.ts` 抽到 `src/game/effects.ts` 导出；`src/instant/ui.ts` 的 `render()` 只在选中己方、已补给、未瘫痪的单位时算 `zones`：炮兵 `artilleryZoneCells` → `.fire-red|.fire-blue`，毒气 `gasPathCells` → `.zone-gas`；`renderCell` 接收 zones，迷雾格因提前 return 不泄露。
+- **即时制朝向浮层**：`InstantState` 增 `pendingPlace: Coord | null`（初始 null，胜负清空）；`src/main.ts` 的 place 分支对炮兵 / 毒气只校验 `placeableCells` 与 AP 后设锚点，不立即 `placeAt`；`src/instant/ui.ts` 新增 `renderPlaceOrientation`，复用 `.orient-layer / .orient-tip / .orient-arrow / .orient-cancel`，炮兵 4 箭头、毒气 8 箭头，箭头点击才写 `orientation / facing` 并 `placeAt`；侧栏不再有方向按钮，成功建造仍保持连续建造。
+- **验证**：`pnpm test` 13 文件 11 passed / 2 skipped，154 passed / 2 skipped（含 fromBot 回归；另一次全量因另一会话 3D 渲染占用 CPU 出现 search 超时抖动，单独重跑与低负载复跑均通过）；`pnpm build` 40 modules（index-qr6YK-99.js 178.48kB、index-BX3ew4cr.css 19.83kB、botWorker-CYu6Ei6b.js 37.20kB）；`pnpm ui-check` exit 0、pageErrors=[]，新增断言：开始卡 600×800 比例 0.75、回合制菜单取消按钮 0 且同格再点关闭、即时制炮兵 4 箭头 / 火力区 12 格 / 无取消按钮、毒气 8 箭头 / 范围 1 格。
+- **涉及文件**：`src/style.css`、`src/ui/render.ts`、`src/game/game.ts`、`src/game/effects.ts`、`src/instant/engine.ts`、`src/instant/ui.ts`、`src/main.ts`、`src/ai/moves.ts`、`scripts/ui-check.mjs`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -663,3 +673,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R30 | 即时制机器人彻底重写：`src/instant/bot/` 分层实时 AI（世界快照 / 影响力场 / 合法动作 / 击杀时间竞速 / 前向模型 / 组合贪心搜索 / 战略层 / 对手建模 / 反射层），旧 bot 归档到 `scripts/legacy-instant-bot.ts`；对旧实现 30 局 30 胜 0 负；单帧思考 10 行 avg 5.98ms / p99 9.59ms；新增 bot 单测 23 项 + `BOT_MATCH` 胜率对照 |
 | R31 | 修复即时制真人点击失灵（每帧全量重绘跨按压 → 手势补偿层派发合成 click；ui-check 新增真实慢按场景）；回合制铺过铁路后禁止再建造其它棋子（AI 同步停发）；铁路铺设收紧为「有源」（己方补给内 + 己方步兵接壤或四邻己方铁路）；迷雾下炮兵瞄准/开炮补可见反馈（`.fog-aim-zone` + 消息不再被阴影吞掉）；建造音效恢复各自采样；AP 档位搬进对局内时间流逝控制器（< / 暂停 / >）；151 个单测、构建、ui-check 全过，对旧即时 bot 10 局 10 胜 |
 | R32 | 抽签页左栏紧凑排版、设置项均匀分布、README 高度收紧；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |
+| R33 | 开始弹窗改 3:4 竖版并重排 README；移除行动菜单 / 即时制选中面板的取消按钮，同格再点取消（机器人重放走 fromBot 跳过）；即时制选中炮兵 / 毒气显示火力与毒气范围；即时制放置改用棋盘浮层选朝向（4 / 8 箭头）；154 单测 / 构建 / ui-check 全过 |

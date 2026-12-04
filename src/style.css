@@ -990,11 +990,12 @@ body {
   font-size: 16px;
 }
 
-/* R25：对局前弹窗分为左侧设置、右侧 README，底部放仓库链接与版本号 */
+/* R33：抽签卡改为 3:4 竖版，设置在上、README 在下 */
 .match-card.draw {
   align-items: stretch;
-  width: min(920px, calc(100vw - 40px));
-  max-height: min(86vh, 780px);
+  width: min(calc((100dvh - 56px) * 0.75), calc(100vw - 40px), 600px);
+  aspect-ratio: 3 / 4;
+  max-height: calc(100dvh - 40px);
   padding: 22px 24px 14px;
   gap: 10px;
   overflow: hidden;
@@ -1002,8 +1003,9 @@ body {
 
 .match-columns {
   display: grid;
-  grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
   flex: 1;
   min-height: 0;
 }
@@ -1012,11 +1014,11 @@ body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
-  justify-content: space-evenly;
+  gap: 12px;
+  justify-content: flex-start;
   min-width: 0;
-  overflow: auto;
-  padding-right: 6px;
+  overflow: visible;
+  padding-right: 0;
   padding-bottom: 2px;
 }
 
@@ -1036,8 +1038,9 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding-left: 20px;
-  border-left: 1px solid #e2dac7;
+  padding-top: 12px;
+  padding-left: 0;
+  border-top: 1px solid #e2dac7;
 }
 
 .match-readme-title {
@@ -1052,7 +1055,7 @@ body {
 .match-readme-body {
   flex: 1;
   min-height: 0;
-  max-height: min(42vh, 420px);
+  max-height: none;
   overflow: auto;
   padding: 0 6px 6px 0;
   font-size: 12.5px;
@@ -1117,12 +1120,14 @@ body {
 @media (max-width: 760px) {
   .match-card.draw {
     width: min(94vw, 560px);
-    max-height: 90vh;
+    aspect-ratio: auto;
+    max-height: 90dvh;
     overflow: auto;
   }
 
   .match-columns {
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
     flex: none;
   }
 
@@ -1717,19 +1722,8 @@ body {
   white-space: nowrap;
 }
 
-/* R31：标题页排版微调——README 留出滚动余量、窄屏收窄列宽 */
-.match-readme {
-  padding-left: 22px;
-}
-
+/* R33：竖版抽签卡的 README 内边距 */
 .match-readme-body {
   padding: 0 10px 14px 0;
-}
-
-@media (max-width: 1000px) {
-  .match-columns {
-    grid-template-columns: minmax(250px, 290px) minmax(0, 1fr);
-    gap: 16px;
-  }
 }
 

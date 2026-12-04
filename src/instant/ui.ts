@@ -1,12 +1,13 @@
 import {
   baseInfantryCells,
   coordKey,
+  DIRECTION_DELTA,
   getCell,
   inBounds,
   isInfantryLike,
   makePiece,
 } from "../game/board";
-import { isParalyzedByGas } from "../game/effects";
+import { artilleryZoneCells, gasPathCells, isParalyzedByGas } from "../game/effects";
 import { audio } from "../audio/engine";
 import { music } from "../audio/music";
 import { computeSupplyCells } from "../game/supply";
@@ -81,6 +82,12 @@ const DIRECTION_LABEL: Record<Direction8, string> = {
   left: "←",
   upLeft: "↖",
 };
+
+interface ZoneView {
+  fire: Set<string>;
+  gas: Set<string>;
+  firePlayer: Player | null;
+}
 
 const RAIL_SIDES: { name: "up" | "down" | "left" | "right"; dr: number; dc: number }[] = [
   { name: "up", dr: -1, dc: 0 },
@@ -391,6 +398,7 @@ export function mountInstant(
     coord: Coord,
     supply: Set<string>,
     targets: Set<string>,
+    zones: ZoneView,
     now: number,
   ): HTMLElement {
     const cell = getCell(state.board, coord.row, coord.col);
@@ -417,6 +425,8 @@ export function mountInstant(
     }
 
     if (cell.gas) node.classList.add("gas-filled");
+    if (zones.gas.has(key)) node.classList.add("zone-gas");
+    if (zones.firePlayer !== null && zones.fire.has(key)) node.classList.add("fire-" + zones.firePlayer);
     // 毒气刚消失的格子：按剩余时间做透明度，避免每帧重建时动画重新开始
     const fadeEnd = fadeUntil.get(key);
     if (!cell.gas && fadeEnd !== undefined && fadeEnd > now) {
@@ -444,7 +454,12 @@ export function mountInstant(
     }
 
     if (targets.has(key)) node.classList.add(state.mode === "place" ? "hint" : "target");
-    if (state.selected !== null && sameCoord(state.selected, coord)) node.classList.add("picked");
+    if (
+      (state.selected !== null && sameCoord(state.selected, coord)) ||
+      (state.pendingPlace !== null && sameCoord(state.pendingPlace, coord))
+    ) {
+      node.classList.add("picked");
+    }
 
     // 正在进行的建造 / 升级 / 展开 / 拆除：画进度条，单位完成前不出现
     const job = state.jobs.find((item) => coordKey(item.coord) === key);
@@ -606,24 +621,50 @@ export function mountInstant(
     return box;
   }
 
-  function renderOrientButtons(state: InstantState): HTMLElement {
-    const row = el("div", "orient-row");
-    if (state.mode === "place" && state.placeChoice === "artillery") {
-      for (const value of ["horizontal", "vertical"] as Orientation[]) {
-        const node = button(value === "horizontal" ? "横向 →" : "纵向 ↓", "action-button direction", () => handlers.onOrientation(value));
-        node.dataset.orientation = value;
-        if (state.orientation === value) node.classList.add("active");
-        row.append(node);
+  function renderPlaceOrientation(state: InstantState): HTMLElement | null {
+    const anchor = state.pendingPlace;
+    const kind = state.placeChoice;
+    if (anchor === null || (kind !== "artillery" && kind !== "poison")) return null;
+    const rows = state.rows;
+    const cols = state.board[0]?.length ?? 8;
+    const layer = el("div", "orient-layer");
+    layer.append(el("div", "orient-tip", "选择朝向"));
+
+    const put = (dr: number, dc: number, label: string, value: Orientation | Direction8, title: string): void => {
+      let row = anchor.row + dr;
+      let col = anchor.col + dc;
+      if (!inBounds(row, col)) {
+        row = anchor.row - dr;
+        col = anchor.col - dc;
       }
-    } else if (state.mode === "place" && state.placeChoice === "poison") {
-      for (const dir of Object.keys(DIRECTION_LABEL) as Direction8[]) {
-        const node = button(DIRECTION_LABEL[dir], "action-button direction", () => handlers.onOrientation(dir));
-        node.dataset.orientation = dir;
-        if (state.facing === dir) node.classList.add("active");
-        row.append(node);
+      const node = el("button", "orient-arrow", label);
+      node.dataset.orientation = value;
+      node.title = title;
+      node.style.left = ((col - 0.5) / cols) * 100 + "%";
+      node.style.top = ((row - 0.5) / rows) * 100 + "%";
+      node.addEventListener("click", () => handlers.onOrientation(value));
+      layer.append(node);
+    };
+
+    if (kind === "artillery") {
+      put(0, -1, "↔", "horizontal", "横向：左右开火");
+      put(0, 1, "↔", "horizontal", "横向：左右开火");
+      put(-1, 0, "↕", "vertical", "纵向：上下开火");
+      put(1, 0, "↕", "vertical", "纵向：上下开火");
+    } else {
+      for (const key of Object.keys(DIRECTION_DELTA) as Direction8[]) {
+        const delta = DIRECTION_DELTA[key];
+        put(delta.dr, delta.dc, DIRECTION_LABEL[key], key, "向这个方向蔓延");
       }
     }
-    return row;
+
+    const cancel = el("button", "orient-cancel", "×");
+    cancel.title = "取消放置";
+    cancel.style.left = ((anchor.col - 0.5) / cols) * 100 + "%";
+    cancel.style.top = ((anchor.row - 0.5) / rows) * 100 + "%";
+    cancel.addEventListener("click", () => handlers.onAction("cancel"));
+    layer.append(cancel);
+    return layer;
   }
 
   /** 选中单位 / 建造模式的操作面板 */
@@ -632,12 +673,6 @@ export function mountInstant(
     if (state.mode === "place" && state.placeChoice !== null) {
       box.append(el("div", "panel-title", "放置" + PALETTE.find((item) => item.choice === state.placeChoice)!.label));
       box.append(el("div", "panel-note", "消耗 " + BUILD_COST[state.placeChoice] + " 点 · 建造 " + BUILD_TIME[state.placeChoice] / 1000 + " 秒"));
-      const orient = renderOrientButtons(state);
-      if (orient.childElementCount > 0) {
-        box.append(el("div", "panel-label", state.placeChoice === "artillery" ? "开口方向" : "蔓延方向"));
-        box.append(orient);
-      }
-      box.append(button("取消", "action-button ghost", () => handlers.onAction("cancel")));
       return box;
     }
 
@@ -645,7 +680,6 @@ export function mountInstant(
     if (selected === null) {
       box.append(el("div", "panel-title", "操作"));
       box.append(el("div", "panel-note", state.mode === "fire" ? "点红色高亮格开炮" : state.mode === "move" ? "点高亮格沿铁路移动" : state.mode === "demolish" ? "点高亮格拆除" : "点自己的棋子，或从上方选择建造"));
-      if (state.mode !== "idle") box.append(button("取消", "action-button ghost", () => handlers.onAction("cancel")));
       return box;
     }
 
@@ -706,7 +740,6 @@ export function mountInstant(
       }
     }
     if (row.childElementCount > 0) box.append(row);
-    box.append(button("取消选择", "action-button ghost", () => handlers.onAction("cancel")));
     return box;
   }
 
@@ -762,11 +795,36 @@ export function mountInstant(
     boardEl.style.setProperty("--cols", String(cols));
     boardEl.innerHTML = "";
     const targets = highlightKeys();
-    for (let row = 1; row <= rows; row++) {
-      for (let col = 1; col <= cols; col++) {
-        boardEl.append(renderCell(state, { row, col }, supply, targets, now));
+    const zones: ZoneView = { fire: new Set<string>(), gas: new Set<string>(), firePlayer: null };
+    const selectedCoord = state.selected;
+    const selectedCell = selectedCoord === null ? null : getCell(state.board, selectedCoord.row, selectedCoord.col);
+    const zonePiece = selectedCell?.piece ?? null;
+    if (
+      selectedCoord !== null &&
+      selectedCell !== null &&
+      zonePiece !== null &&
+      zonePiece.owner === state.humanSide &&
+      supply.has(coordKey(selectedCoord)) &&
+      !isParalyzedByGas(selectedCell)
+    ) {
+      zones.firePlayer = zonePiece.owner;
+      if (zonePiece.type === "artillery") {
+        for (const zone of artilleryZoneCells(state.board, selectedCoord, zonePiece.orientation)) {
+          zones.fire.add(coordKey(zone));
+        }
+      } else if (zonePiece.type === "poison") {
+        for (const path of gasPathCells(state.board, selectedCoord, zonePiece)) {
+          zones.gas.add(coordKey(path));
+        }
       }
     }
+    for (let row = 1; row <= rows; row++) {
+      for (let col = 1; col <= cols; col++) {
+        boardEl.append(renderCell(state, { row, col }, supply, targets, zones, now));
+      }
+    }
+    const orientLayer = renderPlaceOrientation(state);
+    if (orientLayer !== null) boardEl.append(orientLayer);
 
     wrapper.classList.toggle("paused", state.paused);
     side.innerHTML = "";

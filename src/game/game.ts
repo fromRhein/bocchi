@@ -428,7 +428,7 @@ function placePiece(state: GameState, type: PieceType, coord: Coord): void {
 }
 
 /** 点「进入下一回合」之外的所有棋盘点击 */
-export function handleCellClick(state: GameState, coord: Coord): void {
+export function handleCellClick(state: GameState, coord: Coord, fromBot = false): void {
   if (state.winner) return;
   // 上一次建造失败的文字提示只保留到下一次点击
   state.buildNotice = null;
@@ -614,6 +614,12 @@ export function handleCellClick(state: GameState, coord: Coord): void {
   const piece = pieceAt(state.board, coord);
   if (!piece) {
     clearSelection(state);
+    emit(state, "click");
+    return;
+  }
+  if (!fromBot && state.menu && state.menu.coord.row === coord.row && state.menu.coord.col === coord.col) {
+    clearSelection(state);
+    state.message = "";
     emit(state, "click");
     return;
   }

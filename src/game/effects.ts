@@ -126,6 +126,29 @@ export function decayGasForPlayer(board: Board, player: Player): string | null {
   return "旧毒气消散了 1 格";
 }
 
+/** 毒气还能往前推几格（沿开口方向，最多 MAX_GAS_CELLS 格，撞要塞或出界就停） */
+export function gasPathCells(board: Board, coord: Coord, piece: Piece): Coord[] {
+  const result: Coord[] = [];
+  if (piece.gasBlocked) return result;
+  const delta = DIRECTION_DELTA[piece.facing ?? "up"];
+  // 只预览当前方向还没冒出来的格子；旧方向的毒气由 cell.gas 正常显示
+  const gasPath = piece.gasPath ?? [];
+  const used = gasPath.length;
+  // 从「当前方向最后一格」继续往外推，而不是从发生器本身重算
+  const start = used > 0 ? gasPath[used - 1] : coord;
+  let row = start.row;
+  let col = start.col;
+  for (let step = used; step < MAX_GAS_CELLS; step++) {
+    row += delta.dr;
+    col += delta.dc;
+    if (!inBounds(row, col)) break;
+    const cell = getCell(board, row, col);
+    if (cell.piece && cell.piece.type === "fortress") break;
+    result.push({ row, col });
+  }
+  return result;
+}
+
 export function artilleryZoneCells(board: Board, coord: Coord, orientation: Piece["orientation"]): Coord[] {
   const result: Coord[] = [];
   const blockedByBarrier = (dr: number, dc: number): boolean =>

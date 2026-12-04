@@ -8,7 +8,7 @@ import {
   isInfantryLike,
   sameCoord,
 } from "../game/board";
-import { artilleryTargets, artilleryZoneCells, isParalyzedByGas } from "../game/effects";
+import { artilleryTargets, artilleryZoneCells, gasPathCells, isParalyzedByGas } from "../game/effects";
 import { getHighlightCells, remainingCounts, supplyView } from "../game/game";
 import type { ActionKind, GameState } from "../game/game";
 import { fortressProtectionCells } from "../game/rules";
@@ -143,30 +143,6 @@ function element<K extends keyof HTMLElementTagNameMap>(
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-/** 毒气还能往前推几格（沿开口方向，最多 5 格，撞要塞或出界就停） */
-function gasPathCells(board: GameState["board"], coord: Coord, piece: Piece): Coord[] {
-  const result: Coord[] = [];
-  if (piece.gasBlocked) return result;
-  const delta = DIRECTION_DELTA[piece.facing ?? "up"];
-  // R16：只预览当前方向还没冒出来的格子；旧方向的毒气由 cell.gas 正常显示
-  const gasPath = piece.gasPath ?? [];
-  const used = gasPath.length;
-  // 从「当前方向最后一格」继续往外推，而不是从发生器本身重算：
-  // 否则中途在毒气格上建了要塞时，会把预订路径整段截断。
-  const start = used > 0 ? gasPath[used - 1] : coord;
-  let row = start.row;
-  let col = start.col;
-  for (let step = used; step < 5; step++) {
-    row += delta.dr;
-    col += delta.dc;
-    if (!inBounds(row, col)) break;
-    const cell = getCell(board, row, col);
-    if (cell.piece && cell.piece.type === "fortress") break;
-    result.push({ row, col });
-  }
-  return result;
 }
 
 type ZoneView = { cells: Set<string>; player: Player | null };
@@ -613,9 +589,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       button.addEventListener("click", () => handlers.onAction(option));
       row.append(button);
     }
-    const cancel = element("button", "action-button ghost", "取消");
-    cancel.addEventListener("click", () => handlers.onCancel());
-    row.append(cancel);
     box.append(row);
     return box;
   }
@@ -970,7 +943,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const rulesButton = element("button", "action-button ghost", "查看规则");
     rulesButton.addEventListener("click", () => openRules());
     const musicButton = music.button();
-    const restartButton = element("button", "action-button ghost", "重启");
+    const restartButton = element("button", "action-button ghost", "退出");
     restartButton.dataset.action = "restart";
     restartButton.addEventListener("click", () => handlers.onRestart());
     row.append(endTurn, undoButton, exportButton, rulesButton, musicButton, restartButton);

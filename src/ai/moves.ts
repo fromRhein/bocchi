@@ -288,14 +288,14 @@ export function applyBotMove(state: GameState, move: BotMove): GameState {
   const next = cloneState(state);
   if (move.kind === "build") {
     selectPiece(next, move.choice);
-    handleCellClick(next, move.coord);
+    handleCellClick(next, move.coord, true);
     if (move.orientation !== undefined) chooseOrientation(next, move.orientation);
   } else if (move.kind === "rail") {
     selectPiece(next, "railway");
-    for (const cell of move.cells) handleCellClick(next, cell);
+    for (const cell of move.cells) handleCellClick(next, cell, true);
     endTurn(next);
   } else if (move.kind === "action") {
-    handleCellClick(next, move.coord);
+    handleCellClick(next, move.coord, true);
     chooseAction(next, move.option);
     if (move.option === "fire" || move.option === "move") {
       if (move.target) handleCellClick(next, move.target);
