@@ -14,6 +14,7 @@ export interface PieceSpec {
   hp: number;
   serial?: string;
   cutoff?: boolean;
+  expanded?: boolean;
 }
 
 export interface RailwaySpec {
@@ -145,65 +146,32 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
     return group;
   }
 
+  // 第二版模型：炮兵只是两条平行漆杆，没有任何火炮零件；朝向由整组旋转表达
   function artillery(spec: PieceSpec): any {
     const group = new THREE.Group();
-    const railGeometry = cached("artillery-rail", () => new THREE.BoxGeometry(1.86, 0.14, 0.2));
-    for (const z of [-0.5, 0.5]) {
-      additive(group, mesh(railGeometry, mats.steel, 0, 0.09, z));
+    const bar = cached("artillery-bar-v2", () =>
+      extrudeLying(THREE, roundRectShape(THREE, 2.04, 0.24, 0.12), 0.3, 0.035),
+    );
+    for (const z of [-0.48, 0.48]) {
+      additive(group, mesh(bar, ownerMat(spec.owner), 0, 0, z));
     }
-    const wheelGeometry = cached("artillery-wheel", () => new THREE.CylinderGeometry(0.27, 0.27, 0.12, 24));
-    for (const x of [-0.36, 0.36]) {
-      for (const z of [-0.5, 0.5]) {
-        const wheel = mesh(wheelGeometry, mats.dark, x, 0.27, z);
-        wheel.rotation.z = Math.PI / 2;
-        additive(group, wheel);
-      }
-    }
-    const carriage = mesh(cached("artillery-carriage", () => new THREE.BoxGeometry(0.62, 0.28, 0.72)), mats.iron, 0, 0.34, 0);
-    additive(group, carriage);
-    const barrel = mesh(cached("artillery-barrel", () => new THREE.CylinderGeometry(0.13, 0.15, 1.2, 20)), mats.brass, 0, 0.58, 0);
-    barrel.rotation.z = Math.PI / 2;
-    additive(group, barrel);
-    const muzzleGeometry = cached("artillery-muzzle", () => new THREE.CylinderGeometry(0.185, 0.185, 0.1, 20));
-    for (const x of [-0.62, 0.62]) {
-      const muzzle = mesh(muzzleGeometry, mats.brass, x, 0.58, 0);
-      muzzle.rotation.z = Math.PI / 2;
-      additive(group, muzzle);
-    }
-    const shield = mesh(cached("artillery-shield", () => new THREE.BoxGeometry(0.1, 0.36, 0.8)), ownerMat(spec.owner), -0.1, 0.6, 0);
-    additive(group, shield);
     if (spec.orientation === "vertical") group.rotation.y = Math.PI / 2;
     return group;
   }
 
+  // 第二版模型：毒气是一个 V 形漆墙，没有罐体、阀门或底盘
   function poison(spec: PieceSpec): any {
     const group = new THREE.Group();
-    const armLength = Math.hypot(0.8, 1.2);
-    const armGeometry = cached("poison-arm", () => new THREE.BoxGeometry(armLength, 0.56, 0.26));
-    const arms: Array<[number, number, number]> = [
-      [-0.4, Math.atan2(-1.2, 0.8), 0],
-      [0.4, -Math.atan2(-1.2, -0.8), 0],
-    ];
-    for (const arm of arms) {
-      const beam = mesh(armGeometry, mats.olive, arm[0], 0.29, 0.02);
-      beam.rotation.y = -arm[1];
-      additive(group, beam);
-    }
-    const stripeGeometry = cached("poison-stripe", () => new THREE.BoxGeometry(armLength * 0.94, 0.08, 0.3));
-    for (const arm of arms) {
-      const stripe = mesh(stripeGeometry, ownerMat(spec.owner), arm[0], 0.54, 0.02);
-      stripe.rotation.y = -arm[1];
-      additive(group, stripe);
-    }
-    const canGeometry = cached("poison-can", () => new THREE.CylinderGeometry(0.14, 0.14, 0.46, 16));
-    for (const x of [-0.52, 0, 0.52]) {
-      additive(group, mesh(canGeometry, mats.iron, x, 0.23, 0.36 + Math.abs(x) * 0.18));
-    }
-    const valveGeometry = cached("poison-valve", () => new THREE.CylinderGeometry(0.07, 0.07, 0.12, 10));
-    for (const x of [-0.52, 0, 0.52]) {
-      additive(group, mesh(valveGeometry, mats.brass, x, 0.5, 0.36 + Math.abs(x) * 0.18));
-    }
-    if (spec.facing !== undefined) group.rotation.y = FACING_ANGLE[spec.facing] ?? 0;
+    const arm = cached("poison-arm-v2", () =>
+      extrudeLying(THREE, roundRectShape(THREE, 1.46, 0.24, 0.12), 0.34, 0.035),
+    );
+    const left = mesh(arm, ownerMat(spec.owner), -0.42, 0, -0.03);
+    left.rotation.y = 0.936;
+    const right = mesh(arm, ownerMat(spec.owner), 0.42, 0, -0.03);
+    right.rotation.y = -0.936;
+    additive(group, left);
+    additive(group, right);
+    if (spec.facing !== undefined) group.rotation.y = -(FACING_ANGLE[spec.facing] ?? 0);
     return group;
   }
 

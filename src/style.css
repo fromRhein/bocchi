@@ -1120,6 +1120,101 @@ body {
   opacity: 1;
 }
 
+/* 手机横屏：放弃 4:3，双栏撑满视口，压缩设置项并让 README 内部滚动 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .match-overlay {
+    padding: 6px;
+  }
+
+  .match-card.draw {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
+    max-height: none;
+    aspect-ratio: auto;
+    padding: 9px 14px 7px;
+    gap: 5px;
+  }
+
+  .match-columns {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .match-left {
+    justify-content: space-between;
+    gap: 4px;
+    padding-right: 12px;
+    padding-bottom: 0;
+    overflow-y: auto;
+  }
+
+  .match-title {
+    font-size: 18px;
+  }
+
+  .mode-button,
+  .seg-button {
+    padding: 3px 6px;
+    font-size: 12px;
+  }
+
+  .config-row {
+    gap: 8px;
+    margin: 1px 0;
+  }
+
+  .config-label,
+  .fog-toggle,
+  .use3d-toggle {
+    font-size: 12px;
+  }
+
+  .match-card .action-button.primary {
+    padding: 5px 16px;
+    font-size: 14px;
+  }
+
+  .match-readme {
+    min-height: 0;
+    padding-top: 0;
+    padding-left: 12px;
+    border-top: none;
+    border-left: 1px solid #e2dac7;
+  }
+
+  .match-readme-title {
+    margin-bottom: 3px;
+    font-size: 11px;
+  }
+
+  .match-readme-body {
+    font-size: 10.5px;
+    line-height: 1.42;
+  }
+
+  .match-readme-body h1 {
+    margin: 8px 0 4px;
+    font-size: 13px;
+  }
+
+  .match-footer {
+    padding-top: 4px;
+  }
+
+  .repo-link,
+  .version-label {
+    font-size: 11px;
+  }
+
+  .github-logo {
+    width: 14px;
+    height: 14px;
+  }
+}
+
 @media (max-width: 760px) {
   .match-card.draw {
     width: min(94vw, 560px);

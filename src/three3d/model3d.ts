@@ -108,6 +108,7 @@ export function buildTurnModel(state: GameState, fogViewer: Player | null): Boar
         facing: piece.facing,
         hp: piece.hp,
         serial: piece.serial === undefined ? undefined : String(piece.serial),
+        expanded: piece.expanded === true,
         cutoff:
           piece.type !== "barrier" &&
           piece.owner !== null &&
@@ -230,6 +231,7 @@ export function buildInstantModel(state: InstantState): BoardModel {
         facing: piece.facing,
         hp: piece.hp,
         serial: piece.serial === undefined ? undefined : String(piece.serial),
+        expanded: piece.expanded === true,
         cutoff:
           piece.type !== "barrier" &&
           piece.owner !== null &&

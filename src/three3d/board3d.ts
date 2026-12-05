@@ -13,6 +13,7 @@ export interface PieceView {
   hp: number;
   serial?: string;
   cutoff?: boolean;
+  expanded?: boolean;
 }
 
 export interface JobView {

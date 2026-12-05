@@ -4,7 +4,8 @@ import { CELL, cellAt, keyOf, parseKey, worldOf } from "./board3d";
 import type { PieceFactory } from "./pieces3d";
 import { createPieceFactory } from "./pieces3d";
 import { arrowShape, box, extrudeLying, yawForDelta } from "./kit3d";
-import { boardTexture, createMaterials, dashTexture } from "./tex3d";
+import { createFx3D } from "./fx3d";
+import { boardTexture, createMaterials, dashTexture, groundTexture } from "./tex3d";
 import { loadThree } from "./three-loader";
 
 type ThreeModule = Record<string, any>;
@@ -49,7 +50,7 @@ export async function mountScene3D(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.03;
+  renderer.toneMappingExposure = 0.85;
   if ("outputColorSpace" in renderer && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
   else if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
 
@@ -65,28 +66,28 @@ export async function mountScene3D(
   host.append(canvas);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x161917);
-  scene.fog = new THREE.FogExp2(0x161917, 0.0085);
+  scene.background = new THREE.Color(0x090b0d);
+  scene.fog = new THREE.FogExp2(0x090b0d, 0.0045);
 
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 400);
   camera.up.set(0, 0, -1);
 
   const lights = new THREE.Group();
   scene.add(lights);
-  const hemi = new THREE.HemisphereLight(0xf4efe2, 0x2b2a24, 0.62);
+  const hemi = new THREE.HemisphereLight(0x93a3b4, 0x1b140e, 0.36);
   lights.add(hemi);
-  const key = new THREE.DirectionalLight(0xfff2dd, 2.05);
-  key.position.set(24, 46, 18);
+  const key = new THREE.DirectionalLight(0xffe2b8, 1.55);
+  key.position.set(18, 30, 10);
   key.castShadow = true;
   key.shadow.mapSize.width = 2048;
   key.shadow.mapSize.height = 2048;
   key.shadow.bias = -0.0008;
   lights.add(key);
-  const rim = new THREE.DirectionalLight(0xbcd0e0, 0.72);
-  rim.position.set(-30, 24, -26);
+  const rim = new THREE.DirectionalLight(0x83a8ce, 0.9);
+  rim.position.set(-26, 18, -18);
   lights.add(rim);
-  const fill = new THREE.DirectionalLight(0xe8d9c0, 0.32);
-  fill.position.set(6, 12, 34);
+  const fill = new THREE.DirectionalLight(0x6d7f92, 0.18);
+  fill.position.set(8, 10, 30);
   lights.add(fill);
 
   const boardGroup = new THREE.Group();
@@ -97,8 +98,9 @@ export async function mountScene3D(
 
   const materials = createMaterials(THREE);
   const factory: PieceFactory = createPieceFactory(THREE, materials);
-  const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x101312, roughness: 0.98, metalness: 0 });
-  const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x2b2119, roughness: 0.82, metalness: 0.06 });
+  const fx = createFx3D(THREE, scene, (key, rows, cols) => worldOf(rows, cols, key));
+  const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x2f2b23, roughness: 1, metalness: 0 });
+  const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x241d16, roughness: 0.88, metalness: 0.04 });
   const flatCache = new Map<string, any>();
   const linkAssets = new Map<string, any>();
   const jobBars = new Map<string, { fill: any; width: number }>();
@@ -169,6 +171,113 @@ export async function mountScene3D(
   let signature = "";
   let frame = 0;
 
+  /** 战场外围：焦坑、沙袋、铁丝网、烧焦树桩、弹药箱与弹壳 */
+  function addBattlefieldProps(width: number, depth: number): void {
+    const craterMaterial = new THREE.MeshStandardMaterial({ color: 0x17120e, roughness: 1, metalness: 0 });
+    const craterGeometry = new THREE.CircleGeometry(1, 20);
+    craterGeometry.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 14; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.max(width, depth) * 0.5 + 4 + Math.random() * 20;
+      const crater = new THREE.Mesh(craterGeometry, craterMaterial);
+      crater.position.set(Math.cos(angle) * radius, -0.445, Math.sin(angle) * radius);
+      crater.scale.setScalar(0.6 + Math.random() * 1.7);
+      crater.receiveShadow = true;
+      boardGroup.add(crater);
+    }
+
+    const bagGeometry = new THREE.SphereGeometry(0.42, 8, 6);
+    const bagMaterial = new THREE.MeshStandardMaterial({ color: 0x4c422f, roughness: 0.98, metalness: 0 });
+    const addBag = (x: number, z: number, angle: number): void => {
+      const bag = new THREE.Mesh(bagGeometry, bagMaterial);
+      bag.position.set(x, -0.18, z);
+      bag.scale.set(1.18, 0.62, 0.8);
+      bag.rotation.y = angle;
+      bag.castShadow = true;
+      bag.receiveShadow = true;
+      boardGroup.add(bag);
+    };
+    for (let i = 0; i < 8; i += 1) {
+      const t = i / 7 - 0.5;
+      addBag(t * (width + 0.5), depth / 2 + 0.85, Math.random() * 0.4);
+      addBag(t * (width + 0.5), -depth / 2 - 0.85, Math.random() * 0.4);
+      addBag(width / 2 + 0.85, t * (depth + 0.5), Math.PI / 2 + Math.random() * 0.4);
+      addBag(-width / 2 - 0.85, t * (depth + 0.5), Math.PI / 2 + Math.random() * 0.4);
+    }
+
+    const postGeometry = new THREE.CylinderGeometry(0.07, 0.1, 1.5, 6);
+    const postMaterial = new THREE.MeshStandardMaterial({ color: 0x31281d, roughness: 0.96, metalness: 0.02 });
+    const wireMaterial = new THREE.LineBasicMaterial({ color: 0x625846, transparent: true, opacity: 0.52 });
+    const wireSides: Array<[number, number, number, number]> = [
+      [-width / 2 - 2.2, -depth / 2 - 1.8, width / 2 + 2.2, -depth / 2 - 1.8],
+      [-width / 2 - 2.2, depth / 2 + 1.8, width / 2 + 2.2, depth / 2 + 1.8],
+      [-width / 2 - 2.2, -depth / 2 - 1.8, -width / 2 - 2.2, depth / 2 + 1.8],
+      [width / 2 + 2.2, -depth / 2 - 1.8, width / 2 + 2.2, depth / 2 + 1.8],
+    ];
+    for (const side of wireSides) {
+      const posts: any[] = [];
+      for (let i = 0; i <= 5; i += 1) {
+        const t = i / 5;
+        const x = side[0] + (side[2] - side[0]) * t;
+        const z = side[1] + (side[3] - side[1]) * t;
+        const post = new THREE.Mesh(postGeometry, postMaterial);
+        post.position.set(x, 0.29, z);
+        post.castShadow = true;
+        boardGroup.add(post);
+        posts.push(new THREE.Vector3(x, 0, z));
+      }
+      for (const height of [0.62, 1.02]) {
+        const points: any[] = [];
+        for (let i = 0; i < posts.length; i += 1) {
+          for (let k = 0; k < 4; k += 1) {
+            const t = (i + k / 4) / (posts.length - 1);
+            const x = side[0] + (side[2] - side[0]) * t;
+            const z = side[1] + (side[3] - side[1]) * t;
+            points.push(new THREE.Vector3(x, height - Math.sin(t * Math.PI * 5) * 0.045, z));
+          }
+        }
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        boardGroup.add(new THREE.Line(geometry, wireMaterial));
+      }
+    }
+
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x241e17, roughness: 0.98, metalness: 0 });
+    for (let i = 0; i < 6; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.max(width, depth) * 0.5 + 7 + Math.random() * 12;
+      const height = 2.4 + Math.random() * 2.8;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, height, 7), trunkMaterial);
+      trunk.position.set(Math.cos(angle) * radius, height / 2 - 0.44, Math.sin(angle) * radius);
+      trunk.rotation.z = (Math.random() - 0.5) * 0.45;
+      trunk.rotation.x = (Math.random() - 0.5) * 0.25;
+      trunk.castShadow = true;
+      boardGroup.add(trunk);
+    }
+
+    const crateMaterial = new THREE.MeshStandardMaterial({ color: 0x5c4328, roughness: 0.9, metalness: 0.02 });
+    for (let i = 0; i < 5; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.max(width, depth) * 0.5 + 4.5 + Math.random() * 10;
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.75 + Math.random() * 0.4, 0.5, 0.62), crateMaterial);
+      crate.position.set(Math.cos(angle) * radius, -0.2, Math.sin(angle) * radius);
+      crate.rotation.y = Math.random() * Math.PI;
+      crate.castShadow = true;
+      crate.receiveShadow = true;
+      boardGroup.add(crate);
+    }
+
+    const shellGeometry = new THREE.CylinderGeometry(0.035, 0.035, 0.18, 8);
+    for (let i = 0; i < 26; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.max(width, depth) * 0.5 + 2.5 + Math.random() * 8;
+      const shell = new THREE.Mesh(shellGeometry, materials.brass);
+      shell.position.set(Math.cos(angle) * radius, -0.43, Math.sin(angle) * radius);
+      shell.rotation.z = Math.PI / 2;
+      shell.rotation.y = Math.random() * Math.PI;
+      boardGroup.add(shell);
+    }
+  }
+
   function buildBoard(rows: number, cols: number): void {
     clear(boardGroup);
     const width = cols * CELL;
@@ -181,24 +290,35 @@ export async function mountScene3D(
     boardMap.anisotropy = 8;
     const boardMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, depth),
-      new THREE.MeshStandardMaterial({ map: boardMap, roughness: 0.94, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({ map: boardMap, color: 0xa9a28c, roughness: 1, metalness: 0 }),
     );
     boardMesh.rotation.x = -Math.PI / 2;
     boardMesh.position.y = 0;
     boardMesh.receiveShadow = true;
     boardGroup.add(boardMesh);
 
-    const rim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.9, 0.44, depth + 0.9), rimMaterial);
-    rim.position.y = -0.23;
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(width + 1.0, 0.46, depth + 1.0), rimMaterial);
+    rim.position.y = -0.24;
     rim.receiveShadow = true;
     rim.castShadow = true;
     boardGroup.add(rim);
 
+    const groundMap = groundTexture(THREE).clone();
+    groundMap.needsUpdate = true;
+    groundMap.wrapS = THREE.RepeatWrapping;
+    groundMap.wrapT = THREE.RepeatWrapping;
+    groundMap.repeat.set(46, 46);
+    groundMap.anisotropy = 8;
+    groundMaterial.map = groundMap;
+    groundMaterial.needsUpdate = true;
     const table = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), groundMaterial);
     table.rotation.x = -Math.PI / 2;
     table.position.y = -0.46;
     table.receiveShadow = true;
     boardGroup.add(table);
+
+    addBattlefieldProps(width, depth);
+    fx.atmosphere(rows, cols);
 
     key.shadow.camera.left = -Math.max(width, depth) * 0.9 - 8;
     key.shadow.camera.right = Math.max(width, depth) * 0.9 + 8;
@@ -248,6 +368,7 @@ export async function mountScene3D(
         facing: piece.facing,
         hp: piece.hp,
         serial: piece.serial,
+        expanded: piece.expanded,
       });
       const pos = worldOf(next.rows, next.cols, piece.key);
       group.position.set(pos.x, 0.02, pos.z);
@@ -272,20 +393,14 @@ export async function mountScene3D(
       pieceGroup.add(group);
     }
 
-    for (const key of next.gasFilled) {
-      if (fogged.has(key)) continue;
-      const item = groundPlane(2.94, 2.94, 0x1f7a3c, 0.46, 0.055);
-      const pos = worldOf(next.rows, next.cols, key);
-      item.position.set(pos.x, 0.055, pos.z);
-      overlayGroup.add(item);
-    }
+    fx.setGas(next.gasFilled.filter((key) => !fogged.has(key)), next.rows, next.cols);
 
     const zones: Array<[Key[], number, number]> = [
       [next.protectionRed, 0x9a3b30, 0.08],
       [next.protectionBlue, 0x2f5c99, 0.08],
       [next.fireRed, 0xc54a33, 0.17],
       [next.fireBlue, 0x3c6fbe, 0.17],
-      [next.gasZone, 0x2f9448, 0.2],
+      [next.gasZone, 0x2f9448, 0.13],
     ];
     for (const zone of zones) {
       for (const key of zone[0]) {
@@ -343,7 +458,7 @@ export async function mountScene3D(
         linkAssets.set(assetKey, asset);
       }
       const repeat = Math.max(1, length / 1.2);
-      const geometry = new THREE.PlaneGeometry(length, 0.3);
+      const geometry = new THREE.PlaneGeometry(length, 0.4);
       geometry.rotateX(-Math.PI / 2);
       const item = new THREE.Mesh(geometry, asset.material);
       const materialCopy = asset.material.clone();
@@ -351,7 +466,7 @@ export async function mountScene3D(
       materialCopy.map.needsUpdate = true;
       materialCopy.map.repeat.set(repeat, 1);
       item.material = materialCopy;
-      item.position.set((from.x + to.x) / 2, 0.34, (from.z + to.z) / 2);
+      item.position.set((from.x + to.x) / 2, 0.42, (from.z + to.z) / 2);
       item.rotation.y = -Math.atan2(dz, dx);
       item.renderOrder = 6;
       item.userData.flow = { texture: materialCopy.map, repeat };
@@ -394,13 +509,7 @@ export async function mountScene3D(
       billboards.push(group);
     }
 
-    for (const key of fogged) {
-      const pos = worldOf(next.rows, next.cols, key);
-      const item = groundPlane(2.96, 2.96, 0x05070a, 0.965, 0.1);
-      item.position.set(pos.x, 0.1, pos.z);
-      item.renderOrder = 8;
-      overlayGroup.add(item);
-    }
+    fx.setFog(next.fogged, next.rows, next.cols);
 
     for (const arrow of next.arrows) {
       const anchor = worldOf(next.rows, next.cols, arrow.anchor);
@@ -447,6 +556,115 @@ export async function mountScene3D(
       mesh.userData.pick = pick;
       pickables.push(mesh);
       arrowGroup.add(group);
+    }
+  }
+
+  function blastScale(type: string): number {
+    if (type === "sapper") return 1.15;
+    if (type === "infantry") return 0.9;
+    if (type === "barrier") return 0.68;
+    if (type === "fortress") return 0.8;
+    return 1;
+  }
+
+  function findAttacker(next: BoardModel, targetKey: Key, targetOwner: "red" | "blue" | null): any {
+    if (targetOwner === null) return null;
+    const target = parseKey(targetKey);
+    let best: any = null;
+    let bestDistance = 99;
+    for (const piece of next.pieces) {
+      if (piece.type !== "artillery" || piece.owner === null || piece.owner === targetOwner) continue;
+      const source = parseKey(piece.key);
+      if (piece.orientation === "horizontal" && source.row !== target.row) continue;
+      if (piece.orientation === "vertical" && source.col !== target.col) continue;
+      const distance = Math.abs(source.row - target.row) + Math.abs(source.col - target.col);
+      if (distance > 3 || distance >= bestDistance) continue;
+      best = piece;
+      bestDistance = distance;
+    }
+    return best;
+  }
+
+  function muzzleAt(next: BoardModel, attacker: any, targetKey: Key): void {
+    if (attacker === null) return;
+    const from = worldOf(next.rows, next.cols, attacker.key);
+    const to = worldOf(next.rows, next.cols, targetKey);
+    fx.muzzle(attacker.key, next.rows, next.cols, to.x - from.x, to.z - from.z);
+    fx.tracer(attacker.key, targetKey, next.rows, next.cols, attacker.owner === "blue" ? "blue" : "red");
+  }
+
+  /** 不读取规则事件队列：直接对比前后快照，2D 状态变化即 3D 特效来源 */
+  function spawnTransitions(previous: BoardModel, next: BoardModel): void {
+    if (previous.rows !== next.rows || previous.cols !== next.cols) return;
+    const previousFog = new Set(previous.fogged);
+    const nextFog = new Set(next.fogged);
+    const previousMap = new Map<Key, any>();
+    for (const piece of previous.pieces) previousMap.set(piece.key, piece);
+    const nextMap = new Map<Key, any>();
+    for (const piece of next.pieces) nextMap.set(piece.key, piece);
+    const added = next.pieces.filter((piece) => !previousMap.has(piece.key) && !previousFog.has(piece.key));
+    const consumed = new Set<Key>();
+
+    for (const [key, old] of previousMap) {
+      if (nextMap.has(key) || nextFog.has(key)) continue;
+      let movedTo: any = null;
+      for (const candidate of added) {
+        if (consumed.has(candidate.key) || candidate.type !== old.type || candidate.owner !== old.owner) continue;
+        const a = parseKey(key);
+        const b = parseKey(candidate.key);
+        if (Math.abs(a.row - b.row) + Math.abs(a.col - b.col) <= 3) {
+          movedTo = candidate;
+          break;
+        }
+      }
+      if (movedTo !== null) {
+        consumed.add(movedTo.key);
+        fx.dust(movedTo.key, next.rows, next.cols);
+        continue;
+      }
+      fx.blast(key, next.rows, next.cols, blastScale(old.type));
+      muzzleAt(next, findAttacker(next, key, old.owner), key);
+    }
+
+    for (const piece of next.pieces) {
+      const old = previousMap.get(piece.key);
+      if (old === undefined) {
+        if (!consumed.has(piece.key) && !previousFog.has(piece.key)) fx.dust(piece.key, next.rows, next.cols);
+        continue;
+      }
+      if (piece.hp < old.hp) {
+        fx.impact(piece.key, next.rows, next.cols, blastScale(piece.type));
+        muzzleAt(next, findAttacker(next, piece.key, piece.owner), piece.key);
+      }
+      if (piece.type === "fortress" && old.expanded !== true && piece.expanded === true) {
+        fx.unfold(piece.key, next.rows, next.cols, piece.owner ?? "red");
+      }
+    }
+
+    const previousGas = new Set(previous.gasFilled);
+    const nextGas = new Set(next.gasFilled);
+    let bursts = 0;
+    for (const key of next.gasFilled) {
+      if (previousGas.has(key) || previousFog.has(key)) continue;
+      fx.gasBurst(key, next.rows, next.cols);
+      bursts += 1;
+      if (bursts >= 6) break;
+    }
+    let fades = 0;
+    for (const key of previousGas) {
+      if (nextGas.has(key) || nextFog.has(key)) continue;
+      fx.gasBurst(key, next.rows, next.cols);
+      fades += 1;
+      if (fades >= 6) break;
+    }
+
+    const previousRail = new Set(previous.railway);
+    let dusts = 0;
+    for (const key of next.railway) {
+      if (previousRail.has(key) || previousFog.has(key)) continue;
+      fx.dust(key, next.rows, next.cols);
+      dusts += 1;
+      if (dusts >= 4) break;
     }
   }
 
@@ -676,6 +894,7 @@ export async function mountScene3D(
     elapsed += delta;
     t += (targetT - t) * Math.min(1, delta * 9);
     updateCamera();
+    fx.update(delta);
 
     for (const item of billboards) {
       const flow = item.userData.flow;
@@ -711,7 +930,7 @@ export async function mountScene3D(
   }
 
   function render(next: BoardModel): void {
-    model = next;
+    const previous = model;
     const nextSignature = signatureOf(next);
     const changedSize = next.rows !== builtRows || next.cols !== builtCols;
     if (changedSize) {
@@ -719,15 +938,20 @@ export async function mountScene3D(
       updateCamera();
     }
     if (nextSignature !== signature || changedSize) {
+      if (!changedSize) spawnTransitions(previous, next);
       signature = nextSignature;
+      model = next;
       buildStatic(next);
+      return;
     }
+    model = next;
   }
 
   function destroy(): void {
     disposed = true;
     cancelAnimationFrame(frame);
     observer.disconnect();
+    fx.destroy();
     canvas.removeEventListener("pointerdown", onPointerDown);
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
@@ -757,6 +981,7 @@ export async function mountScene3D(
       pieces: model.pieces.length,
       fogged: model.fogged.length,
       links: model.links.length,
+      ...fx.info(),
       overlays: overlayGroup.children.length,
       arrows: arrowGroup.children.length,
       calls: renderer.info.render.calls,

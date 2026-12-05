@@ -148,14 +148,15 @@ export function boardTexture(THREE: ThreeModule): any {
     for (let x = 0; x < size; x += 1) {
       const fx = x / size;
       const fy = y / size;
-      const mottle = (fbm(fx * 5, fy * 5, 3.7, 3) - 0.5) * 12;
-      const grain = (hash2(x, y, 8.8) - 0.5) * 7;
-      const edge = fx < 0.012 || fy < 0.012 ? 1 : 0;
-      const inner = fx > 0.985 || fy > 0.985 ? 0.35 : 0;
-      const base = 246 + mottle + grain - edge * 22 - inner * 6;
+      const mottle = (fbm(fx * 5, fy * 5, 3.7, 3) - 0.5) * 20;
+      const grain = (hash2(x, y, 8.8) - 0.5) * 15;
+      const stain = smooth(Math.max(0, Math.min(1, (fbm(fx * 3.1, fy * 3.1, 12.4, 3) - 0.5) * 2.4)));
+      const edge = fx < 0.018 || fy < 0.018 ? 1 : 0;
+      const inner = fx > 0.982 || fy > 0.982 ? 0.45 : 0;
+      const base = 84 + mottle + grain - stain * 30 - edge * 28 - inner * 8;
       const index = (y * size + x) * 4;
-      image.data[index] = clamp255(base);
-      image.data[index + 1] = clamp255(base - 4);
+      image.data[index] = clamp255(base + 5);
+      image.data[index + 1] = clamp255(base);
       image.data[index + 2] = clamp255(base - 16);
       image.data[index + 3] = 255;
     }
@@ -167,6 +168,40 @@ export function boardTexture(THREE: ThreeModule): any {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   miscCache.set("board", texture);
+  return texture;
+}
+
+/** 战场泥地：焦土、车辙、碎石与灰烬 */
+export function groundTexture(THREE: ThreeModule): any {
+  const cached = miscCache.get("ground");
+  if (cached) return cached;
+  const size = 256;
+  const { canvas, ctx } = canvas2d(size);
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const fx = x / size;
+      const fy = y / size;
+      const big = fbm(fx * 4.2, fy * 4.2, 41.7, 4) - 0.5;
+      const low = fbm(fx * 1.7, fy * 1.7, 71.3, 3) - 0.5;
+      const grain = hash2(x, y, 5.1) - 0.5;
+      const track = Math.abs(Math.sin((fx * 9 + fy * 2.2) * Math.PI)) < 0.07 ? 0.18 : 0;
+      const ash = smooth(Math.max(0, Math.min(1, (fbm(fx * 9, fy * 9, 18.9, 3) - 0.58) * 4)));
+      const base = 44 + big * 46 + low * 30 + grain * 12 + ash * 20 - track * 18;
+      const index = (y * size + x) * 4;
+      image.data[index] = clamp255(base + ash * 6);
+      image.data[index + 1] = clamp255(base - 2 + ash * 4);
+      image.data[index + 2] = clamp255(base - 9 + ash * 2);
+      image.data[index + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  miscCache.set("ground", texture);
   return texture;
 }
 
@@ -229,38 +264,39 @@ function standard(THREE: ThreeModule, textures: SurfaceTextures, roughness: numb
 /** 全场共用的一套材质 */
 export function createMaterials(THREE: ThreeModule): Record<string, any> {
   const iron = surface(THREE, "iron", {
-    base: [54, 58, 56],
-    mottle: 0.32,
-    speck: 0.16,
-    streak: 0.12,
+    base: [45, 48, 46],
+    mottle: 0.38,
+    speck: 0.2,
+    streak: 0.18,
+    chip: { color: [96, 57, 33], amount: 0.7, scale: 15 },
     seed: 12.3,
   });
   const steel = surface(THREE, "steel", {
-    base: [128, 132, 130],
-    mottle: 0.2,
-    speck: 0.12,
-    streak: 0.2,
+    base: [92, 96, 92],
+    mottle: 0.28,
+    speck: 0.16,
+    streak: 0.25,
     seed: 31.1,
   });
   const brass = surface(THREE, "brass", {
-    base: [158, 124, 58],
-    mottle: 0.26,
-    speck: 0.1,
-    streak: 0.14,
+    base: [138, 108, 54],
+    mottle: 0.3,
+    speck: 0.12,
+    streak: 0.16,
     seed: 44.7,
   });
   const red = surface(THREE, "enamel-red", {
-    base: [92, 33, 24],
-    mottle: 0.16,
-    speck: 0.08,
-    chip: { color: [46, 44, 42], amount: 0.635, scale: 9.5 },
+    base: [112, 22, 14],
+    mottle: 0.18,
+    speck: 0.1,
+    chip: { color: [58, 50, 44], amount: 0.64, scale: 9.5 },
     seed: 55.2,
   });
   const blue = surface(THREE, "enamel-blue", {
-    base: [25, 48, 88],
-    mottle: 0.16,
-    speck: 0.08,
-    chip: { color: [44, 46, 46], amount: 0.635, scale: 9.5 },
+    base: [10, 28, 66],
+    mottle: 0.18,
+    speck: 0.1,
+    chip: { color: [55, 52, 47], amount: 0.64, scale: 9.5 },
     seed: 66.9,
   });
   const olive = surface(THREE, "olive", {
@@ -283,14 +319,14 @@ export function createMaterials(THREE: ThreeModule): Record<string, any> {
     seed: 99.6,
   });
   return {
-    iron: standard(THREE, iron, 0.72, 0.52),
-    steel: standard(THREE, steel, 0.48, 0.72),
-    brass: standard(THREE, brass, 0.38, 0.82),
-    red: standard(THREE, red, 0.52, 0.2),
-    blue: standard(THREE, blue, 0.52, 0.2),
-    olive: standard(THREE, olive, 0.68, 0.24),
-    wood: standard(THREE, wood, 0.82, 0.06),
-    rope: standard(THREE, rope, 0.9, 0.02),
+    iron: standard(THREE, iron, 0.84, 0.42),
+    steel: standard(THREE, steel, 0.58, 0.68),
+    brass: standard(THREE, brass, 0.46, 0.78),
+    red: standard(THREE, red, 0.55, 0.08),
+    blue: standard(THREE, blue, 0.55, 0.08),
+    olive: standard(THREE, olive, 0.75, 0.18),
+    wood: standard(THREE, wood, 0.86, 0.04),
+    rope: standard(THREE, rope, 0.92, 0.01),
     dark: new THREE.MeshStandardMaterial({ color: 0x2a2c2b, roughness: 0.7, metalness: 0.4 }),
     highlight: new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.92 }),
     ink: new THREE.MeshBasicMaterial({ color: 0x3a332b }),
