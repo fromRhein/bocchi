@@ -80,7 +80,8 @@ async function waitScene() {
 }
 async function openTitle(query = "?first=human&botms=0") {
   await page.goto(base + query, { waitUntil: "load" });
-  await page.waitForSelector(".match-card.draw");
+  await page.waitForSelector("#boot", { state: "detached", timeout: 60000 });
+  await page.waitForSelector(".match-card.draw", { timeout: 30000 });
 }
 
 try {

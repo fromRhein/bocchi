@@ -71,6 +71,14 @@ const NOTE_VOLUME = 0.65;
 /** 暂停排队音效：换一个音符盒音色（bell），与落子音区分 */
 const BELL_FILE = "bell.ogg";
 const BELL_VOLUME = 0.6;
+
+/** 启动预载：环境音 + 全部音效；配乐由 music.ts 流式播放，不进启动页 */
+export const PRELOAD_AUDIO: readonly string[] = [
+  "ambient/open_air.ogg",
+  ...Object.values(SFX_FILE).map((file) => "sfx/" + file),
+  "sfx/" + NOTE_FILE,
+  "sfx/" + BELL_FILE,
+];
 /** 环境音音量（源本身很轻，只在背景里若有若无） */
 const AMBIENT_VOLUME = 0.16;
 /** 配乐音量（按需求比音效小） */

@@ -14,6 +14,9 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   const base = mountGame(root, handlers);
   const viewport = root.querySelector<HTMLElement>(".board-viewport");
   const app = root.querySelector<HTMLElement>(".app");
+  // 3D 初始化前先藏住 2D 棋盘，避免第一帧闪一下
+  app?.classList.add("scene-booting");
+  if (viewport === null) app?.classList.remove("scene-booting");
   let scene: SceneHandle | null = null;
   let starting = false;
   let failed = false;
@@ -45,6 +48,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     if (latest === null) return;
     const active = sceneWanted(latest.match) && scene !== null;
     app?.classList.toggle("use-3d", active);
+    if (active) app?.classList.remove("scene-booting");
     if (scene !== null) {
       if (!sceneWanted(latest.match)) stop();
       else scene.render(buildTurnModel(latest.state, viewerOf(latest.state, latest.match)));
@@ -91,6 +95,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         if (disposed) return;
         console.warn("3D 场景初始化失败，保持 2D", error);
         app?.classList.remove("use-3d");
+        app?.classList.remove("scene-booting");
       });
   };
 
@@ -105,6 +110,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
       disposed = true;
       stop();
       app?.classList.remove("use-3d");
+      app?.classList.remove("scene-booting");
     },
   };
 }

@@ -16,6 +16,9 @@ export function mountInstant3D(
   const base = mountInstant(root, state, handlers);
   const viewport = root.querySelector<HTMLElement>(".board-viewport");
   const app = root.querySelector<HTMLElement>(".app");
+  // 3D 初始化前先藏住 2D 棋盘，避免第一帧闪一下
+  app?.classList.add("scene-booting");
+  if (viewport === null) app?.classList.remove("scene-booting");
   let scene: SceneHandle | null = null;
   let starting = false;
   let failed = false;
@@ -31,7 +34,10 @@ export function mountInstant3D(
 
   const apply = (): void => {
     app?.classList.toggle("use-3d", scene !== null);
-    if (scene !== null) scene.render(buildInstantModel(state));
+    if (scene !== null) {
+      app?.classList.remove("scene-booting");
+      scene.render(buildInstantModel(state));
+    }
   };
 
   if (viewport !== null) {
@@ -69,6 +75,7 @@ export function mountInstant3D(
         if (disposed) return;
         console.warn("3D 场景初始化失败，保持 2D", error);
         app?.classList.remove("use-3d");
+        app?.classList.remove("scene-booting");
       });
   }
 
@@ -83,6 +90,8 @@ export function mountInstant3D(
       scene?.destroy();
       scene = null;
       (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
+      app?.classList.remove("use-3d");
+      app?.classList.remove("scene-booting");
       base.destroy();
     },
   };

@@ -33,7 +33,8 @@ async function makePage(width, height) {
 }
 async function openTitle(page) {
   await page.goto(base + "?first=human&botms=0", { waitUntil: "load" });
-  await page.waitForSelector(".match-card.draw");
+  await page.waitForSelector("#boot", { state: "detached", timeout: 60000 });
+  await page.waitForSelector(".match-card.draw", { timeout: 30000 });
   await page.waitForTimeout(250);
 }
 async function waitScene(page) {

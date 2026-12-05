@@ -1,6 +1,7 @@
 import "./style.css";
 import { audio } from "./audio/engine";
 import { music } from "./audio/music";
+import { runBoot } from "./boot/boot";
 import type { SoundId } from "./audio/engine";
 import { configureBoard, getCell } from "./game/board";
 import { artilleryTargets } from "./game/effects";
@@ -156,8 +157,6 @@ function unlockAudio(): void {
   if (!audio.isRunning()) return;
   for (const name of UNLOCK_EVENTS) window.removeEventListener(name, unlockAudio);
 }
-
-music.init();
 
 for (const name of UNLOCK_EVENTS) window.addEventListener(name, unlockAudio);
 
@@ -1033,7 +1032,14 @@ window.addEventListener("keydown", (event) => {
   instantHandlers.onPause();
 });
 
-mountTurnView();
+/** 预载结束后才挂标题页，避免 2D 棋盘先闪出来 */
+function startApp(): void {
+  music.init();
+  mountTurnView();
+  redraw();
+}
+
+runBoot(startApp);
 
 // 给自动化脚本留一个只读-ish 的观测口（不含任何作弊入口）
 declare global {
@@ -1063,5 +1069,3 @@ window.__bocchi = {
   getSearchStats: () => ({ ...searchStats }),
   getLastPlanError: () => lastPlanError,
 };
-
-redraw();
