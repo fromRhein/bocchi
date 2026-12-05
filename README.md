@@ -7,13 +7,17 @@
 
 **策划&主要贡献者：默默没有闻、Holy Spirit、Kevin.**
 
-**早期纸质版开发：Holy Spirit、小青蛙Albert**
+**纸质第一版开发：Holy Spirit、小青蛙Albert**
 
-**纸质版试玩&参与策划：Ada  Mesmer、李三光pro_office**
+**纸质第二版开发：默默没有闻、Holy Spirit**
+
+**纸质后续版开发：默默没有闻、Kevin.**
+
+**纸质版试玩&参与策划：Ada  Mesmer、诺言の诺、gqc、李三光pro_office**
 
 ***排名不分先后。因试玩人数过多无法一一列出，仅提供参与设计者的名单。***
 
-***架构设计/联机策略/规则策略100%人工手搓，AI仅负责算法实现/规则整理***
+***架构设计&联机策略&规则制定&UI绘图由人工实现；AI仅负责算法&程序编写***
 
 **Deepseek-Harness + Deepseek-V4.1flash、Claude-opus5.5**
 
