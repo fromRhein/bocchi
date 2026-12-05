@@ -64,7 +64,7 @@ D:/bocchi
 │  ├─ make-sfx.mjs     个别音效重制（换素材 + 增益）
 │  └─ legacy-instant-bot.ts 旧即时制机器人归档（R30 胜率对照用，不参与构建）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
-├─ public/audio/       生产音频：sfx/*.ogg、ambient/open_air.ogg、music/*.mp3（三首配乐）
+├─ public/audio/       生产音频：sfx/*.mp3、ambient/open_air.mp3、music/*.mp3（三首配乐）
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面
@@ -127,7 +127,7 @@ D:/bocchi
 - `pnpm ui-check`：用真实浏览器跑六场景全流程（需先起 dev server；人机对局可用 `?first=bot|human` 固定抽签、`?botms=0` 关掉机器人点击延迟）
 - 对局前卡片可选玩法（回合制 / 即时制）；回合制思考时间 1/3/5 秒，即时制对局内用 < / 暂停 / > 调整速度（0.3/0.6/1.0 点/秒）；棋盘行数 5~20、战争迷雾两种玩法都可选。设置存在 `match`，不走 URL 参数；`?botms` 只控制回合制机器人点击延迟（默认 500ms）。
 - `pnpm preview`：预览构建产物
-- `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.ogg`
+- `pnpm ambient`：重新合成环境音 `public/audio/ambient/open_air.mp3`
 - `pnpm music`：重做旧版配乐动态压缩 `public/audio/music/theme.ogg`（R29 起播放器改播三首 mp3，不再引用 theme.ogg；需根目录有源曲 `*.m4a`）
 - `pnpm sfx`：重制个别音效（目前是要塞/炮兵/换回合三个，换素材后补增益）
 - `node scripts/sfx-check.mjs`：验证这三类动作在浏览器里播放的是哪个音效文件
@@ -437,8 +437,8 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.10 音频系统（R4）
 
-- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.ogg`（20 个，R28 新增 `bell.ogg`）、`ambient/open_air.ogg`、`music/*.mp3`（R29 三首配乐；旧 `music/theme.ogg` 保留但不再引用），Vite 会原样复制到 `dist/` 与 `docs/`。
-- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外有 `unlock()` / `play(id)` / `playNote()` / `playPauseNote()` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `open_air.ogg` 环境音、后台预解码 20 个音效；`attachMusic(element)` 在 context 就绪后把音乐播放器的 `<audio>` 接进 music 母线；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却。`playNote()` 专供出棋音：每次随机 ±6 半音设置 `playbackRate = 2^(n/12)`，不走同 Id 冷却；`playPauseNote()` 用 `bell.ogg` 同样随机半音，供即时制暂停 / 排队。任一步失败回退 `HTMLAudioElement`。三条母线音量 music 0.3 / ambient 0.16 / sfx 0.9。
+- **素材**：音效取自 Minecraft 资源包（`scripts/extract-mc-sounds.mjs` 按 `indexes/34.json` 解出 4961 个 ogg 到 `audio/minecraft/sounds`，素材目录与 `*.m4a` 均 gitignore）；配乐由用户提供的 `v0.1-(shubert-sym.9-mvt.2).m4a` 用 ffmpeg 转 opus 64k。生产素材只放 `public/audio/`：`sfx/*.mp3`（20 个，R28 新增 `bell.mp3`）、`ambient/open_air.mp3`、`music/*.mp3`（R29 三首配乐；旧 `music/theme.ogg` 已于 R37 移除），Vite 会原样复制到 `dist/` 与 `docs/`。
+- **引擎（R8 起为 WebAudio）**：`src/audio/engine.ts` 导出单例 `audio`，对外有 `unlock()` / `play(id)` / `playNote()` / `playPauseNote()` / `isRunning()`。`unlock()` 在用户手势里建 `AudioContext`（并 `resume()`）、起播 `open_air.mp3` 环境音、后台预解码 20 个音效；`attachMusic(element)` 在 context 就绪后把音乐播放器的 `<audio>` 接进 music 母线；`play(id)` 用 `AudioBufferSourceNode → GainNode` 送进 sfx 母线（允许叠音），并对同一个 `SoundId` 加 40ms 冷却。`playNote()` 专供出棋音：每次随机 ±6 半音设置 `playbackRate = 2^(n/12)`，不走同 Id 冷却；`playPauseNote()` 用 `bell.mp3` 同样随机半音，供即时制暂停 / 排队。任一步失败回退 `HTMLAudioElement`。三条母线音量 music 0.3 / ambient 0.16 / sfx 0.9。
 - **环境音（开阔户外，60 秒无缝循环）**：不用现成的雨声/水下音，改用 ffmpeg 合成——粉红噪声经 `acrossfade` 首尾交叉成无缝循环，再过 90 Hz 高通 + 520 Hz 低通 + `tremolo=f=0.1:d=0.25` 做一层缓慢起伏的低频风声。刻意保持单调：**不加鸟叫、水声等可辨识事件**（R5 按用户要求删掉鸟鸣），避免从背景里"跳"出来。整段 `mean_volume` 约 -37 dB，比 R4 再轻 7 dB。
 - **配乐动态压缩（R5）**：源曲是交响曲，段落强弱相差约 20 LU，直接循环会忽大忽小。`scripts/make-music.mjs`（`pnpm music`）先过 `acompressor`（阈值 -20 dB、比率 2.5:1、40 ms 启动、900 ms 释放）压动态，再 `loudnorm=I=-19:TP=-3:LRA=6` 做响度归一，最后 `alimiter=level=false:limit=0.55` 兜底限幅，输出 opus 64k。实测 `I: -14.4 → -18.9 LUFS`、`LRA: 19.7 → 7.3 LU`、峰值 `-3.7 dBFS`。
 - **音量关系**：音效 0.35~0.85（默认 0.6）> 环境音 0.16（约 -53 dB，若有若无）> 配乐 0.12，满足「配乐比音效小声」。
@@ -448,7 +448,7 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **映射（18 种事件）**：click 在开始界面是普通咔哒，对局内按钮与棋盘点击也走音符盒；place 建步兵或屏障、fortress 建要塞、artillery 建炮兵、poison 建毒气这四种同样走音符盒随机音高；rail 铺铁路结算、endturn 换回合、undo 悔棋、bomb 爆炸、expand 要塞展开、fire 炮击命中、turn 转向、move 沿铁路移动、gas 毒气蔓延/改向、kill 单位被清除、remove 格内棋子移除、invalid 非法操作（`note/bass.ogg`）、win 终局。
 - **没有静音开关（R8）**：按用户要求删掉按钮与 `state.muted` / `toggleMute` / `setMuted`，音量完全由母线常量决定。
 - **iPad / iOS Safari（R10）**：iOS 的 WebAudio 要一套旧名字的兜底（`webkitAudioContext`），并且只在真实手势里才能建/恢复上下文——解锁事件因此扩成 `pointerdown / touchend / click / keydown` 四种并常驻监听，`isRunning()` 为真才移除。`unlock()` 里额外 `kickOutput()`（播一段 1 帧静音 buffer 到 destination）把输出链路真正点亮，否则 Safari 上有 context 却没声音；长音轨元素加 `playsinline`；`pageshow`（iPad 从后台/缓存恢复不触发 `visibilitychange`）与 `visibilitychange` 共用 `revive()`：`resume()` + 给 `paused` 的循环音轨补 `play()`。
-- **长音轨流式播放（R9，R29 调整）**：`open_air.ogg` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `ambientGain`；三首配乐由 `src/audio/music.ts` 的 `<audio>` 流式播放，通过 `attachMusic` 接进 `musicGain`。元素均 `loop` / `preload="auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
+- **长音轨流式播放（R9，R29 调整）**：`open_air.mp3` 不再 `decodeAudioData`，改用 `new Audio()` + `ctx.createMediaElementSource` 接进 `ambientGain`；三首配乐由 `src/audio/music.ts` 的 `<audio>` 流式播放，通过 `attachMusic` 接进 `musicGain`。元素均 `loop` / `preload="auto"`、自身 `volume = 1`（音量交给母线）；拿不到 `MediaElementSource` 时退回元素自身按 `volume` 播放。`unlock()` 每次手势都会给 `paused` 的长音轨补一次 `play()`。
 
 ### 3.12 R17：架构优化 + AI 重写 + 规则审查
 
@@ -514,12 +514,12 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 ### 3.19 R26：按钮音收口、音符盒、Markdown 三星号与棋盘缩放
 
 - **按钮音只留开始界面**：`match.phase === "draw"` 时文档级 `click` / `change` 才播 `click`，对局内直接返回；`flushSounds` 遇到规则层 `click` 事件也跳过，避免「按钮音静了、棋盘点击还在响」。
-- **落子改音符盒**：新增 `public/audio/sfx/noteblock.ogg`（Minecraft 音符盒 harp 采样，`audio/minecraft` 素材不入库）；`SoundEngine.playNote()` 每次随机 ±6 半音（`playbackRate = 2^(n/12)`），不走 `play()` 的 40ms 同 Id 去重；`place` / `fortress` / `artillery` / `poison` 四种事件由 `flushSounds` 改调 `playNote()`。
+- **落子改音符盒**：新增 `public/audio/sfx/noteblock.mp3`（Minecraft 音符盒 harp 采样，`audio/minecraft` 素材不入库）；`SoundEngine.playNote()` 每次随机 ±6 半音（`playbackRate = 2^(n/12)`），不走 `play()` 的 40ms 同 Id 去重；`place` / `fortress` / `artillery` / `poison` 四种事件由 `flushSounds` 改调 `playNote()`。
 - **Markdown 三星号**：`src/ui/markdown.ts` 的行内切分改为最长优先（`***…***` → `**…**` → 行内代码 → 链接 → `*…*`），`***` 输出 `strong > em`，`*` 输出 `em`；粗体/粗斜体内层递归解析，修复 README 的 `**点击查看[游戏规则](…)**` 被整段吞成纯文本。
 - **README 链接**：只改 `README.md` 的两条站内链接为 `https://github.com/fromRhein/bocchi/blob/main/rules.md` 与 `…/agent.md`；两条链接已在 README 中直接写成完整网页 URL；`renderReadmeColumn` 的相对链接兜底改写保留，对绝对 URL 无副作用。
 - **棋盘缩放**：`.board` 外套 `.board-viewport`，`--zoom` 默认 1、范围 0.6~2.5；滚轮以指针、双指以中点为锚点，缩放后按棋盘新矩形比例调整 `scrollLeft/scrollTop`；双指结束 350ms 内吞掉合成 click。棋盘、补给 SVG、朝向浮层、迷雾与红点随同一变量缩放。
 - **验证**：`pnpm test` 109 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2），`tsc` 通过；`pnpm build` 产出 `botWorker-DaXhX0HH.js` 38.05kB、`index-zFKe4zNC.css` 12.17kB、`index-DaLecPOk.js` 89.36kB；本地 `ui-check` exit 0、pageErrors []，断言 README 三星号 5、规则/工作流链接各 1、迷雾文案「战争迷雾」、开始界面按钮音 1、对局内 click 0、三次落子 rates 1.4142/0.9439/1.2599、滚轮 1→1.62、双指 1.62→2.5。
-- **涉及文件**：`README.md`、`src/audio/engine.ts`、`src/main.ts`、`src/ui/markdown.ts`、`src/ui/render.ts`、`src/style.css`、`scripts/ui-check.mjs`、`public/audio/sfx/noteblock.ogg`、`agent.md`。
+- **涉及文件**：`README.md`、`src/audio/engine.ts`、`src/main.ts`、`src/ui/markdown.ts`、`src/ui/render.ts`、`src/style.css`、`scripts/ui-check.mjs`、`public/audio/sfx/noteblock.mp3`、`agent.md`。
 
 ### 3.20 R27：对局内按钮与棋盘点击改音符盒
 
@@ -536,14 +536,14 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **动作与队列**：建造 / 升级 / 展开 / 拆除进 `jobs`，铁路移动进 `moves`（每 0.5 秒一格）；`payAndRun` 统一扣 AP，暂停时只入队并预扣、不执行。队列无上限，恢复按入队顺序执行，失败按 `cost` 退款；提示不暴露条数或具体操作。
 - **单位上限与补给冷却**：`unitLimitReached` 统计棋盘 + jobs + 暂停队列；每方最多 3 炮兵、3 毒气。`PieceClock` 增加 `supplied`，`syncSupplyClocks` 在 `tick` 与 `afterBoardChange` 调用，失补给→重连时炮兵 / 工兵重设 5 秒、毒气与转向重设 3 秒；升级 / 爆炸 / 展开 / 转向 / 移动都补 `isSuppliedAt`。
 - **即时制界面**：`src/instant/ui.ts` 负责 AP 条、暂停 / 重启 / 规则、调色板、棋子详情、建造进度、冷却条、黄点、迷雾、胜负遮罩与 0.6~2.5 缩放；销毁时移除 window 指针监听与计时器。`src/instant/bot.ts` 每 300ms 决策，优先级 fire > gasTurn > bomb > move > expand > turnArtillery > upgrade > build。
-- **音效**：`bell.ogg` 用于 `playPauseNote()`（暂停 / 排队，随机 ±6 半音、不去重）；即时制按钮 / 棋盘用 `playNote`，规则、重开、取消也有反馈；开始界面仍用普通 click。
+- **音效**：`bell.mp3` 用于 `playPauseNote()`（暂停 / 排队，随机 ±6 半音、不去重）；即时制按钮 / 棋盘用 `playNote`，规则、重开、取消也有反馈；开始界面仍用普通 click。
 - **规则书**：`rules.md` 重写为 15 节，回合制与即时制并列，删除本地双人与旧模式条文。
 - **验证**：`pnpm test` 6 文件 123 passed（rules 74 / bot 21 / search 8 / behavior 4 / tactics 2 / instant 14）；`pnpm exec tsc --noEmit`、`pnpm build` 通过：`index-DoRRYggF.js` 126.77kB、`botWorker-BvsDhpLj.js` 38.46kB、`index-UM9bIvEk.css` 15.65kB；本地 `ui-check` exit 0、pageErrors []，覆盖即时制开局 / 暂停冻结 / 排队恢复 / 空格暂停、回合制铁路拆分与缩放音效。
-- **涉及文件**：`src/game/game.ts`、`src/instant/engine.ts`、`src/instant/bot.ts`、`src/instant/ui.ts`、`src/instant/instant.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/style.css`、`src/audio/engine.ts`、`scripts/ui-check.mjs`、`rules.md`、`public/audio/sfx/bell.ogg`、`agent.md`。
+- **涉及文件**：`src/game/game.ts`、`src/instant/engine.ts`、`src/instant/bot.ts`、`src/instant/ui.ts`、`src/instant/instant.test.ts`、`src/main.ts`、`src/ui/render.ts`、`src/style.css`、`src/audio/engine.ts`、`scripts/ui-check.mjs`、`rules.md`、`public/audio/sfx/bell.mp3`、`agent.md`。
 
 ### 3.22 R29：音乐播放器、铁路即时化、即时制交互修复
 
-- **音乐播放器**：新增 `src/audio/music.ts` 单例 `music`。三首 mp3 放在 `public/audio/music/`（`v0.1-(schubert-sym.9-mvt.2).mp3` / `v0.2-(shostakovich-sym.8-mvt.2).mp3` / `v0.3-(prokofiev-sym.7-mvt.2).mp3`；播放器直接显示文件名），`HTMLAudioElement` 流式播放；`audio.attachMusic(element)` 在 AudioContext 就绪后 `createMediaElementSource` 接进 `musicGain`（`MUSIC_VOLUME = 0.3`），无 WebAudio 时退回元素自身音量。`startLoops` 只保留 `open_air.ogg`，旧 `theme.ogg` 不再引用。面板固定在右下（z-index 25），含曲名、播放/暂停、上一首/下一首、可 seek 进度、音量、可拖拽列表；下一首随机且不等于当前，上一首按列表前一位置；首曲在首次用户手势后自动播放，手动暂停后不自动恢复；两种模式共用实例，回到抽签不停止。
+- **音乐播放器**：新增 `src/audio/music.ts` 单例 `music`。三首 mp3 放在 `public/audio/music/`（`v0.1-(schubert-sym.9-mvt.2).mp3` / `v0.2-(shostakovich-sym.8-mvt.2).mp3` / `v0.3-(prokofiev-sym.7-mvt.2).mp3`；播放器直接显示文件名），`HTMLAudioElement` 流式播放；`audio.attachMusic(element)` 在 AudioContext 就绪后 `createMediaElementSource` 接进 `musicGain`（`MUSIC_VOLUME = 0.3`），无 WebAudio 时退回元素自身音量。`startLoops` 只保留 `open_air.mp3`，旧 `theme.ogg` 不再引用。面板固定在右下（z-index 25），含曲名、播放/暂停、上一首/下一首、可 seek 进度、音量、可拖拽列表；下一首随机且不等于当前，上一首按列表前一位置；首曲在首次用户手势后自动播放，手动暂停后不自动恢复；两种模式共用实例，回到抽签不停止。
 - **R29.1 补丁**：播放器当前曲名与列表直接显示 `public/audio/music/` 下的文件名（含 `.mp3`），`Track` 只保留 `file` 单一事实源；公共 `v0.3` 由 `rozhdestvensky` 更正为 `prokofiev-sym.7-mvt.2.mp3`，与 `D:\bocchi\music` 源文件同 sha256。
 - **铁路逐格即时化**：删除 `canPlaceRailway` / `settleRailway` / `GameState.railPlan`。`rules.ts` 新增 `canPickRailCell` / `canRailAt(board, player, coord, supply)` / `getRailwayCells`：格内、无铁路、无毒气、空或己方步兵系、且该格已补给。`GameState` 新增 `railsUsedThisTurn`（0~3，`startTurn` 重置，快照/导入导出带上）。回合制点一格立即铺：`pushHistory` → `railway = true` → `railsUsedThisTurn++` → `syncArtillerySupply` → `settle` → `emit("rail")`，不置 `turnUsed`，可穿插其它行动，铺满 3 格后提示；`endTurn` 只清 `buildNotice` / 压历史 / 发事件 / `startTurn`。AI 铁路候选改为单格 `getRailwayCells`（搜索取前 4 个起点），局面比较改 `railsUsedThisTurn`。即时制 `placeAt("railway")` 不建 job：`canRailAt` + AP≥1 → `addAp(-1)`、落格、`syncSupplyClocks`、发 rail 音；失败不扣点。
 - **即时制交互修复**：`AP_RATE = {0:0.3, 1:0.6, 2:1.0}`，抽签文案相应改为「0.3 / 0.6 / 1.0 点/秒」。暂停中建造不再入队，而是立即 `addAp(-cost)` + `startBuildJob`，棋盘立即画半透明 `.piece.job-ghost` 与 0% 进度条；恢复后按剩余时间完成。暂停队列仍用于非建造指令，入队时立即播放一次操作音并记录在 `QueuedCommand.sound`，恢复执行时用 `events.splice(mark)` 截断重复音效；暂停面板显示真实 `state.message` 与自己的待执行列表。建造成功保持 `mode="place"` 连续建造；AP 不足或数量上限则退出 `idle` 并提示。抽签界面删除两段模式说明与思考/AP 提示，删除重复标题。
@@ -675,11 +675,18 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 - **目标（m04096）**：进入主程序前先显示全屏加载页；3D 引擎与全部音效真正下载完成后才挂标题页；加载页下方有进度条，进度条下方实时显示下载速度（B/s、KB/s、MB/s）。3D 模型全部是程序化几何，没有独立模型文件，因此「3D 就绪」由 `three.min.js` 下载并执行成功代表。
 - **页面与驱动**：`index.html` 内联 `#boot`（深色战场渐变/噪点/雾团、毛玻璃卡片、`BOCCHI · FIELD ASSEMBLY`、标题「正在部署战场」、说明、进度条、状态与已加载字节、下载速度、错误面板）；卡片底部顺序为说明 → `.boot-track` → `.boot-meta` → `.boot-rate`，速度单独一行在进度条下方。`src/boot/boot.ts` 的 `runBoot(onReady)` 负责预载，进度按引擎 0.9 / 音效 0.1 加权；`paint` 以 100ms 节流写 `#boot-fill`、`#boot-status`、`#boot-bytes`、`#boot-speed`，速度用 1.1s 滑动窗口和 `formatRate` 实时换算；完成后 `boot--done` 淡出 420ms 再移除，成功后才调用 `startApp`。
-- **真加载**：`src/three3d/three-loader.ts` 的 `preloadThree()` 用 `fetch(BASE_URL + "vendor/three.min.js", { cache: "force-cache" })` + `ReadableStream` 流式读取并按 `THREE_BYTES = 607790` 计数，Blob + `<script>` 执行后清理 URL，缓存 Promise 供 `loadThree()` 复用；`disable3D()` 支持 2D 回退。`src/audio/engine.ts` 导出 `PRELOAD_AUDIO`：`ambient/open_air.ogg` + 全部 `SFX_FILE` + `noteblock.ogg` + `bell.ogg`，共 21 个，boot 并行 fetch；配乐仍由 `music.ts` 流式播放，不计入本次预载。单个音效失败只 `console.warn` 并继续；3D 引擎失败显示错误面板「重新加载 / 以 2D 继续」。
+- **真加载**：`src/three3d/three-loader.ts` 的 `preloadThree()` 用 `fetch(BASE_URL + "vendor/three.min.js", { cache: "force-cache" })` + `ReadableStream` 流式读取并按 `THREE_BYTES = 607790` 计数，Blob + `<script>` 执行后清理 URL，缓存 Promise 供 `loadThree()` 复用；`disable3D()` 支持 2D 回退。`src/audio/engine.ts` 导出 `PRELOAD_AUDIO`：`ambient/open_air.mp3` + 全部 `SFX_FILE` + `noteblock.mp3` + `bell.mp3`，共 21 个，boot 并行 fetch；配乐仍由 `music.ts` 流式播放，不计入本次预载。单个音效失败只 `console.warn` 并继续；3D 引擎失败显示错误面板「重新加载 / 以 2D 继续」。
 - **首帧与背景**：`src/main.ts` 删除顶部 `music.init()`，改为 `runBoot(startApp)`，`startApp` 内才 `music.init(); mountTurnView(); redraw()`；`src/ui/view3d.ts` / `src/ui/instant3d.ts` 挂载时给 `.app` 加 `scene-booting`，`src/three3d/three3d.css` 让背景为 `#090b0d` 且 `.board` 隐藏，3D ready 后移除，避免标题页下 2D 棋盘闪出。
 - **验证**：`pnpm build` exit 0，53 modules（`index-TxPwBT4o.js` 237.58kB、`index-CRIdfSWp.css` 26.57kB、`botWorker-CYu6Ei6b.js` 37.20kB）。`pnpm test` 154 passed / 2 skipped。冷缓存 + 450KB/s 限速实测：`正在缓存音效 0/21`、已加载 605KB、90%、593KB/s，`#boot-fill` 宽 338.39px，`.boot-rate` 位于 `.boot-track` 下方；随后标题 `boot:false / sceneBooting:true / board hidden`，开局 `use3d:true / canvas:1 / calls:196`。阻断 `vendor/three.min.js` 时错误面板显示「3D 引擎没有成功启动：Failed to fetch」，点「以 2D 继续」得到 `cells:160 / canvas:0 / use3d:false / board visible`；pageErrors []，仅预期 `net::ERR_FAILED`。`BOCCHI_PORT=4179 node scripts/ui-check3d.mjs` exit 0：版本 V0.3、卡片 4:3、无 3D 开关、160 格回退、音乐 v0.3→v0.2、首帧 pieces8/calls201/triangles14548、炮兵 arrows5→horizontal、毒气 gasClouds3→0、迷雾 fogged152/fogClouds456/fogOpacity0.669、即时制落子；失败 []、pageerror []、console.error []。
 - **踩坑**：`.boot-fill` 原 `transition: width 0.18s` 在冷缓存首帧测得 computed width 仍为 0，截图看起来像空进度条；已改为 0.09s。`scripts/ui-check3d.mjs` 的 `openTitle` 与 `scripts/shot3d.mjs` 都先等 `#boot` detached 再找标题，慢网时才不会在加载页上误点。
 - **涉及文件**：`index.html`、`src/boot/boot.ts`、`src/three3d/three-loader.ts`、`src/audio/engine.ts`、`src/main.ts`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`src/three3d/three3d.css`、`scripts/ui-check3d.mjs`、`scripts/shot3d.mjs`、`agent.md`。
+
+### 3.31 R37：标题页黑场与音效 MP3
+
+- **标题页黑场**：`src/ui/render.ts` 把 `bot-turn` / `fog-bot-turn` 只用于 `phase === "playing"`，避免标题页因初始 `locked=true` 被 `.app.bot-turn .action-button` 灰掉；`src/style.css` 新增 `match-card.draw` 暗色玻璃主题（近黑渐变、暖白正文、金色选中态、铜金主按钮、暗色 README 分隔线），并用 `.match-overlay:has(.match-card.draw)` 压暗遮罩。桌面 1040×780、横屏 832×378、竖屏 367×760 均无溢出。
+- **音效 MP3**：`public/audio/sfx/*.ogg` 与 `ambient/open_air.ogg` 全部用 ffmpeg `libmp3lame` 128k / 44.1kHz 转成 mp3（20 个音效 + 1 个环境音）；`src/audio/engine.ts` 的 `SFX_FILE` / `NOTE_FILE` / `BELL_FILE` / `PRELOAD_AUDIO` / 环境音 URL 改为 `.mp3`；`make-sfx` / `make-ambient` 生成器与 `sfx-check` / `audio-probe` 同步。浏览器 `decodeAudioData` 逐个验证 21 个文件均成功，`canPlayType("audio/mpeg")` 返回 `probably`。旧 `music/theme.ogg` 已移除（R37，未引用）。
+- **验证**：`pnpm build` 53 modules（`index-DPEFR-T2.js` 237.63kB、`index-DMpeMqOT.css` 28.70kB）；`pnpm test` 154 passed / 2 skipped；Playwright 三档尺寸截图与计算样式：卡片近黑背景、开始按钮 `opacity:1`、无横向/纵向溢出、pageerror / console.error 空。截图 `preview3d/30-title-black.png` / `31-title-black-landscape.png` / `32-title-black-mobile.png`。
+- **涉及文件**：`src/style.css`、`src/ui/render.ts`、`src/audio/engine.ts`、`scripts/make-sfx.mjs`、`scripts/make-ambient.mjs`、`scripts/sfx-check.mjs`、`scripts/audio-probe.mjs`、`public/audio/**`、`agent.md`。
 
 ### 3.11 版本记录
 
@@ -725,3 +732,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R34 | 第二版 3D 并入主程序（v0.3，战场特效版）：抽签页「3D绘图」开关；V2 形态炮兵双漆杆/毒气 V 形墙；5 层体积迷雾与毒气云、爆炸/炮击曳光/炮口焰/移动尘土/要塞坍塌/焦痕；战场残骸与暗角；俯视缩放相机、补给线、提示与 3D 朝向箭头；版本 V0.3、4:3 双栏 + 手机横屏标题页、音乐 v0.3 起播、两模式炮兵直射并移除开炮按钮；154 单测 / 构建 / 3D 探针 / 2D ui-check 全过 |
 | R35 | 3D 成为对局本体（删标题页 3D 开关，2D 仅回退）；右侧毛玻璃 HUD + 相机让位，手机竖屏底部抽屉/横屏右侧栏；迷雾/毒气改 3 层体积云并支持 1.05s 渐显/1.3s 渐隐，雾/毒气淡出按真实帧间隔推进；异步 3D 挂载加 disposed 防护；154 单测 / 构建 / 3D 探针 / 15 张截图全过 |
 | R36 | 启动预载页：先流式下载 3D 引擎（`three.min.js`）与全部 21 个音效，完成后再挂标题页；加载页下方的进度条与实时 B/s·KB/s·MB/s、错误重载/2D 兜底；加载期隐藏 2D 棋盘，154 单测 / 构建 / 3D 探针 / 冷缓存限速验证全过 |
+| R37 | 标题页改黑场（近黑玻璃卡片、暖白正文、金色/铜金控件，非对局阶段不再灰按钮）；音效与环境音 OGG→MP3（20+1），运行时、预载、生成器与探针同步；三档尺寸截图、21 个 MP3 浏览器解码、154 单测 / 构建全过 |

@@ -21,24 +21,24 @@ export type SoundId =
 
 /** 每个事件对应的音效文件（public/audio/sfx 下） */
 const SFX_FILE: Record<SoundId, string> = {
-  click: "click.ogg",
-  place: "place.ogg",
-  fortress: "fortress.ogg",
-  artillery: "artillery.ogg",
-  poison: "poison.ogg",
-  rail: "rail.ogg",
-  endturn: "endturn.ogg",
-  undo: "undo.ogg",
-  bomb: "bomb.ogg",
-  expand: "expand.ogg",
-  fire: "fire.ogg",
-  turn: "turn.ogg",
-  move: "move.ogg",
-  gas: "gas.ogg",
-  kill: "kill.ogg",
-  win: "win.ogg",
-  remove: "remove.ogg",
-  invalid: "invalid.ogg",
+  click: "click.mp3",
+  place: "place.mp3",
+  fortress: "fortress.mp3",
+  artillery: "artillery.mp3",
+  poison: "poison.mp3",
+  rail: "rail.mp3",
+  endturn: "endturn.mp3",
+  undo: "undo.mp3",
+  bomb: "bomb.mp3",
+  expand: "expand.mp3",
+  fire: "fire.mp3",
+  turn: "turn.mp3",
+  move: "move.mp3",
+  gas: "gas.mp3",
+  kill: "kill.mp3",
+  win: "win.mp3",
+  remove: "remove.mp3",
+  invalid: "invalid.mp3",
 };
 
 /** 各音效的音量（0~1），没写就用默认值 */
@@ -66,15 +66,15 @@ const SFX_VOLUME: Partial<Record<SoundId, number>> = {
 /** 默认音效音量 */
 const DEFAULT_SFX_VOLUME = 0.6;
 /** 音符盒采样：落子/建造棋子时用，播放时随机变调 */
-const NOTE_FILE = "noteblock.ogg";
+const NOTE_FILE = "noteblock.mp3";
 const NOTE_VOLUME = 0.65;
 /** 暂停排队音效：换一个音符盒音色（bell），与落子音区分 */
-const BELL_FILE = "bell.ogg";
+const BELL_FILE = "bell.mp3";
 const BELL_VOLUME = 0.6;
 
 /** 启动预载：环境音 + 全部音效；配乐由 music.ts 流式播放，不进启动页 */
 export const PRELOAD_AUDIO: readonly string[] = [
-  "ambient/open_air.ogg",
+  "ambient/open_air.mp3",
   ...Object.values(SFX_FILE).map((file) => "sfx/" + file),
   "sfx/" + NOTE_FILE,
   "sfx/" + BELL_FILE,
@@ -362,7 +362,7 @@ class SoundEngine {
     if (this.ctx === null || this.loopsStarted) return;
     this.loopsStarted = true;
     // 配乐改由 music.ts 的播放器接管，这里只保留环境音
-    this.startLoopElement("ambient/open_air.ogg", this.ambientGain, AMBIENT_VOLUME);
+    this.startLoopElement("ambient/open_air.mp3", this.ambientGain, AMBIENT_VOLUME);
   }
 
   private startLoopElement(relative: string, target: GainNode | null, volume: number): void {
@@ -412,7 +412,7 @@ class SoundEngine {
 
 
 
-    const ambient = new Audio(audioUrl("ambient/open_air.ogg"));
+    const ambient = new Audio(audioUrl("ambient/open_air.mp3"));
     ambient.loop = true;
     ambient.volume = AMBIENT_VOLUME;
     this.fallback = { ambient };

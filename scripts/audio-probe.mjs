@@ -3,7 +3,7 @@ import { chromium } from "playwright-core";
 /**
  * 音频取证脚本：
  * 1) 在页面里给音频图挂 AnalyserNode，量「真的有样本数据流向扬声器」时的 RMS；
- * 2) 分别用大文件（配乐 theme.ogg，约 8.7MB / 1000 秒）和小文件（音效 click.ogg）走同一条 decode + 播放通路对照；
+ * 2) 分别用大文件（配乐 v0.3-(prokofiev-sym.7-mvt.2).mp3，约 4.4MB）和小文件（音效 click.mp3）走同一条 decode + 播放通路对照；
  * 3) 顺带量一下补给链路的 stroke-dashoffset 是否随时间变化（虚线是否真的在流动）。
  *
  * 用法：node scripts/audio-probe.mjs [URL]
@@ -130,8 +130,8 @@ await page.waitForTimeout(800);
 report.appGraph = await page.evaluate(() => window.__sampleRms(1600));
 
 // 大文件 vs 小文件：同一条通路对照
-report.bigFile = await page.evaluate(() => window.__decodeTest("audio/music/theme.ogg"));
-report.smallFile = await page.evaluate(() => window.__decodeTest("audio/sfx/click.ogg"));
+report.bigFile = await page.evaluate(() => window.__decodeTest("audio/music/v0.3-(prokofiev-sym.7-mvt.2).mp3"));
+report.smallFile = await page.evaluate(() => window.__decodeTest("audio/sfx/click.mp3"));
 
 // 虚线是否在流动：同一根线的 stroke-dashoffset 在两个时刻是否不同
 report.dashFlow = await page.evaluate(async () => {

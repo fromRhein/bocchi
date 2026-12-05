@@ -1239,6 +1239,137 @@ body {
   }
 }
 
+/* R37：标题页改为黑场，文字/控件全部按暗色战地玻璃处理 */
+.match-overlay:has(.match-card.draw) {
+  background: rgba(3, 6, 8, 0.72);
+}
+
+.match-card.draw {
+  border: 1px solid rgba(218, 213, 192, 0.22);
+  border-radius: 16px;
+  background: linear-gradient(158deg, rgba(28, 32, 29, 0.97), rgba(5, 7, 7, 0.985));
+  color: rgba(236, 231, 216, 0.82);
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.72);
+}
+
+.match-card.draw .match-title {
+  color: #f2e3c8;
+}
+
+.match-card.draw .match-text,
+.match-card.draw .match-hint {
+  color: rgba(236, 231, 216, 0.55);
+}
+
+.match-card.draw .config-label,
+.match-card.draw .fog-toggle {
+  color: rgba(236, 231, 216, 0.7);
+}
+
+.match-card.draw .config-slider,
+.match-card.draw .fog-toggle input {
+  accent-color: #c9a227;
+}
+
+.match-card.draw .mode-button,
+.match-card.draw .seg-button {
+  border-color: rgba(220, 213, 190, 0.22);
+  background: rgba(255, 255, 255, 0.055);
+  color: #ece7d8;
+}
+
+.match-card.draw .mode-button:hover,
+.match-card.draw .seg-button:hover {
+  background: rgba(232, 200, 90, 0.12);
+}
+
+.match-card.draw .mode-button.active,
+.match-card.draw .seg-button.active {
+  border-color: rgba(232, 200, 90, 0.7);
+  background: rgba(232, 200, 90, 0.17);
+  color: #fff2c3;
+}
+
+.match-card.draw .match-readme {
+  border-top-color: rgba(220, 213, 190, 0.16);
+  border-left-color: rgba(220, 213, 190, 0.16);
+}
+
+.match-card.draw .match-readme-title {
+  color: rgba(236, 231, 216, 0.42);
+}
+
+.match-card.draw .match-readme-body {
+  color: rgba(236, 231, 216, 0.78);
+}
+
+.match-card.draw .match-readme-body h1,
+.match-card.draw .match-readme-body h2,
+.match-card.draw .match-readme-body h3 {
+  color: #f2e3c8;
+}
+
+.match-card.draw .match-readme-body a {
+  color: #dfa96a;
+}
+
+.match-card.draw .match-readme-body a:hover {
+  color: #f4d6a4;
+}
+
+.match-card.draw .match-readme-body strong {
+  color: #f6ecd4;
+}
+
+.match-card.draw .match-readme-body code {
+  color: #e8c88a;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.match-card.draw .match-footer {
+  border-top-color: rgba(220, 213, 190, 0.16);
+}
+
+.match-card.draw .repo-link {
+  color: rgba(236, 231, 216, 0.68);
+}
+
+.match-card.draw .repo-link:hover {
+  color: #f2e3c8;
+}
+
+.match-card.draw .version-label {
+  color: rgba(236, 231, 216, 0.42);
+}
+
+.match-card.draw .action-button {
+  border-color: rgba(220, 213, 190, 0.26);
+  background: rgba(255, 255, 255, 0.065);
+  color: #ece7d8;
+}
+
+.match-card.draw .action-button:hover {
+  border-color: rgba(232, 200, 90, 0.55);
+  background: rgba(232, 200, 90, 0.16);
+}
+
+.match-card.draw .action-button.primary {
+  border-color: rgba(232, 200, 90, 0.66);
+  background: linear-gradient(180deg, rgba(176, 132, 38, 0.96), rgba(118, 84, 19, 0.97));
+  color: #fff6da;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 218, 0.2);
+}
+
+.match-card.draw .action-button.primary:hover {
+  background: linear-gradient(180deg, rgba(197, 150, 46, 0.98), rgba(139, 101, 25, 0.98));
+}
+
+.match-card.draw .action-button.ghost {
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(236, 231, 216, 0.82);
+}
+
 /* ---------- 即时制 ---------- */
 .app.instant {
   padding: 8px;

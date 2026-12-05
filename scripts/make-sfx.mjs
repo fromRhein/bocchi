@@ -11,9 +11,9 @@ const OUT_DIR = "public/audio/sfx";
 
 /** 每条替换：输出文件、源素材、增益（dB）。增益是为了补回方块音本身的低电平。 */
 const REPLACEMENTS = [
-  { out: "fortress.ogg", src: "block/deepslate/place1.ogg", gainDb: 6 }, // 要塞：厚重石板落地
-  { out: "artillery.ogg", src: "block/deepslate/place3.ogg", gainDb: 7 }, // 炮兵：同材质，音色统一
-  { out: "endturn.ogg", src: "block/calcite/place2.ogg", gainDb: 6 }, // 换回合：清脆轻石音
+  { out: "fortress.mp3", src: "block/deepslate/place1.ogg", gainDb: 6 }, // 要塞：厚重石板落地
+  { out: "artillery.mp3", src: "block/deepslate/place3.ogg", gainDb: 7 }, // 炮兵：同材质，音色统一
+  { out: "endturn.mp3", src: "block/calcite/place2.ogg", gainDb: 6 }, // 换回合：清脆轻石音
 ];
 
 /** 限幅留 1.5 dB 余量，防止增益后削波（level=false 关闭自动电平） */
@@ -31,7 +31,7 @@ for (const item of REPLACEMENTS) {
     "ffmpeg",
     ["-y", "-hide_banner", "-loglevel", "error", "-i", src,
       "-af", `volume=${item.gainDb}dB,${LIMITER}`,
-      "-c:a", "libopus", "-b:a", "64k", OUT_DIR + "/" + item.out],
+      "-c:a", "libmp3lame", "-b:a", "128k", OUT_DIR + "/" + item.out],
     { stdio: "inherit" },
   );
   console.log(`已替换 ${item.out} ← ${item.src}（+${item.gainDb} dB）`);

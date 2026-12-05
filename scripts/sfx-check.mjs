@@ -1,5 +1,5 @@
 // 验证"换过的三个音效"在真实浏览器里仍然会按事件播放：
-// 建要塞 → fortress.ogg、换回合 → endturn.ogg、建炮兵 → artillery.ogg
+// 建要塞 → fortress.mp3、换回合 → endturn.mp3、建炮兵 → artillery.mp3
 import { chromium } from "playwright-core";
 
 const url = process.env.BOCCHI_URL ?? "http://127.0.0.1:4173/";
@@ -52,10 +52,10 @@ await browser.close();
 
 const has = (list, file) => list.includes(file);
 const checks = {
-  "建要塞播放 fortress.ogg": has(result.fortress, "fortress.ogg"),
-  "建要塞不再播放铁砧下落": !has(result.fortress, "anvil_land.ogg"),
-  "换回合播放 endturn.ogg": has(result.endturn, "endturn.ogg"),
-  "建炮兵播放 artillery.ogg": has(result.artillery, "artillery.ogg"),
+  "建要塞播放 fortress.mp3": has(result.fortress, "fortress.mp3"),
+  "建要塞不再播放铁砧下落": !has(result.fortress, "anvil_land.mp3"),
+  "换回合播放 endturn.mp3": has(result.endturn, "endturn.mp3"),
+  "建炮兵播放 artillery.mp3": has(result.artillery, "artillery.mp3"),
   "无 pageErrors": pageErrors.length === 0,
 };
 console.log(JSON.stringify({ result, checks, pageErrors }, null, 2));

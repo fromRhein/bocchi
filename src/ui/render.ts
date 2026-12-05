@@ -997,7 +997,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     // 战争迷雾只在人机模式生效，并且站在人类玩家一侧
     const fogActive = match.fog;
     // 机器人回合 + 战争迷雾：隐藏所有会泄露它正在做什么的临时反馈（音效照旧）
-    const ghost = fogActive && match.locked;
+    const ghost = fogActive && match.locked && match.phase === "playing";
     wrapper.classList.toggle("fog-bot-turn", ghost);
     let fogViewer: Player | null = null;
     if (fogActive) fogViewer = match.humanSide ?? state.currentPlayer;
@@ -1072,7 +1072,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
 
     // 人机对决：输入锁（机器人操作时人类不能点）+ 抽签/结束遮罩 + 机器人红点
-    wrapper.classList.toggle("bot-turn", match.locked);
+    wrapper.classList.toggle("bot-turn", match.locked && match.phase === "playing");
     if (matchOverlay !== null) {
       matchOverlay.remove();
       matchOverlay = null;

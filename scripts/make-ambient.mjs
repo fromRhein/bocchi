@@ -1,11 +1,11 @@
-// 生成开阔户外环境音 public/audio/ambient/open_air.ogg（60 秒无缝循环）
+// 生成开阔户外环境音 public/audio/ambient/open_air.mp3（60 秒无缝循环）
 // 做法：粉红噪声 → 首尾交叉淡化 → 低频化的风声。刻意保持单调：只是一层底噪，
 // 不加鸟叫/水声等可辨识事件，避免从背景里"跳"出来。
 // 依赖：本机 ffmpeg（已在 PATH 中）。
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 
-const OUT = "public/audio/ambient/open_air.ogg";
+const OUT = "public/audio/ambient/open_air.mp3";
 const TMP = ".tmp/wind.wav";
 const LOOP_SECONDS = 60;
 
@@ -38,7 +38,7 @@ run([
 run([
   "-i", TMP,
   "-af", `volume=${MASTER_GAIN}`,
-  "-c:a", "libopus", "-b:a", "48k", "-ac", "2", OUT,
+  "-c:a", "libmp3lame", "-b:a", "128k", "-ac", "2", OUT,
 ]);
 
 console.log("已生成 " + OUT);
