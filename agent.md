@@ -688,6 +688,18 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：`pnpm build` 53 modules（`index-DPEFR-T2.js` 237.63kB、`index-DMpeMqOT.css` 28.70kB）；`pnpm test` 154 passed / 2 skipped；Playwright 三档尺寸截图与计算样式：卡片近黑背景、开始按钮 `opacity:1`、无横向/纵向溢出、pageerror / console.error 空。截图 `preview3d/30-title-black.png` / `31-title-black-landscape.png` / `32-title-black-mobile.png`。
 - **涉及文件**：`src/style.css`、`src/ui/render.ts`、`src/audio/engine.ts`、`scripts/make-sfx.mjs`、`scripts/make-ambient.mjs`、`scripts/sfx-check.mjs`、`scripts/audio-probe.mjs`、`public/audio/**`、`agent.md`。
 
+### 3.32 R38：3D 视觉修复与播放器深色化
+
+- **目标（m04610、m04689、m05105）**：修掉机器人红点偏移、受损要塞浮空、恢复 V2 棋子锈迹、要塞序号 V2 字体居中放大，补回要塞保护范围并加强炮兵/毒气范围；播放器按钮改用 SVG、去掉 emoji，面板改黑底。规则层 rules.ts / game.ts / instant/engine.ts 未改。
+- **红点**：根因在 src/ui/render.ts:884-904 每次 render 重建 .bot-cursor 时先按 2D 格子定位，src/ui/view3d.ts:58-70 随后改写成 3D 投影，而 src/style.css 的 .bot-cursor 带 left/top 0.18s 过渡，截图会拍到红点从 2D 位置飞向 3D 的中途。修法是只在 3D 下禁用过渡：.app.use-3d .bot-cursor { transition: none; }。实测 screenOf(5,8) 为 [518.9017,417.6404]，红点中心 [518.891,417.625]，误差小于 0.02px。
+- **受损要塞**：src/three3d/pieces3d.ts 的 breached（hp<2）既移除北墙，也跳过北侧三个 merlon，避免垛口悬空；塔身从 y .56 降到 .54，cap 从 .90 降到 .88，scorch y .262、crack y .264，全部贴住 base 顶面。近景确认墙头不再浮空。
+- **V2 锈迹**：src/three3d/tex3d.ts 移植 3d/v2 的 iron/paint/steel/brass/olive/wood/rope 采样器与 bakeSurface（颜色+roughness+normal），createMaterials 改用 v2Material；iron .56/ns1.05、paint .04/ns.42、steel .78/ns.85、brass .86/ns.70、olive .06/ns.90、wood .02/ns.75、rope 0/ns.90，paint 取 V2 红 [85,24,14]→[113,36,23]、蓝 [19,39,71]→[31,61,107]。
+- **要塞序号**：保留 V2 的 1024 canvas、Bahnschrift/DIN Alternate 700、暗底 (522,534)+亮面 (512,522)、64 个缺口、14 条划痕；serialTexture 初始字号 980，按 measureText 宽度超过 970 时以 20 递减（下限 380），使单字尽量撑满；pieces3d 的序号平面从 1.86 放大到 1.96，位置 (0,.264,0)，transparent / roughness .82 / metalness 0 / depthWrite false / polygonOffset -2 / renderOrder 3。完整与受损要塞近景均确认数字居中并填充底面。
+- **范围提示**：src/three3d/scene3d.ts 新增 stripeCache、stripeMaterial、zoneBorder；protection 由 .08 提到填充 .17 + 边框 .58（红 0x9a3b30、蓝 0x2f5c99），fire 填充 .64 + 边框 .55 并加 45°条纹（红 0xc0392b、蓝 0x2c5fd0），gas 填充 .62 + 边框 .55 并加 -45°条纹（绿 0x2f9448）；边框 y .065、填充 y .04。实测要塞 8 邻保护圈、炮兵红条纹、毒气绿条纹都清晰可见。
+- **播放器（m05105）**：src/audio/music.ts 新增 musicIcon(name)（music / prev / play / pause / next / close / grip），用 createElementNS 建 24×24 SVG，stroke=currentColor、stroke-width 1.9，play/pause/prev/next 用 currentColor 填充；播放器启动按钮、暂停/播放、上一首/下一首、关闭、列表 grip 全部换成 SVG，按钮不再有 emoji 文本并补 aria-label。src/style.css 追加黑玻璃播放器主题（linear-gradient(158deg,#171c1a,#090b0a 72%,#050606)、暖白文字、金铜描边、金色播放键与滑块），后置覆盖原浅色规则。桌面、390×844 竖屏、844×390 横屏均实拍：竖屏面板 374×291、横屏 320×273，无横向/纵向溢出，面板内 7 个 SVG。
+- **验证**：pnpm build exit 0，53 modules（index-C-0FwnDP.js 244.00kB、index-BYKcTJaT.css 30.54kB、botWorker 37.20kB）；无浏览器并发时 pnpm test 13 文件 11 passed / 2 skipped，154 passed / 2 skipped（此前 10 failed 全是截图并发抢 CPU 导致的 bot/search/tactics 超时，单独重跑全过）；BOCCHI_PORT=4179 node scripts/ui-check3d.mjs exit 0：版本 V0.3、标题卡 1.333、无 3D 开关、160 格回退、首帧 pieces8/calls207/triangles14632、炮兵 arrows5、毒气云 3 后淡出、迷雾 fogged152/fogClouds456/fogOpacity .669、即时制落子；失败 []、pageerror []、console.error []。截图 preview3d/46-cursor-fixed.png、47-player-dark.png、48b-fortress-crop.png、50-intact-serial.png、51-breached-serial.png、53-player-mobile.png、54-player-landscape.png。
+- **涉及文件**：src/audio/music.ts、src/style.css、src/three3d/pieces3d.ts、src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/ui/view3d.ts、agent.md。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -733,3 +745,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R35 | 3D 成为对局本体（删标题页 3D 开关，2D 仅回退）；右侧毛玻璃 HUD + 相机让位，手机竖屏底部抽屉/横屏右侧栏；迷雾/毒气改 3 层体积云并支持 1.05s 渐显/1.3s 渐隐，雾/毒气淡出按真实帧间隔推进；异步 3D 挂载加 disposed 防护；154 单测 / 构建 / 3D 探针 / 15 张截图全过 |
 | R36 | 启动预载页：先流式下载 3D 引擎（`three.min.js`）与全部 21 个音效，完成后再挂标题页；加载页下方的进度条与实时 B/s·KB/s·MB/s、错误重载/2D 兜底；加载期隐藏 2D 棋盘，154 单测 / 构建 / 3D 探针 / 冷缓存限速验证全过 |
 | R37 | 标题页改黑场（近黑玻璃卡片、暖白正文、金色/铜金控件，非对局阶段不再灰按钮）；音效与环境音 OGG→MP3（20+1），运行时、预载、生成器与探针同步；三档尺寸截图、21 个 MP3 浏览器解码、154 单测 / 构建全过 |
+| R38 | 3D 视觉修复：机器人红点禁用 3D 过渡、受损要塞去掉悬空垛口并贴地、棋子恢复 V2 锈迹材质、要塞序号 V2 字体放大居中填充（980px/1.96 平面）、要塞保护与炮兵/毒气范围加粗描边+斜纹；播放器按钮全部改内联 SVG、面板改黑玻璃深色主题；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |

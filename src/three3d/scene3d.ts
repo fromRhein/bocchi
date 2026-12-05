@@ -109,6 +109,7 @@ export async function mountScene3D(
   const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x2f2b23, roughness: 1, metalness: 0 });
   const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x241d16, roughness: 0.88, metalness: 0.04 });
   const flatCache = new Map<string, any>();
+  const stripeCache = new Map<string, any>();
   const linkAssets = new Map<string, any>();
   const jobBars = new Map<string, { fill: any; width: number }>();
   const cooldownBars = new Map<string, { fill: any; width: number }>();
@@ -139,6 +140,75 @@ export async function mountScene3D(
     item.position.set(x, y, z);
     item.renderOrder = 2;
     return item;
+  }
+
+  function stripeMaterial(color: number, angle: number, opacity: number): any {
+    const cacheKey = "stripe:" + color + ":" + angle + ":" + opacity;
+    const found = stripeCache.get(cacheKey);
+    if (found !== undefined) return found;
+    const size = 128;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (ctx === null) throw new Error("无法创建范围条纹画布");
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = "#" + color.toString(16).padStart(6, "0");
+    ctx.translate(size / 2, size / 2);
+    ctx.rotate(angle);
+    for (let offset = -size; offset <= size; offset += 22) {
+      ctx.fillRect(offset, -size, 6, size * 2);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const made = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    stripeCache.set(cacheKey, made);
+    return made;
+  }
+
+  function zoneBorder(cells: Key[], color: number, opacity: number, y: number): any {
+    const visible = new Set(cells);
+    const points: number[] = [];
+    const half = 1.47;
+    for (const key of visible) {
+      const { row, col } = parseKey(key);
+      const pos = worldOf(model.rows, model.cols, key);
+      if (!visible.has(keyOf(row - 1, col))) {
+        points.push(pos.x - half, y, pos.z - half, pos.x + half, y, pos.z - half);
+      }
+      if (!visible.has(keyOf(row + 1, col))) {
+        points.push(pos.x - half, y, pos.z + half, pos.x + half, y, pos.z + half);
+      }
+      if (!visible.has(keyOf(row, col - 1))) {
+        points.push(pos.x - half, y, pos.z - half, pos.x - half, y, pos.z + half);
+      }
+      if (!visible.has(keyOf(row, col + 1))) {
+        points.push(pos.x + half, y, pos.z - half, pos.x + half, y, pos.z + half);
+      }
+    }
+    if (points.length === 0) return null;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    const line = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      }),
+    );
+    line.renderOrder = 3;
+    return line;
   }
 
   function dot(key: Key, radius: number, color: number, opacity: number, y: number): any {
@@ -421,21 +491,41 @@ export async function mountScene3D(
 
     fx.setGas(next.gasFilled.filter((key) => !fogged.has(key)), next.rows, next.cols);
 
-    const zones: Array<[Key[], number, number]> = [
-      [next.protectionRed, 0x9a3b30, 0.08],
-      [next.protectionBlue, 0x2f5c99, 0.08],
-      [next.fireRed, 0xc54a33, 0.17],
-      [next.fireBlue, 0x3c6fbe, 0.17],
-      [next.gasZone, 0x2f9448, 0.13],
+    const zones: Array<{
+      cells: Key[];
+      color: number;
+      fill: number;
+      border: number;
+      angle: number | null;
+    }> = [
+      { cells: next.protectionRed, color: 0x9a3b30, fill: 0.17, border: 0.58, angle: null },
+      { cells: next.protectionBlue, color: 0x2f5c99, fill: 0.17, border: 0.58, angle: null },
+      { cells: next.fireRed, color: 0xc0392b, fill: 0.64, border: 0.55, angle: Math.PI / 4 },
+      { cells: next.fireBlue, color: 0x2c5fd0, fill: 0.64, border: 0.55, angle: Math.PI / 4 },
+      { cells: next.gasZone, color: 0x2f9448, fill: 0.62, border: 0.55, angle: -Math.PI / 4 },
     ];
     for (const zone of zones) {
-      for (const key of zone[0]) {
-        if (fogged.has(key)) continue;
+      const visible = zone.cells.filter((key) => !fogged.has(key));
+      if (visible.length === 0) continue;
+      for (const key of visible) {
         const pos = worldOf(next.rows, next.cols, key);
-        const item = groundPlane(2.94, 2.94, zone[1], zone[2], 0.04);
+        const item =
+          zone.angle === null
+            ? groundPlane(2.94, 2.94, zone.color, zone.fill, 0.04)
+            : new THREE.Mesh(
+                (() => {
+                  const geometry = new THREE.PlaneGeometry(2.94, 2.94);
+                  geometry.rotateX(-Math.PI / 2);
+                  return geometry;
+                })(),
+                stripeMaterial(zone.color, zone.angle, zone.fill),
+              );
         item.position.set(pos.x, 0.04, pos.z);
+        item.renderOrder = 2;
         overlayGroup.add(item);
       }
+      const border = zoneBorder(visible, zone.color, zone.border, 0.065);
+      if (border !== null) overlayGroup.add(border);
     }
 
     for (const key of next.hints) overlayGroup.add(dot(key, 0.28, 0xffd34a, 0.9, 0.075));

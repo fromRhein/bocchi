@@ -192,9 +192,9 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
       [-1.05, Math.PI / 2, 0],
       [1.05, Math.PI / 2, 0],
     ];
+    const breached = spec.hp < 2;
     walls.forEach((wall, index) => {
-      const damaged = spec.hp < 2 && index === 0;
-      if (damaged) return;
+      if (breached && index === 0) return;
       const item = mesh(wallGeometry, ownerMat(spec.owner), wall[0], 0.5, wall[2]);
       item.rotation.y = wall[1];
       additive(group, item);
@@ -202,20 +202,21 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
     const towerGeometry = cached("fortress-tower", () => new THREE.CylinderGeometry(0.22, 0.24, 0.56, 18));
     const capGeometry = cached("fortress-cap", () => new THREE.CylinderGeometry(0.27, 0.27, 0.12, 18));
     [[-0.95, -0.95], [0.95, -0.95], [-0.95, 0.95], [0.95, 0.95]].forEach((corner, index) => {
-      if (spec.hp < 2 && index === 1) return;
-      additive(group, mesh(towerGeometry, mats.iron, corner[0], 0.56, corner[1]));
-      additive(group, mesh(capGeometry, ownerMat(spec.owner), corner[0], 0.9, corner[1]));
+      if (breached && index === 1) return;
+      additive(group, mesh(towerGeometry, mats.iron, corner[0], 0.54, corner[1]));
+      additive(group, mesh(capGeometry, ownerMat(spec.owner), corner[0], 0.88, corner[1]));
     });
     const merlonGeometry = cached("fortress-merlon", () => new THREE.BoxGeometry(0.2, 0.16, 0.2));
     for (const x of [-0.55, 0, 0.55]) {
-      additive(group, mesh(merlonGeometry, mats.iron, x, 0.82, -1.02));
+      // 北墙被打穿时，墙头的垛口也必须一起消失，不能悬在空中
+      if (!breached) additive(group, mesh(merlonGeometry, mats.iron, x, 0.82, -1.02));
       additive(group, mesh(merlonGeometry, mats.iron, x, 0.82, 1.02));
     }
     for (const z of [-0.55, 0, 0.55]) {
       additive(group, mesh(merlonGeometry, mats.iron, -1.02, 0.82, z));
       additive(group, mesh(merlonGeometry, mats.iron, 1.02, 0.82, z));
     }
-    if (spec.hp < 2) {
+    if (breached) {
       const scorch = mesh(
         cached("fortress-scorch", () => {
           const geometry = new THREE.CircleGeometry(0.5, 24);
@@ -224,25 +225,31 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
         }),
         new THREE.MeshBasicMaterial({ color: 0x151312, transparent: true, opacity: 0.55, depthWrite: false }),
         0.2,
-        0.27,
+        0.262,
         -0.25,
       );
       additive(group, scorch);
-      const crack = mesh(cached("fortress-crack", () => new THREE.BoxGeometry(0.08, 0.02, 0.9)), mats.dark, 0.1, 0.275, 0.05);
+      const crack = mesh(cached("fortress-crack", () => new THREE.BoxGeometry(0.08, 0.02, 0.9)), mats.dark, 0.1, 0.264, 0.05);
       crack.rotation.y = 0.4;
       additive(group, crack);
     }
     if (spec.serial !== undefined && spec.serial !== "") {
+      // 第二版字体；平面铺满墙内地面并严格居中
       const plate = new THREE.Mesh(
-        cached("fortress-plate", () => new THREE.PlaneGeometry(0.64, 0.64)),
-        new THREE.MeshBasicMaterial({
+        cached("fortress-plate", () => new THREE.PlaneGeometry(1.96, 1.96)),
+        new THREE.MeshStandardMaterial({
           map: serialTexture(THREE, spec.serial),
           transparent: true,
+          roughness: 0.82,
+          metalness: 0,
           depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
         }),
       );
       plate.rotation.x = -Math.PI / 2;
-      plate.position.set(0, 0.272, 0.22);
+      plate.position.set(0, 0.264, 0);
+      plate.renderOrder = 3;
       additive(group, plate);
     }
     return group;

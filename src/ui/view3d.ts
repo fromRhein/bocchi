@@ -1,7 +1,7 @@
 /** 回合制 3D 视图：复用 2D 的侧栏与按钮，只把棋盘换成 WebGL */
 import type { GameState } from "../game/game";
 import type { Direction8, Orientation } from "../game/types";
-import { parseKey } from "../three3d/board3d";
+import { keyOf, parseKey } from "../three3d/board3d";
 import { buildTurnModel } from "../three3d/model3d";
 import type { SceneHandle } from "../three3d/scene3d";
 import { mountScene3D } from "../three3d/scene3d";
@@ -55,6 +55,20 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     }
   };
 
+  // 2D 的红点按 2D 棋盘格定位；3D 下必须重新投影到 WebGL 画面
+  const syncCursor = (): void => {
+    if (latest === null || scene === null || app === null) return;
+    const cursor = latest.match.cursor;
+    if (cursor === null || cursor.kind !== "cell") return;
+    const dot = app.querySelector<HTMLElement>(".bot-cursor");
+    if (dot === null) return;
+    const point = scene.screenOf(keyOf(cursor.coord.row, cursor.coord.col));
+    if (point === null) return;
+    const box = app.getBoundingClientRect();
+    dot.style.left = `${point.x - box.left}px`;
+    dot.style.top = `${point.y - box.top}px`;
+  };
+
   const start = (): void => {
     if (scene !== null || starting || failed || viewport === null || latest === null) return;
     starting = true;
@@ -88,6 +102,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
           screenOf: (key: string) => scene?.screenOf(key as never) ?? null,
         };
         apply();
+        syncCursor();
       })
       .catch((error: unknown) => {
         starting = false;
@@ -105,6 +120,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
       latest = { state, match };
       if (sceneWanted(match)) start();
       apply();
+      syncCursor();
     },
     destroy(): void {
       disposed = true;

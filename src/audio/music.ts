@@ -16,6 +16,53 @@ function trackName(file: string): string {
   return file.replace(/\.[^.]+$/, "");
 }
 
+/** 播放器只使用内联 SVG，不依赖字体里的 emoji/符号 */
+type MusicIcon = "music" | "prev" | "play" | "pause" | "next" | "close" | "grip";
+
+function musicIcon(name: MusicIcon): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "music-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const add = (tag: string, attrs: Record<string, string>): void => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    svg.append(node);
+  };
+
+  if (name === "music") {
+    add("path", { d: "M9 18V5l12-2v13" });
+    add("circle", { cx: "6", cy: "18", r: "3" });
+    add("circle", { cx: "18", cy: "16", r: "3" });
+  } else if (name === "play") {
+    add("path", { d: "M7 4.5v15l13-7.5z", fill: "currentColor", stroke: "none" });
+  } else if (name === "pause") {
+    add("rect", { x: "6", y: "4", width: "4", height: "16", rx: "1", fill: "currentColor", stroke: "none" });
+    add("rect", { x: "14", y: "4", width: "4", height: "16", rx: "1", fill: "currentColor", stroke: "none" });
+  } else if (name === "prev") {
+    add("path", { d: "M19 20 9 12l10-8z", fill: "currentColor", stroke: "none" });
+    add("path", { d: "M5 19V5" });
+  } else if (name === "next") {
+    add("path", { d: "M5 4l10 8-10 8z", fill: "currentColor", stroke: "none" });
+    add("path", { d: "M19 5v14" });
+  } else if (name === "close") {
+    add("path", { d: "M18 6 6 18M6 6l12 12" });
+  } else {
+    for (const cy of ["7", "12", "17"]) {
+      add("circle", { cx: "9", cy, r: "1.3", fill: "currentColor", stroke: "none" });
+      add("circle", { cx: "15", cy, r: "1.3", fill: "currentColor", stroke: "none" });
+    }
+  }
+  return svg;
+}
+
 /** 默认音量；不持久化，每次启动都是 0.3 */
 const DEFAULT_VOLUME = 0.3;
 
@@ -175,8 +222,9 @@ class MusicPlayer {
     const node = document.createElement("button");
     node.type = "button";
     node.className = "action-button ghost music-launch";
-    node.textContent = "♪";
+    node.replaceChildren(musicIcon("music"));
     node.title = "音乐";
+    node.setAttribute("aria-label", "音乐");
     node.dataset.action = "music";
     node.addEventListener("click", () => this.togglePanel());
     return node;
@@ -189,8 +237,10 @@ class MusicPlayer {
       this.titleEl.textContent = trackName(this.tracks[this.index]?.file ?? "");
     }
     if (this.playButton !== null) {
-      this.playButton.textContent = element !== null && !element.paused ? "⏸" : "▶";
-      this.playButton.title = element !== null && !element.paused ? "暂停" : "播放";
+      const playing = element !== null && !element.paused;
+      this.playButton.replaceChildren(musicIcon(playing ? "pause" : "play"));
+      this.playButton.title = playing ? "暂停" : "播放";
+      this.playButton.setAttribute("aria-label", playing ? "暂停" : "播放");
     }
     if (this.volumeEl !== null) this.volumeEl.value = String(Math.round(this.volume * 100));
     if (this.volumeValueEl !== null) this.volumeValueEl.textContent = Math.round(this.volume * 100) + "%";
@@ -240,8 +290,9 @@ class MusicPlayer {
     const close = document.createElement("button");
     close.type = "button";
     close.className = "music-close";
-    close.textContent = "×";
+    close.replaceChildren(musicIcon("close"));
     close.title = "关闭";
+    close.setAttribute("aria-label", "关闭");
     close.addEventListener("click", () => this.closePanel());
     head.append(close);
 
@@ -254,15 +305,17 @@ class MusicPlayer {
     const prev = document.createElement("button");
     prev.type = "button";
     prev.className = "music-button";
-    prev.textContent = "⏮";
+    prev.replaceChildren(musicIcon("prev"));
     prev.title = "上一首";
+    prev.setAttribute("aria-label", "上一首");
     prev.addEventListener("click", () => this.prev());
 
     const play = document.createElement("button");
     play.type = "button";
     play.className = "music-button music-play";
-    play.textContent = "▶";
+    play.replaceChildren(musicIcon("play"));
     play.title = "播放";
+    play.setAttribute("aria-label", "播放");
     play.addEventListener("click", () => {
       if (this.element !== null && !this.element.paused) this.pause();
       else this.play();
@@ -272,8 +325,9 @@ class MusicPlayer {
     const next = document.createElement("button");
     next.type = "button";
     next.className = "music-button";
-    next.textContent = "⏭";
+    next.replaceChildren(musicIcon("next"));
     next.title = "下一首";
+    next.setAttribute("aria-label", "下一首");
     next.addEventListener("click", () => this.next());
 
     controls.append(prev, play, next);
@@ -347,7 +401,9 @@ class MusicPlayer {
       row.dataset.position = String(position);
       if (trackIndex === this.index) row.classList.add("active");
 
-      const grip = this.makeText("span", "music-grip", "⋮⋮");
+      const grip = document.createElement("span");
+      grip.className = "music-grip";
+      grip.append(musicIcon("grip"));
       const name = this.makeText("span", "music-name", trackName(track.file));
       row.append(grip, name);
 
