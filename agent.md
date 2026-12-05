@@ -409,6 +409,10 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **即时制按钮点击双响（R28）**：即时制有独立的 `finishInstantAction` 音效链，文档级 click 在 `match.mode === "instant"` 时必须直接返回；规则 / 重开 / 取消等没有规则层事件的按钮由 `ui.ts` 自己补 `playNote`。
 - **旧策略文档写了不存在的文件（R28）**：R28 落地是 `src/instant/engine.ts`、`bot.ts`、`ui.ts`，没有 `types.ts` / `view.ts`；归档时以实际文件为准，不能照抄规划稿。
 
+- **无头浏览器 rAF 太慢会把渐隐拖成慢动作（R35）**：SWIFTSHADER 下 2.4s 只有 2-3 帧，`scene3d.tick` 若只把 `delta` 截到 0.05 再推进 fade，1.05s 动画实际要几十秒；粒子仍用截断的 `delta`，雾/毒气渐隐必须另传 `rawDelta` 给 `fx.update(dt, fadeDt)`，否则探针与真机后台标签页都会看到「雾不散」。
+- **portrait 媒体查询会盖掉 landscape（R35）**：`@media (max-width:900px)` 写在 `(max-width:900px) and (orientation:landscape)` 之后时，手机横屏仍套底部抽屉、棋盘被压成一条；后写的 portrait 规则必须显式加 `orientation: portrait`。
+- **3D 异步挂载可能晚于视图销毁（R35）**：WebGL 初始化 Promise 在退出对局后才 resolve 时，旧的 `.then` 会把画布重新挂到已卸载的视图；`mountGame3D` / `mountInstant3D` 用 `disposed` 标记，resolve 后先 `handle.destroy()` 再返回。
+
 ### 3.9 部署与公网访问
 
 本地 dev server 只监听 127.0.0.1，远程成员无法直连。三条对外路径：
@@ -635,6 +639,8 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 
 ### 3.28 R34：第二版 3D 并入主程序（v0.3，战场特效版）
 
+> R35 起 3D 是唯一对局渲染，标题页「3D绘图」开关已删除；迷雾/毒气改为 3 层云并支持渐隐，`fx.update` 接收真实帧间隔。本节保留 R34 当时形态。
+
 - **目标与边界**：2D 仍是默认渲染；抽签页「3D绘图」开关在回合制与即时制都可用。3D 只是观察与输入层，`GameState` / `InstantState` 只读，操作全部回原 handlers；`src/game/rules.ts`、`src/game/game.ts`、`src/instant/engine.ts` 的规则判定一行未改。V2 素材目录 `3d/` 仅作参考，主程序自带 `public/vendor/three.min.js`（r147 UMD，607,784 bytes），无 npm 依赖、运行时不联网。
 - **新增文件**：`public/vendor/three.min.js`；`src/three3d/three-loader.ts`（动态插 `BASE_URL + vendor/three.min.js`，单例 Promise）、`tex3d.ts`（程序化战场泥地/暗卡其棋盘/锈铁/珐琅/木纹/序号/虚线贴图与材质池）、`kit3d.ts`（环/圆角方/多边形挤出、梁、柱、箭头、朝向角）、`pieces3d.ts`（棋子与铁路建模）、`board3d.ts`（世界坐标、`BoardModel`、key 与格坐标换算）、`model3d.ts`（2D 状态 → `BoardModel`）、`scene3d.ts`（场景/相机/拾取/HUD/补给线/战场残骸/箭头）、`fx3d.ts`（体积雾、毒气云、爆炸、炮口焰、曳光、尘土、要塞坍塌、余烬/烟柱与焦痕）、`three3d.css`（3D 暗角）；`src/ui/view3d.ts`、`src/ui/instant3d.ts`；`scripts/ui-check3d.mjs`（无截图 3D 冒烟）、`scripts/shot3d.mjs`（临时截图，产物 `preview3d/` 不入库）。
 - **开关与挂载**：`VERSION_LABEL` 改为 `V0.3 测试版`。抽签页战争迷雾行下方新增 `input[data-use3d=toggle]`（label `.use3d-toggle`，文案「3D绘图」，两种模式都显示，默认 `match.use3d=false`）；`onUse3dChange` 只在 `phase==="draw"` 时生效。3D 场景只在 `match.use3d===true && match.phase!=="draw"` 时挂载，抽签页始终 2D；回合制 `mountGame3D` 内部先 `mountGame`，3D 就绪后给 `.app` 加 `use-3d`，`.app.use-3d .board` 改 `visibility:hidden; pointer-events:none`，画布叠在 viewport 上。2D 的滚轮与触摸 pointerdown 回调在 `closest(".app.use-3d")` 命中时直接 return，避免双份缩放。退出/重开先 `view.destroy()`，销毁 renderer、rAF、fx 粒子与监听并清 `window.__bocchi3d`；再次进入重新建场景。
@@ -651,6 +657,21 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **回退**：`mountScene3D` 加载 three 或建 WebGLRenderer 失败时只 `console.warn("3D 场景初始化失败，保持 2D")` 并移除 `use-3d` 类，2D 棋盘立即可用；`failed` 标记阻止同一视图内反复重试，重新进入对局会重挂。
 - **验证**：`pnpm test` 13 文件 11 passed / 2 skipped，154 passed / 2 skipped（另一次与 3D 截图并发时出现 rule 与 bot 超时，单独重跑通过，属 CPU 竞争）。`pnpm build` exit 0，51 modules（`index-B1Kmjxfi.js` 231.92kB、`index-B6d1RwrQ.css` 21.46kB、`botWorker` 37.20kB），`tsc --noEmit` 通过。`BOCCHI_PORT=4179 node scripts/ui-check3d.mjs` exit 0：版本 V0.3、卡片 1.333、3D 开关默认关、2D 160 格、音乐 v0.3→v0.2、首帧 pieces8/fogged0/links2/calls189/triangles14296/smokeColumns20、pan0、滚轮 0.321、放大后拖动、缩回全瞰、点 3D 步兵得 `["bomb","upgrade"]`、回合制炮兵 palette→hint→arrows5→箭头落子、退出画布移除、迷雾 pieces4/fogged152/links1/fogClouds760/calls905、即时制 palette→place→hint→arrows5→箭头落子；pageerror/console.error 均空。`pnpm ui-check` exit 0、pageErrors=[]（「开炮按钮已移除」0、迷雾中直接点目标 hp→null、即时制直接点目标 hp 1→null）。截图脚本 15 张无 pageerror：棋盘/模型特写/毒气/炮兵/爆炸/要塞坍塌/浓雾/手机横屏均人工核对。
 - **涉及文件**：`src/main.ts`、`src/ui/render.ts`、`src/instant/ui.ts`、`src/style.css`、`src/audio/music.ts`、`scripts/ui-check.mjs`、`scripts/ui-check3d.mjs`、`scripts/shot3d.mjs`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`src/three3d/*`、`public/vendor/three.min.js`、`agent.md`。
+
+### 3.29 R35：3D 本体、毛玻璃 HUD 与雾消散动画
+
+- **目标与边界（m03567）**：把 3D 从「可选观察层」提升为对局本体；标题页删掉「3D绘图」开关，进入对局即 3D。2D 棋盘只保留为 WebGL 初始化失败的回退，正常对局不显示；2D 的侧栏 DOM 仍复用，但外观全部改为浮在战场上的毛玻璃 HUD。规则层 `rules.ts` / `game.ts` / `instant/engine.ts` 一行未改。
+- **强制 3D（需求 2）**：`src/main.ts` 删 `MatchView.use3d` 与 `onUse3dChange`；`mountInstant3D` 去掉 use3d 参数。`src/ui/render.ts` 删标题页 checkbox（原 :834-846）与 `GameHandlers.onUse3dChange`。`src/ui/view3d.ts` 的 `sceneWanted(match) = match.phase !== "draw"`；`src/ui/instant3d.ts` 挂载即建场景。场景就绪后才给 `.app` 加 `use-3d`，失败时 `console.warn` 并保持 2D。
+- **毛玻璃 HUD（需求 1）**：`src/style.css` 末尾 R35 块把 `.app.use-3d` 设为 `padding:0`、背景 `#090b0d`，`.layout` / `.board-viewport` 绝对铺满；`.side` / `.instant-side` 绝对定位右上、宽 312、`max-height:calc(100dvh - 24px)`、`backdrop-filter:blur(18px) saturate(1.12)`、暗橄榄渐变 `rgba(38,43,38,.7)→rgba(11,14,13,.62)`、1px `rgba(218,213,192,.22)` 边、16px 圆角与内外阴影；palette、行动按钮、消息、即时制 AP/进度条、结束遮罩统一浅色玻璃 + 金色高亮，主按钮橄榄绿。桌面面板只占内容高（约 312×332），棋盘不再被整栏挤窄。
+- **手机布局**：`@media (max-width:900px) and (orientation:portrait)` 改底部抽屉 `left/right/bottom:8px`、`max-height:44dvh`；`@media (max-width:900px) and (orientation:landscape)` 改右侧 304px 竖栏。注意两条媒体查询顺序：后写的 portrait 规则会覆盖先写的 landscape，portrait 必须显式带 `orientation: portrait`。
+- **相机让位**：`src/three3d/scene3d.ts` 新增 `SceneOptions { insetRight?: () => number; insetBottom?: () => number }`，`mountScene3D(host, initial, callbacks, options)`。`fitDistance()` 用 `usableWidth=max(220,hostWidth-insetRight)`、`usableHeight=max(200,hostHeight-insetBottom)`；`updateCamera` 用 `worldPerPixel=(2*dist*tan(FOV/2))/hostHeight` 把 `insetRight/2`、`insetBottom/2` 换算成相机偏移，棋盘居中于 HUD 之外的可视区。桌面 insetRight=336；手机竖屏 bottom=`min(46vh,380)`；手机横屏 right=320，`view3d` 与 `instant3d` 共用同一组判定。
+- **雾/毒气渐隐（需求 3）**：`src/three3d/fx3d.ts` 把云拆成环境 `Cloud` 与 `EffectCloud`（material/key/rows/cols/baseOpacity/baseScale/fade/target）。`setClouds` 同尺寸按 key 差分：旧 key `target=0`，新 key 以 `opacity=0, scale=baseScale*0.55, fade=0, target=1` 淡入；尺寸变化才整体清空。`advanceCloud` 用 1.05s 显 / 1.3s 隐推进 fade，smoothstep 后 opacity=`baseOpacity*eased`，fog scale=`baseScale*(0.55+0.45*eased)`，gas 再乘脉动；`fade=0 && target=0` 时移除并 dispose。层数从 5 降到 3 控制性能：fog `[0.78,0.68,0.56]`、y .1/.68/1.26、scale 5.4-6.4、xz±1.5；gas `[0.8,0.7,0.58]`、y .24/.76/1.28、xz±1.3；`renderOrder` 24/20，`depthTest=false`。
+- **真实时间与低帧率**：`scene3d.tick` 先取 `rawDelta`，再用 `delta=min(0.05,rawDelta)` 推进粒子，并把 `rawDelta` 传给 `fx.update(delta, rawDelta)`；`Fx3DHandle.update: (dt, fadeDt?)` 只在雾/毒气淡入淡出时用 `cloudStep=min(1,max(0,fadeDt))`。这样无头浏览器 rAF 只有 2-3 帧/2.4s 时，1.05s 渐显仍按真实时间完成，不会把动画拖成几十秒。
+- **异步生命周期**：`mountGame3D` / `mountInstant3D` 增加 `disposed`；`destroy()` 置位并清场景。WebGL 挂载 Promise 在 destroy 后才 resolve 时直接 `handle.destroy()`，不把已卸载视图重新标成 `use-3d`。
+- **调试字段清理**：最终 `info()` 只保留 `fogOpacity/gasOpacity` 等可观测值，临时 `fogFade/gasFade/fogBase/gasBase/updateCalls/lastDt` 与 `scripts/fade-debug.mjs` 已删除；`scripts/shot3d.mjs` 的截图超时设为 90s，雾放大滚轮从 -650 改 -420，避免无头 SWIFTSHADER 全屏雾过绘制超时。
+- **验证**：`pnpm build` exit 0，51 modules（`index-CRfSsu4v.js` 233.073kB、`index-uIQgcnin.css` 26.472kB、`botWorker-CYu6Ei6b.js` 37.201kB）；`pnpm test` 13 文件 11 passed / 2 skipped，154 passed / 2 skipped。`BOCCHI_PORT=4179 node scripts/ui-check3d.mjs` exit 0：标题页 0 个 3D 开关、对局 160 格 + canvas + `use-3d`、音乐 v0.3→v0.2、首帧 pieces8/fogged0/links2/calls202/triangles14504、滚轮/拖动/缩回、点 3D 步兵、炮兵 arrows5→horizontal、毒气 gasClouds3→0 且 gasOpacity 峰值约 0.69、迷雾 fogged152/pieces4/links1/fogClouds456/fogOpacity约0.67/calls约616/triangles约9978、即时制落子成功；pageerror 与 console.error 均空。`BOCCHI_PORT=4180 node scripts/shot3d.mjs` 15 张全部成功、pageerrors []，人工复核桌面 HUD、手机横屏右侧栏、浓雾与雾放大。
+- **退役说明**：旧 `pnpm ui-check` 是 2D DOM 点击流程，3D 成为默认后 `.cell` 不可点击，已不再作为 R35 验收；2D 回退实测：拦截 `vendor/three.min.js` 后 `use-3d=false`、canvas=0、160 个 `.cell` 可见、棋盘 1084×679、仍可正常落子（棋子 8→9）；控制台只有预期的「3D 场景初始化失败，保持 2D」警告。
+- **涉及文件**：`src/main.ts`、`src/ui/render.ts`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`src/style.css`、`src/three3d/scene3d.ts`、`src/three3d/fx3d.ts`、`scripts/ui-check3d.mjs`、`scripts/shot3d.mjs`、`agent.md`。
 
 ### 3.11 版本记录
 
@@ -694,3 +715,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R32 | 抽签页左栏紧凑排版、设置项均匀分布、README 高度收紧；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |
 | R33 | 开始弹窗改 3:4 竖版并重排 README；移除行动菜单 / 即时制选中面板的取消按钮，同格再点取消（机器人重放走 fromBot 跳过）；即时制选中炮兵 / 毒气显示火力与毒气范围；即时制放置改用棋盘浮层选朝向（4 / 8 箭头）；154 单测 / 构建 / ui-check 全过 |
 | R34 | 第二版 3D 并入主程序（v0.3，战场特效版）：抽签页「3D绘图」开关；V2 形态炮兵双漆杆/毒气 V 形墙；5 层体积迷雾与毒气云、爆炸/炮击曳光/炮口焰/移动尘土/要塞坍塌/焦痕；战场残骸与暗角；俯视缩放相机、补给线、提示与 3D 朝向箭头；版本 V0.3、4:3 双栏 + 手机横屏标题页、音乐 v0.3 起播、两模式炮兵直射并移除开炮按钮；154 单测 / 构建 / 3D 探针 / 2D ui-check 全过 |
+| R35 | 3D 成为对局本体（删标题页 3D 开关，2D 仅回退）；右侧毛玻璃 HUD + 相机让位，手机竖屏底部抽屉/横屏右侧栏；迷雾/毒气改 3 层体积云并支持 1.05s 渐显/1.3s 渐隐，雾/毒气淡出按真实帧间隔推进；异步 3D 挂载加 disposed 防护；154 单测 / 构建 / 3D 探针 / 15 张截图全过 |

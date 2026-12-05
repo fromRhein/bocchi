@@ -17,6 +17,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   let scene: SceneHandle | null = null;
   let starting = false;
   let failed = false;
+  let disposed = false;
   let latest: { state: GameState; match: MatchView } | null = null;
 
   const viewerOf = (state: GameState, match: MatchView): "red" | "blue" | null => {
@@ -24,7 +25,15 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     return match.humanSide ?? state.currentPlayer;
   };
 
-  const sceneWanted = (match: MatchView): boolean => match.use3d === true && match.phase !== "draw";
+  const sceneWanted = (match: MatchView): boolean => match.phase !== "draw";
+
+  // 右侧毛玻璃侧栏在桌面占 312px；手机改为底部抽屉
+  const narrowScreen = (): boolean => window.innerWidth <= 900;
+  const landscapeScreen = (): boolean => window.innerWidth > window.innerHeight;
+  const hudInsetRight = (): number =>
+    window.innerWidth > 900 ? 336 : narrowScreen() && landscapeScreen() ? 320 : 0;
+  const hudInsetBottom = (): number =>
+    narrowScreen() && !landscapeScreen() ? Math.min(window.innerHeight * 0.46, 380) : 0;
 
   const stop = (): void => {
     scene?.destroy();
@@ -60,8 +69,13 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         else handlers.onOrientation(value as Direction8);
       },
       onCancel: () => handlers.onCancel(),
-    })
+    }, { insetRight: hudInsetRight, insetBottom: hudInsetBottom })
       .then((handle) => {
+        if (disposed) {
+          handle.destroy();
+          starting = false;
+          return;
+        }
         handle.canvas.classList.add("scene3d-canvas");
         scene = handle;
         starting = false;
@@ -74,6 +88,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
       .catch((error: unknown) => {
         starting = false;
         failed = true;
+        if (disposed) return;
         console.warn("3D 场景初始化失败，保持 2D", error);
         app?.classList.remove("use-3d");
       });
@@ -87,6 +102,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
       apply();
     },
     destroy(): void {
+      disposed = true;
       stop();
       app?.classList.remove("use-3d");
     },

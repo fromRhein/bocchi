@@ -16,6 +16,12 @@ export interface SceneCallbacks {
   onCancel?: () => void;
 }
 
+/** 右侧/底部浮层占用的屏幕像素；棋盘会避开这些区域 */
+export interface SceneOptions {
+  insetRight?: () => number;
+  insetBottom?: () => number;
+}
+
 export interface SceneHandle {
   canvas: HTMLCanvasElement;
   render: (model: BoardModel) => void;
@@ -43,6 +49,7 @@ export async function mountScene3D(
   host: HTMLElement,
   initial: BoardModel,
   callbacks: SceneCallbacks,
+  options: SceneOptions = {},
 ): Promise<SceneHandle> {
   const THREE = (await loadThree()) as ThreeModule;
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -162,6 +169,8 @@ export async function mountScene3D(
   let builtRows = 0;
   let builtCols = 0;
   let aspect = 1;
+  let hostWidth = 1;
+  let hostHeight = 1;
   let fit = 100;
   let panX = 0;
   let panZ = 0;
@@ -170,6 +179,26 @@ export async function mountScene3D(
   let disposed = false;
   let signature = "";
   let frame = 0;
+
+  /** 给棋盘让出右侧毛玻璃栏和手机底部抽屉，像素值由视图层提供 */
+  function hudInsetRight(): number {
+    return clamp(options.insetRight?.() ?? 0, 0, Math.max(0, hostWidth * 0.45));
+  }
+
+  function hudInsetBottom(): number {
+    return clamp(options.insetBottom?.() ?? 0, 0, Math.max(0, hostHeight * 0.55));
+  }
+
+  /** 把棋盘完整塞进未被 HUD 遮住的区域，同时保持正上方全瞰 */
+  function fitDistance(): number {
+    const usableWidth = Math.max(220, hostWidth - hudInsetRight());
+    const usableHeight = Math.max(200, hostHeight - hudInsetBottom());
+    const tan = Math.tan((FOV * Math.PI) / 360);
+    return Math.max(
+      ((builtCols * CELL) / 2 + 1.7) * hostHeight / (tan * usableWidth),
+      ((builtRows * CELL) / 2 + 1.7) * hostHeight / (tan * usableHeight),
+    );
+  }
 
   /** 战场外围：焦坑、沙袋、铁丝网、烧焦树桩、弹药箱与弹壳 */
   function addBattlefieldProps(width: number, depth: number): void {
@@ -328,12 +357,9 @@ export async function mountScene3D(
     key.shadow.camera.far = 160;
     key.shadow.camera.updateProjectionMatrix();
 
-    fit = Math.max(
-      (depth / 2 + 1.7) / Math.tan((FOV * Math.PI) / 360),
-      (width / 2 + 1.7) / (Math.tan((FOV * Math.PI) / 360) * aspect),
-    );
     builtRows = rows;
     builtCols = cols;
+    fit = fitDistance();
   }
 
   function railwayConnections(key: Key, set: Set<string>): { n: boolean; e: boolean; s: boolean; w: boolean } {
@@ -720,18 +746,25 @@ export async function mountScene3D(
       panX = clamp(panX, -limitX, limitX);
       panZ = clamp(panZ, -limitZ, limitZ);
     }
-    camera.position.set(panX, Math.sin(elev) * dist, panZ + Math.cos(elev) * dist);
+    // 棋盘中心从整屏中心往 HUD 反方向挪，保证浮层不压住棋盘
+    const worldPerPixel = (2 * dist * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, hostHeight);
+    const shiftX = (hudInsetRight() / 2) * worldPerPixel;
+    const shiftZ = (hudInsetBottom() / 2) * worldPerPixel;
+    camera.position.set(panX + shiftX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
     camera.up.set(0, 0, -1);
-    camera.lookAt(panX, 0, panZ);
+    camera.lookAt(panX + shiftX, 0, panZ + shiftZ);
   }
 
   function resize(): void {
     const width = host.clientWidth || window.innerWidth;
     const height = host.clientHeight || window.innerHeight;
+    hostWidth = width;
+    hostHeight = height;
     renderer.setSize(width, height, false);
     canvas.style.width = "100%";
     canvas.style.height = "100%";
     aspect = height > 0 ? width / height : 1;
+    fit = fitDistance();
     updateCamera();
   }
 
@@ -889,12 +922,13 @@ export async function mountScene3D(
   function tick(now: number): void {
     if (disposed) return;
     frame = requestAnimationFrame(tick);
-    const delta = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+    const rawDelta = Math.max(0, (now - lastTime) / 1000);
+    const delta = Math.min(0.05, rawDelta);
     lastTime = now;
     elapsed += delta;
     t += (targetT - t) * Math.min(1, delta * 9);
     updateCamera();
-    fx.update(delta);
+    fx.update(delta, rawDelta);
 
     for (const item of billboards) {
       const flow = item.userData.flow;

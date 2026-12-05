@@ -12,7 +12,6 @@ export function mountInstant3D(
   root: HTMLElement,
   state: InstantState,
   handlers: InstantHandlers,
-  use3d: boolean,
 ): InstantView {
   const base = mountInstant(root, state, handlers);
   const viewport = root.querySelector<HTMLElement>(".board-viewport");
@@ -20,13 +19,22 @@ export function mountInstant3D(
   let scene: SceneHandle | null = null;
   let starting = false;
   let failed = false;
+  let disposed = false;
+
+  // 与回合制共用同一套毛玻璃浮层布局
+  const narrowScreen = (): boolean => window.innerWidth <= 900;
+  const landscapeScreen = (): boolean => window.innerWidth > window.innerHeight;
+  const hudInsetRight = (): number =>
+    window.innerWidth > 900 ? 336 : narrowScreen() && landscapeScreen() ? 320 : 0;
+  const hudInsetBottom = (): number =>
+    narrowScreen() && !landscapeScreen() ? Math.min(window.innerHeight * 0.46, 380) : 0;
 
   const apply = (): void => {
-    app?.classList.toggle("use-3d", use3d && scene !== null);
-    if (scene !== null && use3d) scene.render(buildInstantModel(state));
+    app?.classList.toggle("use-3d", scene !== null);
+    if (scene !== null) scene.render(buildInstantModel(state));
   };
 
-  if (use3d && viewport !== null) {
+  if (viewport !== null) {
     starting = true;
     mountScene3D(viewport, buildInstantModel(state), {
       onCell: (key) => handlers.onCellClick(parseKey(key)),
@@ -39,8 +47,13 @@ export function mountInstant3D(
         handlers.onOrientation(facing as never);
       },
       onCancel: () => handlers.onAction("cancel"),
-    })
+    }, { insetRight: hudInsetRight, insetBottom: hudInsetBottom })
       .then((handle) => {
+        if (disposed) {
+          handle.destroy();
+          starting = false;
+          return;
+        }
         handle.canvas.classList.add("scene3d-canvas");
         scene = handle;
         starting = false;
@@ -53,6 +66,7 @@ export function mountInstant3D(
       .catch((error: unknown) => {
         starting = false;
         failed = true;
+        if (disposed) return;
         console.warn("3D 场景初始化失败，保持 2D", error);
         app?.classList.remove("use-3d");
       });
@@ -65,6 +79,7 @@ export function mountInstant3D(
       apply();
     },
     destroy(): void {
+      disposed = true;
       scene?.destroy();
       scene = null;
       (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;

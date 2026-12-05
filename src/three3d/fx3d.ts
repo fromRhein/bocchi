@@ -4,7 +4,7 @@ import type { Key } from "./board3d";
 type ThreeModule = Record<string, any>;
 
 export interface Fx3DHandle {
-  update: (dt: number) => void;
+  update: (dt: number, fadeDt?: number) => void;
   setFog: (keys: Key[], rows: number, cols: number) => void;
   setGas: (keys: Key[], rows: number, cols: number) => void;
   blast: (key: Key, rows: number, cols: number, scale: number) => void;
@@ -80,6 +80,17 @@ interface Cloud {
   phase: number;
   sway: number;
   speed: number;
+}
+
+interface EffectCloud extends Cloud {
+  material: any;
+  key: Key;
+  rows: number;
+  cols: number;
+  baseOpacity: number;
+  baseScale: number;
+  fade: number;
+  target: number;
 }
 
 function hash(x: number, y: number, seed: number): number {
@@ -252,7 +263,7 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
     dust: softTexture(THREE, 0.55),
   };
 
-  const fogShared = [0.66, 0.56, 0.46, 0.36, 0.27].map((opacity, index) => new THREE.SpriteMaterial({
+  const fogShared = [0.78, 0.68, 0.56].map((opacity, index) => new THREE.SpriteMaterial({
     map: textured.fog[index % textured.fog.length],
     color: 0x07090c,
     transparent: true,
@@ -262,7 +273,7 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
     blending: THREE.NormalBlending,
     fog: false,
   }));
-  const gasShared = [0.74, 0.64, 0.54, 0.44, 0.34].map((opacity, index) => new THREE.SpriteMaterial({
+  const gasShared = [0.8, 0.7, 0.58].map((opacity, index) => new THREE.SpriteMaterial({
     map: textured.gas[index % textured.gas.length],
     color: 0x4f8a36,
     transparent: true,
@@ -280,8 +291,8 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
 
   let fogSignature = "";
   let gasSignature = "";
-  const fogClouds: Cloud[] = [];
-  const gasClouds: Cloud[] = [];
+  const fogClouds: EffectCloud[] = [];
+  const gasClouds: EffectCloud[] = [];
   const particles: Particle[] = [];
   const rings: RingActor[] = [];
   const debris: DebrisActor[] = [];
@@ -467,44 +478,77 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
     addDebris(x, z, 0x3d352d, big ? 7 : 3, big ? 3.2 : 2.2);
   }
 
-  function setClouds(group: any, list: Cloud[], keys: Key[], rows: number, cols: number, kind: "fog" | "gas"): void {
-    while (group.children.length > 0) group.remove(group.children[0]);
-    list.length = 0;
-    for (const key of keys) {
+  function advanceCloud(item: EffectCloud, dt: number): number {
+    const duration = item.target === 1 ? 1.05 : 1.3;
+    item.fade = clamp01(item.fade + (item.target === 1 ? dt : -dt) / duration);
+    const eased = item.fade * item.fade * (3 - 2 * item.fade);
+    item.material.opacity = item.baseOpacity * eased;
+    return eased;
+  }
+
+  function disposeCloud(group: any, item: EffectCloud): void {
+    group.remove(item.sprite);
+    item.material.dispose();
+  }
+
+  function setClouds(group: any, list: EffectCloud[], keys: Key[], rows: number, cols: number, kind: "fog" | "gas"): void {
+    // 尺寸变化时旧云的位置全部失效，直接清空重建；同尺寸下按格差分，让消失的云慢慢淡出。
+    if (list.length > 0 && (list[0].rows !== rows || list[0].cols !== cols)) {
+      for (const item of list) disposeCloud(group, item);
+      list.length = 0;
+    }
+    const wanted = new Set(keys);
+    for (const item of list) item.target = wanted.has(item.key) ? 1 : 0;
+    for (const key of wanted) {
+      if (list.some((item) => item.key === key)) continue;
       const point = locate(key, rows, cols);
-      if (kind === "fog") {
-        for (let layer = 0; layer < 5; layer += 1) {
-          const material = fogShared[layer];
-          const sprite = new THREE.Sprite(material);
-          const scale = 4.9 + Math.random() * 1.1;
-          sprite.position.set(point.x + (Math.random() - 0.5) * 1.5, 0.08 + layer * 0.42, point.z + (Math.random() - 0.5) * 1.5);
-          sprite.scale.setScalar(scale);
-          sprite.renderOrder = 24;
-          group.add(sprite);
-          list.push({ sprite, x: sprite.position.x, z: sprite.position.z, y: sprite.position.y, phase: Math.random() * Math.PI * 2, sway: 0.16 + Math.random() * 0.14, speed: 0.18 + Math.random() * 0.16 });
-        }
-      } else {
-        for (let layer = 0; layer < 5; layer += 1) {
-          const sprite = new THREE.Sprite(gasShared[layer % gasShared.length]);
-          sprite.position.set(point.x + (Math.random() - 0.5) * 1.3, 0.2 + layer * 0.4, point.z + (Math.random() - 0.5) * 1.3);
-          sprite.scale.setScalar(4.8 + Math.random() * 1.0);
-          sprite.renderOrder = 20;
-          group.add(sprite);
-          list.push({ sprite, x: sprite.position.x, z: sprite.position.z, y: sprite.position.y, phase: Math.random() * Math.PI * 2, sway: 0.2 + Math.random() * 0.14, speed: 0.3 + Math.random() * 0.2 });
-        }
+      const layers = 3;
+      for (let layer = 0; layer < layers; layer += 1) {
+        const template = kind === "fog" ? fogShared[layer] : gasShared[layer % gasShared.length];
+        const material = template.clone();
+        material.opacity = 0;
+        const sprite = new THREE.Sprite(material);
+        const baseScale = kind === "fog" ? 5.4 + Math.random() * 1.0 : 5.4 + Math.random() * 0.9;
+        const spread = kind === "fog" ? 1.5 : 1.3;
+        const baseY = kind === "fog" ? 0.1 + layer * 0.58 : 0.24 + layer * 0.52;
+        sprite.position.set(
+          point.x + (Math.random() - 0.5) * spread,
+          baseY,
+          point.z + (Math.random() - 0.5) * spread,
+        );
+        sprite.scale.setScalar(baseScale * 0.55);
+        sprite.renderOrder = kind === "fog" ? 24 : 20;
+        group.add(sprite);
+        list.push({
+          sprite,
+          material,
+          key,
+          rows,
+          cols,
+          x: sprite.position.x,
+          z: sprite.position.z,
+          y: sprite.position.y,
+          phase: Math.random() * Math.PI * 2,
+          sway: kind === "fog" ? 0.16 + Math.random() * 0.14 : 0.2 + Math.random() * 0.14,
+          speed: kind === "fog" ? 0.18 + Math.random() * 0.16 : 0.3 + Math.random() * 0.2,
+          baseOpacity: template.opacity,
+          baseScale,
+          fade: 0,
+          target: 1,
+        });
       }
     }
   }
 
   function setFog(keys: Key[], rows: number, cols: number): void {
-    const signature = rows + "x" + cols + ":" + keys.join("|");
+    const signature = rows + "x" + cols + ":" + keys.slice().sort().join("|");
     if (signature === fogSignature) return;
     fogSignature = signature;
     setClouds(fogGroup, fogClouds, keys, rows, cols, "fog");
   }
 
   function setGas(keys: Key[], rows: number, cols: number): void {
-    const signature = rows + "x" + cols + ":" + keys.join("|");
+    const signature = rows + "x" + cols + ":" + keys.slice().sort().join("|");
     if (signature === gasSignature) return;
     gasSignature = signature;
     setClouds(gasGroup, gasClouds, keys, rows, cols, "gas");
@@ -568,8 +612,10 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
     }
   }
 
-  function update(dt: number): void {
+  function update(dt: number, fadeDt = dt): void {
     if (destroyed) return;
+    // 云的淡入淡出按真实时间推进；低帧率或后台标签页也不会把动画拖成慢动作。
+    const cloudStep = Math.min(1, Math.max(0, fadeDt));
     elapsed += dt;
     flashLight.intensity *= Math.max(0, 1 - dt * 11);
 
@@ -667,16 +713,31 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
       }
     }
 
-    for (const item of fogClouds) {
+    for (let i = fogClouds.length - 1; i >= 0; i -= 1) {
+      const item = fogClouds[i];
+      const eased = advanceCloud(item, cloudStep);
+      if (item.target === 0 && item.fade <= 0) {
+        disposeCloud(fogGroup, item);
+        fogClouds.splice(i, 1);
+        continue;
+      }
       item.sprite.position.x = item.x + Math.sin(elapsed * item.speed + item.phase) * item.sway;
       item.sprite.position.z = item.z + Math.cos(elapsed * item.speed * 0.8 + item.phase) * item.sway * 0.7;
       item.sprite.position.y = item.y + Math.sin(elapsed * 0.35 + item.phase) * 0.06;
+      item.sprite.scale.setScalar(item.baseScale * (0.55 + 0.45 * eased));
     }
-    for (const item of gasClouds) {
+    for (let i = gasClouds.length - 1; i >= 0; i -= 1) {
+      const item = gasClouds[i];
+      const eased = advanceCloud(item, cloudStep);
+      if (item.target === 0 && item.fade <= 0) {
+        disposeCloud(gasGroup, item);
+        gasClouds.splice(i, 1);
+        continue;
+      }
       item.sprite.position.x = item.x + Math.sin(elapsed * item.speed + item.phase) * item.sway;
       item.sprite.position.z = item.z + Math.cos(elapsed * item.speed * 0.75 + item.phase) * item.sway;
       const pulse = 1 + Math.sin(elapsed * 0.8 + item.phase) * 0.04;
-      item.sprite.scale.setScalar((4.8 + (item.y - 0.2) * 0.7) * pulse);
+      item.sprite.scale.setScalar(item.baseScale * (0.55 + 0.45 * eased) * pulse);
     }
     for (const item of smokeColumns) {
       item.sprite.position.x = item.x + Math.sin(elapsed * item.speed + item.phase) * item.sway;
@@ -722,6 +783,19 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
       decals[i].mesh.geometry.dispose();
     }
     decals.length = 0;
+    for (const item of fogClouds) disposeCloud(fogGroup, item);
+    fogClouds.length = 0;
+    for (const item of gasClouds) disposeCloud(gasGroup, item);
+    gasClouds.length = 0;
+    fogSignature = "";
+    gasSignature = "";
+  }
+
+  function cloudOpacity(list: EffectCloud[]): number {
+    if (list.length === 0) return 0;
+    let total = 0;
+    for (const item of list) total += item.material.opacity;
+    return Number((total / list.length).toFixed(3));
   }
 
   function info(): Record<string, number> {
@@ -729,6 +803,8 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
       particles: particles.length,
       fogClouds: fogClouds.length,
       gasClouds: gasClouds.length,
+      fogOpacity: cloudOpacity(fogClouds),
+      gasOpacity: cloudOpacity(gasClouds),
       smokeColumns: smokeColumns.length,
       decals: decals.length,
       tracers: tracers.length,

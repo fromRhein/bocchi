@@ -84,7 +84,6 @@ let match: MatchView = {
   thinkMs: 1000,
   boardRows: 10,
   fog: false,
-  use3d: false,
   instantTier: 1,
 };
 
@@ -213,7 +212,7 @@ function startMatch(): void {
   runToken += 1;
   lastPlanError = null;
   cancelPrefetch();
-  const { thinkMs, boardRows, fog, use3d, mode, instantTier } = match;
+  const { thinkMs, boardRows, fog, mode, instantTier } = match;
   if (mode === "instant") {
     startInstantMatch(thinkMs, boardRows, fog, instantTier);
     return;
@@ -234,7 +233,6 @@ function startMatch(): void {
     thinkMs,
     boardRows,
     fog,
-    use3d,
     instantTier,
   };
   mountTurnView();
@@ -251,7 +249,7 @@ function backToDraw(): void {
   lastPlanError = null;
   cancelPrefetch();
   stopInstant();
-  const { thinkMs, boardRows, fog, use3d, mode, instantTier } = match;
+  const { thinkMs, boardRows, fog, mode, instantTier } = match;
   state = createGame(boardRows);
   usedMechanics.clear();
   match = {
@@ -265,7 +263,6 @@ function backToDraw(): void {
     thinkMs,
     boardRows,
     fog,
-    use3d,
     instantTier,
   };
   mountTurnView();
@@ -571,7 +568,6 @@ async function importProgress(file: File): Promise<void> {
       thinkMs: Math.max(1000, Math.min(5000, Math.round(parsed.thinkMs ?? 1000))),
       boardRows: state.board.length,
       fog: Boolean(parsed.fog),
-      use3d: match.use3d,
       instantTier: match.instantTier,
     };
     state.message = "已载入进度";
@@ -680,11 +676,6 @@ const turnHandlers: GameHandlers = {
   onFogChange(enabled) {
     if (match.phase !== "draw") return;
     match.fog = enabled;
-    redraw();
-  },
-  onUse3dChange(enabled) {
-    if (match.phase !== "draw") return;
-    match.use3d = enabled;
     redraw();
   },
   onExport() {
@@ -1013,14 +1004,13 @@ function startInstantMatch(
     thinkMs,
     boardRows,
     fog,
-    use3d: match.use3d,
     instantTier,
   };
   instant = createInstantState(boardRows, humanSide, instantTier, fog);
   instant.botNext = 0;
   instant.message = "";
   instant.messageOwner = null;
-  instantView = mountInstant3D(app!, instant, instantHandlers, match.use3d);
+  instantView = mountInstant3D(app!, instant, instantHandlers);
   instantLastAt = performance.now();
   instantTimer = window.setInterval(instantLoop, 100);
   redraw();

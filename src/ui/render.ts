@@ -93,8 +93,6 @@ export interface GameHandlers {
   onBoardRowsChange: (rows: number) => void;
   /** 抽签前开关战争迷雾 */
   onFogChange: (enabled: boolean) => void;
-  /** 抽签前开关 3D 绘图（回合制与即时制通用） */
-  onUse3dChange: (enabled: boolean) => void;
   /** 抽签前切换回合制 / 即时制 */
   onModeChange: (mode: "turn" | "instant") => void;
   /** 即时制行动点档位 */
@@ -131,8 +129,6 @@ export interface MatchView {
   fog: boolean;
   /** 即时制行动点档位：0=0.5/秒，1=1/秒，2=1.5/秒 */
   instantTier: 0 | 1 | 2;
-  /** 3D 绘图：开始对局后棋盘换成第二版 3D */
-  use3d: boolean;
 }
 
 export type GameView = {
@@ -829,20 +825,6 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fogLabel.append(fogInput, element("span", "", "战争迷雾"));
         fogRow.append(fogLabel);
         left.append(fogRow);
-      }
-
-      // 3D 绘图：与战争迷雾并列，两种人机模式都可选
-      {
-        const use3dRow = element("div", "config-row");
-        const use3dLabel = element("label", "use3d-toggle");
-        const use3dInput = document.createElement("input");
-        use3dInput.type = "checkbox";
-        use3dInput.checked = match.use3d;
-        use3dInput.dataset.use3d = "toggle";
-        use3dInput.addEventListener("change", () => handlers.onUse3dChange(use3dInput.checked));
-        use3dLabel.append(use3dInput, element("span", "", "3D绘图"));
-        use3dRow.append(use3dLabel);
-        left.append(use3dRow);
       }
 
       // 载入进度：文件选择框藏在按钮后面

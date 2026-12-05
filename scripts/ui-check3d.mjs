@@ -53,6 +53,9 @@ const browser = await chromium.launch({
     "--use-angle=swiftshader",
     "--ignore-gpu-blocklist",
     "--disable-gpu-vsync",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
   ],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -105,18 +108,17 @@ try {
   expect("双栏为两列网格", layout.grid.split(" ").length === 2, layout.grid);
   expect("README 左侧分隔线", layout.readmeBorder !== "0px");
   log("3D 开关数量", await page.locator('[data-use3d="toggle"]').count());
-  expect("标题页存在 3D 绘图开关", (await page.locator('[data-use3d="toggle"]').count()) === 1);
-  expect("3D 默认关闭", (await page.evaluate(() => window.__bocchi.getMatch().use3d)) === false);
+  expect("标题页不再有 3D 绘图开关", (await page.locator('[data-use3d="toggle"]').count()) === 0);
   expect("不再有开炮按钮文案", (await page.locator("text=开炮").count()) === 0);
 
-  // 2D 基线：不开 3D 时完全沿用旧棋盘
+  // 3D 已是程序本体：进入对局即创建画布，2D 棋盘仅作回退保留
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
-  await page.waitForTimeout(300);
-  log("2D 棋盘格数", await page.locator(".cell").count());
-  expect("2D 仍渲染棋盘", (await page.locator(".cell").count()) > 0);
-  expect("2D 不创建 3D 画布", (await page.locator("canvas.scene3d-canvas").count()) === 0);
-  expect("2D 无 use-3d 类", (await page.locator(".app.use-3d").count()) === 0);
+  await waitScene();
+  log("对局棋盘格数", await page.locator(".cell").count());
+  expect("2D 棋盘仍作为回退存在", (await page.locator(".cell").count()) > 0);
+  expect("默认创建 3D 画布", (await page.locator("canvas.scene3d-canvas").count()) === 1);
+  expect("默认带 use-3d 类", (await page.locator(".app.use-3d").count()) === 1);
 
   // 音乐初始顺序：v0.3 → v0.2
   await page.locator(".music-launch").click();
@@ -132,8 +134,6 @@ try {
 
   // ---------- 回合制 3D ----------
   await openTitle();
-  await page.check('[data-use3d="toggle"]');
-  expect("3D 开关写入 match", (await page.evaluate(() => window.__bocchi.getMatch().use3d)) === true);
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   await waitScene();
@@ -214,7 +214,6 @@ try {
 
   // 3D 朝向箭头：选炮兵 → 点荧光格 → 四向箭头 + 取消浮在棋盘上，点右箭头完成朝向
   await openTitle();
-  await page.check('[data-use3d="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   await waitScene();
@@ -272,10 +271,58 @@ try {
   await page.waitForTimeout(500);
   expect("退出后画布已移除", (await page.locator("canvas.scene3d-canvas").count()) === 0);
 
+  // ---------- 毒气淡出：撤掉毒气格后云团先变淡、再移除 ----------
+  await openTitle();
+  await page.click('[data-action="draw"]');
+  await page.waitForSelector(".match-overlay", { state: "detached" });
+  await waitScene();
+  const gasInjected = await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    for (let row = 2; row < state.board.length - 2; row += 1) {
+      for (let col = 2; col < state.board[row].length - 2; col += 1) {
+        const cell = state.board[row][col];
+        if (cell.piece === null && !cell.railway && !cell.gas) {
+          cell.gas = true;
+          cell.gasSource = state.currentPlayer;
+          window.__bocchi.redraw();
+          return { row, col };
+        }
+      }
+    }
+    return null;
+  });
+  expect("找到毒气测试格", gasInjected !== null);
+  await page.waitForFunction(
+    () => {
+      const info = window.__bocchi3d?.info?.();
+      return info !== undefined && info.gasClouds > 0 && info.gasOpacity > 0.3;
+    },
+    undefined,
+    { timeout: 12000 },
+  );
+  const gasOn = await sceneInfo();
+  log("毒气生成后", { gasClouds: gasOn.gasClouds, gasOpacity: gasOn.gasOpacity });
+  expect("毒气云已生成", gasOn.gasClouds > 0 && gasOn.gasOpacity > 0.3, gasOn);
+  await page.evaluate(() => {
+    const state = window.__bocchi.getState();
+    for (const row of state.board) for (const cell of row) cell.gas = false;
+    window.__bocchi.redraw();
+  });
+  await page.waitForFunction(
+    () => {
+      const info = window.__bocchi3d?.info?.();
+      return info !== undefined && info.gasClouds === 0;
+    },
+    undefined,
+    { timeout: 12000 },
+  );
+  const gasOff = await sceneInfo();
+  log("毒气消散后", { gasClouds: gasOff.gasClouds, gasOpacity: gasOff.gasOpacity });
+  expect("毒气云淡出后移除", gasOff.gasClouds === 0, gasOff);
+
   // ---------- 战争迷雾 3D：黑雾遮住迷雾中的棋子 ----------
   await openTitle();
   await page.check('[data-fog="toggle"]');
-  await page.check('[data-use3d="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   await waitScene();
@@ -289,11 +336,18 @@ try {
   expect("迷雾中的棋子不渲染", infoFog.pieces < fogTotal, { pieces: infoFog.pieces, total: fogTotal });
   expect("迷雾至少遮住一半棋盘", infoFog.fogged > 80, infoFog.fogged);
   expect("3D 补给线已生成", infoFog.links > 0, infoFog.links);
+  await page.waitForFunction(
+    () => (window.__bocchi3d?.info?.().fogOpacity ?? 0) > 0.5,
+    undefined,
+    { timeout: 12000 },
+  );
+  const fogSettled = await sceneInfo();
+  log("迷雾浓度", { clouds: fogSettled.fogClouds, opacity: fogSettled.fogOpacity });
+  expect("迷雾云达到预期浓度", fogSettled.fogClouds > 0 && fogSettled.fogOpacity > 0.5, fogSettled);
 
   // ---------- 即时制 3D ----------
   await openTitle();
   await page.click('[data-mode="instant"]');
-  await page.check('[data-use3d="toggle"]');
   await page.click('[data-action="draw"]');
   await page.waitForSelector(".match-overlay", { state: "detached" });
   await waitScene();
