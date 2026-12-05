@@ -214,6 +214,8 @@ export function mountInstant(
   viewport.addEventListener(
     "wheel",
     (event) => {
+      // 3D 模式下滚轮由 WebGL 场景接管
+      if (viewport.closest(".app.use-3d") !== null) return;
       event.preventDefault();
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
       applyZoom(zoom * Math.exp(-delta * 0.0015), event.clientX, event.clientY);
@@ -235,6 +237,8 @@ export function mountInstant(
 
   viewport.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch") return;
+    // 3D 模式下双指由 WebGL 场景接管
+    if (viewport.closest(".app.use-3d") !== null) return;
     touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (touchPoints.size === 2) {
       pinching = true;
@@ -710,9 +714,7 @@ export function mountInstant(
 
     const row = el("div", "panel-row");
     if (piece.type === "artillery") {
-      if (artilleryReady(state, coord) && fireTargets(state, coord).length > 0) {
-        row.append(button("开炮", "action-button", () => handlers.onAction("fire"), "fire"));
-      }
+      // R34：开炮改为直接点目标格，不再给按钮
       if (artilleryReady(state, coord)) row.append(button("转向", "action-button ghost", () => handlers.onAction("turn"), "turn"));
       if (moveTargets(state, coord).length > 0) row.append(button("沿铁路移动", "action-button ghost", () => handlers.onAction("move"), "move"));
     } else if (piece.type === "infantry") {

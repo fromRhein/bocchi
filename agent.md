@@ -21,9 +21,9 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。每轮开始时在这里写详细策略，完成后精简归档到第三节。）
+暂无进行中的轮次。
 
-## 三、项目综合算法实现说明
+
 ## 三、项目综合算法实现说明
 
 ### 3.1 技术栈
@@ -633,6 +633,23 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：`pnpm test` 13 文件 11 passed / 2 skipped，154 passed / 2 skipped（含 fromBot 回归；另一次全量因另一会话 3D 渲染占用 CPU 出现 search 超时抖动，单独重跑与低负载复跑均通过）；`pnpm build` 40 modules（index-qr6YK-99.js 178.48kB、index-BX3ew4cr.css 19.83kB、botWorker-CYu6Ei6b.js 37.20kB）；`pnpm ui-check` exit 0、pageErrors=[]，新增断言：开始卡 600×800 比例 0.75、回合制菜单取消按钮 0 且同格再点关闭、即时制炮兵 4 箭头 / 火力区 12 格 / 无取消按钮、毒气 8 箭头 / 范围 1 格。
 - **涉及文件**：`src/style.css`、`src/ui/render.ts`、`src/game/game.ts`、`src/game/effects.ts`、`src/instant/engine.ts`、`src/instant/ui.ts`、`src/main.ts`、`src/ai/moves.ts`、`scripts/ui-check.mjs`、`agent.md`。
 
+### 3.28 R34：第二版 3D 并入主程序（v0.3）
+
+- **目标与边界**：2D 仍是默认渲染；抽签页新增「3D绘图」开关，回合制与即时制都可用。3D 只做观察者与输入层，`GameState` / `InstantState` 只读，操作全部回原 handlers；`src/game/rules.ts`、`src/game/game.ts`、`src/instant/engine.ts` 未改任何规则判定。V2 素材目录 `3d/` 仅作参考，主程序自带 `public/vendor/three.min.js`（r147 UMD，607,784 bytes），无 npm 依赖、运行时不联网。
+- **新增文件**：`public/vendor/three.min.js`；`src/three3d/three-loader.ts`（动态插 `BASE_URL + vendor/three.min.js`，单例 Promise）、`tex3d.ts`（程序化钢板/锈铁/油漆/珐琅/木纹/道砟/序号/虚线贴图与材质池）、`kit3d.ts`（环/圆角方/多边形挤出、梁、柱、箭头、朝向角）、`pieces3d.ts`（棋子与铁路建模）、`board3d.ts`（世界坐标、`BoardModel`、key 与格坐标换算）、`model3d.ts`（2D 状态 → `BoardModel`）、`scene3d.ts`（场景/相机/拾取/HUD/补给线/迷雾/箭头）、`three3d.css`；`src/ui/view3d.ts`、`src/ui/instant3d.ts`；`scripts/ui-check3d.mjs`（无截图 3D 冒烟）。
+- **开关与挂载**：`VERSION_LABEL` 改为 `V0.3 测试版`。抽签页战争迷雾行下方新增 `input[data-use3d=toggle]`（label `.use3d-toggle`，文案「3D绘图」，两种模式都显示，默认 `match.use3d=false`）；`onUse3dChange` 只在 `phase==="draw"` 时生效。3D 场景只在 `match.use3d===true && match.phase!=="draw"` 时挂载，抽签页始终 2D；回合制 `mountGame3D` 内部先 `mountGame`，3D 就绪后给 `.app` 加 `use-3d`，`.app.use-3d .board` 改 `visibility:hidden; pointer-events:none`，画布叠在 viewport 上。2D 的滚轮与触摸 pointerdown 回调在 `closest(".app.use-3d")` 命中时直接 return，避免双份缩放。退出/重开先 `view.destroy()`，销毁 renderer、rAF 与监听并清 `window.__bocchi3d`；再次进入重新建场景。
+- **标题页**：`.match-card.draw` 改横版 4:3，`width: min(calc((100dvh - 56px) * 4 / 3), calc(100vw - 40px), 1040px)`、`aspect-ratio: 4 / 3`；`.match-columns` 改 `grid-template-columns: minmax(0, 4fr) minmax(0, 3fr)`，左设置、右 README，`match-footer` 跨两栏；未新增文案。≤760px 回落单列可滚动。1440×900 实测卡片 1040×780（1.333），两栏 553.141 / 414.859 px。
+- **音乐顺序**：`TRACKS` 定义不动，`order` 初始改 `[2, 1, 0]`，`init()` 先 `this.index = this.order[0] ?? 0` 再 `loadTrack`，首曲 v0.3-(prokofiev-sym.7-mvt.2)，下一首 v0.2-(shostakovich-sym.8-mvt.2)。
+- **相机（需求 8）**：`PerspectiveCamera(fov=34, near=0.5, far=400)`，`camera.up=(0,0,-1)`，方位固定，只改俯仰与距离。全瞰 `FIT = max((rows*1.5+1.7)/tan(fov/2), (cols*1.5+1.7)/(tan(fov/2)*aspect))`，保证整盘可见。`t∈[0,1]`：`dist = FIT/(1+t*3.2)`，`elev = 90° - t*38°`（放大时俯角减小）。`t<=0.02` 强制 `pan=0`；放大后拖动按距离换算世界 x/z，夹紧 `limitX = max(0, cols*CELL/2 + CELL*0.2 - halfW*0.72)`、z 同理。滚轮 `targetT = clamp(targetT - deltaY*0.00115, 0, 1)`；触摸双指按距离比例缩放、单指拖动；指针总位移 >6px 不算点击。
+- **坐标与棋子（需求 2）**：`CELL=3.0`，格 `(row,col)` → `x=(col-(cols+1)/2)*CELL`、`z=(row-(rows+1)/2)*CELL`，row 增大朝屏幕下方。棋子外径 2.0，普通高 0.80，要塞 1.20（其他单位 1.5 倍），铁路轨面 0.13，所有落地件 minY=0。八类语义严格对齐 2D 图标：步兵空心环（8 肋 + 刻度）、工兵环 + 顶部铲形、屏障交叉 X 梁、炮兵双轨 + 黄铜炮身（horizontal 沿 X / vertical 沿 Z）、毒气 V 形墙 + 罐体（facing 八向）、要塞 2.4 方板 + 城齿 + 序号贴片（hp<2 用缺角/裂缝/焦痕版）、铁路按四邻拼直/弯/T/十字。阵营色红 `#6f2417`、蓝 `#1b3763`，只用于珐琅/漆面；断补给去饱和，毒气瘫痪罩绿色半透明，大本营步兵脚下同色环。几何按 `coord|type|owner|serial|orientation|facing|hp|expanded|damaged` 签名复用，变化时只重建该格。
+- **迷雾（需求 4）**：观察者为人类方（`match.humanSide` / `instant.humanSide`），fogged 判定与 2D 完全一致 `!supply[viewer].has(key) && !(piece.owner===viewer)`。fogged 格铺 2.96×2.96 纯黑面 `#05070a`、y=0.1、透明度 0.965、renderOrder 8；格内棋子、铁路、毒气不渲染，因此被黑面完全遮住。有雾时补给线只画观察者一侧。
+- **补给线（需求 6）**：直接取 `computeSupplyLinks` 的 `from/to/player/kind`，在 y=0.34（高于轨面 0.13、低于棋子顶 0.80）铺宽 0.30 的带状虚线，从棋子中心到中心穿过单位内部；红方 `#e3482f`、蓝方 `#3d78e6`；纹理 `offset` 沿路径流动，速度 1.6，`renderOrder=6`、`depthWrite=false`。
+- **提示、进度与朝向（需求 5、7）**：hint 黄 `0xffd34a`、target 红/蓝、fire 区半透明、gas 区绿、picked 白环均贴地；`readyActionCells` 命中格在 y=1.32 放黄色球（`0xffdd6a`）并脉动；即时制 job 在 y=1.5 画 1.6×0.18 底 + 1.5×0.1 红 `#b5483c` 填充，冷却在 y=1.34 画 1.5×0.14 底 + 1.4×0.08 绿 `#2f8f4e` 填充，均 billboard；AP 条仍在侧栏。朝向箭头为挤出箭头网格（长 1.0、宽 0.6、厚 0.07），放在锚点四周一格外 y=0.62，hover 放大；炮兵四向、毒气八向，中心 × 取消，贴边按 2D 规则翻面。
+- **炮兵直射（主程序修改 4）**：回合制在 `turnHandlers.onCellClick` 判断「`state.menu.options` 含 `fire`、菜单棋是己方炮兵、目标在 `artilleryTargets(...)` 内」，先 `chooseAction(state,"fire")` 再 `handleCellClick(state, coord)`；`renderMenu` 跳过 `fire`，行动菜单不再有「开炮」。即时制在 `instantHandlers.onCellClick` 判断「选中己方 idle 炮兵且 `fireTargets(...)` 含目标」，直接 `finishInstantAction(fire(...))`；`renderSelection` 已删「开炮」。弹药、误伤、遮挡、免费开炮计数等规则一律未改。
+- **回退**：`mountScene3D` 加载 three 或建 WebGLRenderer 失败时只 `console.warn("3D 场景初始化失败，保持 2D")` 并移除 `use-3d` 类，2D 棋盘立即可用；`failed` 标记阻止同一视图内反复重试，重新进入对局会重挂。
+- **验证**：`pnpm test` 13 文件 11 passed / 2 skipped，154 passed / 2 skipped；`pnpm build` 50 modules（`index-CJ7DTukj.css` 20.19kB、`index-DE0xAM7S.js` 212.40kB、`botWorker` 37.20kB），`tsc --noEmit` 通过。`BOCCHI_PORT=4179 node scripts/ui-check3d.mjs` exit 0：版本 V0.3、卡片 1.333、3D 开关默认关、2D 160 格、音乐顺序、3D 首帧 pieces8/fogged0/links2/calls83/triangles10936、pan0、滚轮 0.594、放大后拖动、缩回全瞰、点 3D 步兵得 `["bomb","upgrade"]`、回合制炮兵 palette→hint→arrows5→右箭头落子、退出画布移除、迷雾 pieces4/fogged152/links1、即时制 palette→place→hint→arrows5→箭头落子；pageerror/console.error 均空。原 `pnpm ui-check` 改造后 exit 0、pageErrors=[]（新增即时制直接点目标开炮断言：目标 hp 1→null，开炮按钮 0）。
+- **涉及文件**：`src/main.ts`、`src/ui/render.ts`、`src/instant/ui.ts`、`src/style.css`、`src/audio/music.ts`、`scripts/ui-check.mjs`、`scripts/ui-check3d.mjs`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`src/three3d/*`、`public/vendor/three.min.js`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -674,3 +691,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R31 | 修复即时制真人点击失灵（每帧全量重绘跨按压 → 手势补偿层派发合成 click；ui-check 新增真实慢按场景）；回合制铺过铁路后禁止再建造其它棋子（AI 同步停发）；铁路铺设收紧为「有源」（己方补给内 + 己方步兵接壤或四邻己方铁路）；迷雾下炮兵瞄准/开炮补可见反馈（`.fog-aim-zone` + 消息不再被阴影吞掉）；建造音效恢复各自采样；AP 档位搬进对局内时间流逝控制器（< / 暂停 / >）；151 个单测、构建、ui-check 全过，对旧即时 bot 10 局 10 胜 |
 | R32 | 抽签页左栏紧凑排版、设置项均匀分布、README 高度收紧；即时制消息加 `messageOwner` 只显示玩家自己的单行提示、删底部小字；对局按钮「重启」改「退出」；再次点击同一棋子取消选择、要塞展开按钮常显并带禁用态；机器人不再建屏障、工兵升级需可拆目标、铁路只铺 route.nextRail（AP≥3、剩余≤6、附近有己方单位）；音乐严格按列表顺序播放；154 单测 / 构建 / ui-check 全过 |
 | R33 | 开始弹窗改 3:4 竖版并重排 README；移除行动菜单 / 即时制选中面板的取消按钮，同格再点取消（机器人重放走 fromBot 跳过）；即时制选中炮兵 / 毒气显示火力与毒气范围；即时制放置改用棋盘浮层选朝向（4 / 8 箭头）；154 单测 / 构建 / ui-check 全过 |
+| R34 | 第二版 3D 并入主程序（v0.3）：抽签页「3D绘图」开关、3D 棋子/迷雾/补给线/提示与朝向箭头、俯视缩放相机；版本 V0.3、4:3 双栏标题页、音乐 v0.3 起播、两种模式炮兵直射并移除开炮按钮；154 单测 / 构建 / 3D 探针 / 2D ui-check 全过 |

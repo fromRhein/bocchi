@@ -1,0 +1,94 @@
+/** 回合制 3D 视图：复用 2D 的侧栏与按钮，只把棋盘换成 WebGL */
+import type { GameState } from "../game/game";
+import type { Direction8, Orientation } from "../game/types";
+import { parseKey } from "../three3d/board3d";
+import { buildTurnModel } from "../three3d/model3d";
+import type { SceneHandle } from "../three3d/scene3d";
+import { mountScene3D } from "../three3d/scene3d";
+import type { GameHandlers, GameView, MatchView } from "./render";
+import { mountGame } from "./render";
+import "../three3d/three3d.css";
+
+/** 3D 棋盘挂进现有 viewport；任一步失败就保持 2D */
+export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView {
+  const base = mountGame(root, handlers);
+  const viewport = root.querySelector<HTMLElement>(".board-viewport");
+  const app = root.querySelector<HTMLElement>(".app");
+  let scene: SceneHandle | null = null;
+  let starting = false;
+  let failed = false;
+  let latest: { state: GameState; match: MatchView } | null = null;
+
+  const viewerOf = (state: GameState, match: MatchView): "red" | "blue" | null => {
+    if (!match.fog) return null;
+    return match.humanSide ?? state.currentPlayer;
+  };
+
+  const sceneWanted = (match: MatchView): boolean => match.use3d === true && match.phase !== "draw";
+
+  const stop = (): void => {
+    scene?.destroy();
+    scene = null;
+    (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
+  };
+
+  const apply = (): void => {
+    if (latest === null) return;
+    const active = sceneWanted(latest.match) && scene !== null;
+    app?.classList.toggle("use-3d", active);
+    if (scene !== null) {
+      if (!sceneWanted(latest.match)) stop();
+      else scene.render(buildTurnModel(latest.state, viewerOf(latest.state, latest.match)));
+    }
+  };
+
+  const start = (): void => {
+    if (scene !== null || starting || failed || viewport === null || latest === null) return;
+    starting = true;
+    const initial = buildTurnModel(latest.state, viewerOf(latest.state, latest.match));
+    mountScene3D(viewport, initial, {
+      onCell: (key) => {
+        const coord = parseKey(key);
+        handlers.onCellClick(coord);
+      },
+      onArrow: (value) => {
+        if (value === "cancel") {
+          handlers.onCancel();
+          return;
+        }
+        if (value === "horizontal" || value === "vertical") handlers.onOrientation(value as Orientation);
+        else handlers.onOrientation(value as Direction8);
+      },
+      onCancel: () => handlers.onCancel(),
+    })
+      .then((handle) => {
+        handle.canvas.classList.add("scene3d-canvas");
+        scene = handle;
+        starting = false;
+        (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = {
+          info: () => scene?.info() ?? null,
+          screenOf: (key: string) => scene?.screenOf(key as never) ?? null,
+        };
+        apply();
+      })
+      .catch((error: unknown) => {
+        starting = false;
+        failed = true;
+        console.warn("3D 场景初始化失败，保持 2D", error);
+        app?.classList.remove("use-3d");
+      });
+  };
+
+  return {
+    render(state: GameState, match: MatchView): void {
+      base.render(state, match);
+      latest = { state, match };
+      if (sceneWanted(match)) start();
+      apply();
+    },
+    destroy(): void {
+      stop();
+      app?.classList.remove("use-3d");
+    },
+  };
+}

@@ -2,7 +2,8 @@ import "./style.css";
 import { audio } from "./audio/engine";
 import { music } from "./audio/music";
 import type { SoundId } from "./audio/engine";
-import { configureBoard } from "./game/board";
+import { configureBoard, getCell } from "./game/board";
+import { artilleryTargets } from "./game/effects";
 import { chooseBotTurnPlan, searchStats } from "./ai/search";
 import type { SearchStats } from "./ai/search";
 import { clicksForMove, mechanicOf } from "./ai/moves";
@@ -22,7 +23,7 @@ import {
 } from "./game/game";
 import type { GameState } from "./game/game";
 import type { Player } from "./game/types";
-import { mountGame } from "./ui/render";
+import { mountGame3D } from "./ui/view3d";
 import type { BotCursor, GameHandlers, GameView, MatchView } from "./ui/render";
 import { stepInstantBot } from "./instant/bot";
 import {
@@ -31,6 +32,7 @@ import {
   demolish,
   expandFortress,
   fire,
+  fireTargets,
   BUILD_COST,
   moveAlongRail,
   pieceAt,
@@ -44,7 +46,7 @@ import {
   upgrade,
 } from "./instant/engine";
 import type { ActionResult, InstantState } from "./instant/engine";
-import { mountInstant } from "./instant/ui";
+import { mountInstant3D } from "./ui/instant3d";
 import { openConfirmDialog } from "./ui/confirm";
 import type { InstantAction, InstantHandlers, InstantView } from "./instant/ui";
 
@@ -82,6 +84,7 @@ let match: MatchView = {
   thinkMs: 1000,
   boardRows: 10,
   fog: false,
+  use3d: false,
   instantTier: 1,
 };
 
@@ -210,7 +213,7 @@ function startMatch(): void {
   runToken += 1;
   lastPlanError = null;
   cancelPrefetch();
-  const { thinkMs, boardRows, fog, mode, instantTier } = match;
+  const { thinkMs, boardRows, fog, use3d, mode, instantTier } = match;
   if (mode === "instant") {
     startInstantMatch(thinkMs, boardRows, fog, instantTier);
     return;
@@ -231,6 +234,7 @@ function startMatch(): void {
     thinkMs,
     boardRows,
     fog,
+    use3d,
     instantTier,
   };
   mountTurnView();
@@ -247,7 +251,7 @@ function backToDraw(): void {
   lastPlanError = null;
   cancelPrefetch();
   stopInstant();
-  const { thinkMs, boardRows, fog, mode, instantTier } = match;
+  const { thinkMs, boardRows, fog, use3d, mode, instantTier } = match;
   state = createGame(boardRows);
   usedMechanics.clear();
   match = {
@@ -261,6 +265,7 @@ function backToDraw(): void {
     thinkMs,
     boardRows,
     fog,
+    use3d,
     instantTier,
   };
   mountTurnView();
@@ -566,6 +571,7 @@ async function importProgress(file: File): Promise<void> {
       thinkMs: Math.max(1000, Math.min(5000, Math.round(parsed.thinkMs ?? 1000))),
       boardRows: state.board.length,
       fog: Boolean(parsed.fog),
+      use3d: match.use3d,
       instantTier: match.instantTier,
     };
     state.message = "已载入进度";
@@ -588,6 +594,16 @@ const turnHandlers: GameHandlers = {
   },
   onCellClick(coord) {
     if (!humanCanAct()) return;
+    // R34：选中己方炮兵后，直接点它火力区内的格子即开炮
+    if (state.menu !== null && state.menu.options.includes("fire")) {
+      const piece = getCell(state.board, state.menu.coord.row, state.menu.coord.col).piece;
+      if (piece !== null && piece.type === "artillery" && piece.owner === state.currentPlayer) {
+        const targets = artilleryTargets(state.board, state.menu.coord, piece.orientation, undefined, piece.owner);
+        if (targets.some((cell) => cell.row === coord.row && cell.col === coord.col)) {
+          chooseAction(state, "fire");
+        }
+      }
+    }
     handleCellClick(state, coord);
     flushSounds();
     finishIfWon();
@@ -666,6 +682,11 @@ const turnHandlers: GameHandlers = {
     match.fog = enabled;
     redraw();
   },
+  onUse3dChange(enabled) {
+    if (match.phase !== "draw") return;
+    match.use3d = enabled;
+    redraw();
+  },
   onExport() {
     exportProgress();
   },
@@ -686,7 +707,8 @@ const turnHandlers: GameHandlers = {
 
 /** 回合制视图：即时制会清空 #app，回到抽签时重新挂载 */
 function mountTurnView(): void {
-  view = mountGame(app!, turnHandlers);
+  view?.destroy?.();
+  view = mountGame3D(app!, turnHandlers);
 }
 
 /** 把即时制引擎里排队的音效放掉（和回合制共用 NOTE_EVENTS） */
@@ -823,6 +845,20 @@ const instantHandlers: InstantHandlers = {
     } else if (current.mode === "demolish" && current.selected !== null) {
       result = demolish(current, current.humanSide, current.selected, coord);
     } else {
+      // R34：已选中己方就绪炮兵时，直接点火力区内的格子开炮
+      const selectedCoord = current.selected;
+      if (selectedCoord !== null && current.mode === "idle") {
+        const selectedPiece = pieceAt(current, selectedCoord);
+        if (
+          selectedPiece !== null &&
+          selectedPiece.type === "artillery" &&
+          selectedPiece.owner === current.humanSide &&
+          fireTargets(current, selectedCoord).some((cell) => cell.row === coord.row && cell.col === coord.col)
+        ) {
+          finishInstantAction(fire(current, current.humanSide, selectedCoord, coord));
+          return;
+        }
+      }
       const piece = pieceAt(current, coord);
       if (piece !== null && piece.owner === current.humanSide) {
         const same =
@@ -977,13 +1013,14 @@ function startInstantMatch(
     thinkMs,
     boardRows,
     fog,
+    use3d: match.use3d,
     instantTier,
   };
   instant = createInstantState(boardRows, humanSide, instantTier, fog);
   instant.botNext = 0;
   instant.message = "";
   instant.messageOwner = null;
-  instantView = mountInstant(app!, instant, instantHandlers);
+  instantView = mountInstant3D(app!, instant, instantHandlers, match.use3d);
   instantLastAt = performance.now();
   instantTimer = window.setInterval(instantLoop, 100);
   redraw();

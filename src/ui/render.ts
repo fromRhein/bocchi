@@ -72,7 +72,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const REPO_URL = "https://github.com/fromRhein/bocchi";
 
 /** 当前版本号：显示在开始弹窗最下方 */
-const VERSION_LABEL = "V0.1 测试版";
+const VERSION_LABEL = "V0.3 测试版";
 
 export interface GameHandlers {
   onSelectPalette: (choice: BuildChoice) => void;
@@ -93,6 +93,8 @@ export interface GameHandlers {
   onBoardRowsChange: (rows: number) => void;
   /** 抽签前开关战争迷雾 */
   onFogChange: (enabled: boolean) => void;
+  /** 抽签前开关 3D 绘图（回合制与即时制通用） */
+  onUse3dChange: (enabled: boolean) => void;
   /** 抽签前切换回合制 / 即时制 */
   onModeChange: (mode: "turn" | "instant") => void;
   /** 即时制行动点档位 */
@@ -129,9 +131,15 @@ export interface MatchView {
   fog: boolean;
   /** 即时制行动点档位：0=0.5/秒，1=1/秒，2=1.5/秒 */
   instantTier: 0 | 1 | 2;
+  /** 3D 绘图：开始对局后棋盘换成第二版 3D */
+  use3d: boolean;
 }
 
-export type GameView = { render: (state: GameState, match: MatchView) => void };
+export type GameView = {
+  render: (state: GameState, match: MatchView) => void;
+  /** 3D 视图退出/重开时释放 WebGL 资源；2D 实现不需要 */
+  destroy?: () => void;
+};
 
 /** 造一个元素 */
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -349,6 +357,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   viewport.addEventListener(
     "wheel",
     (event) => {
+      // 3D 模式下滚轮由 WebGL 场景接管，2D 棋盘不再缩放/滚动
+      if (viewport.closest(".app.use-3d") !== null) return;
       event.preventDefault();
       // deltaMode 为 1 时单位是「行」，按像素换算
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
@@ -372,6 +382,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
 
   viewport.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch") return;
+    // 3D 模式下双指由 WebGL 场景接管
+    if (viewport.closest(".app.use-3d") !== null) return;
     touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (touchPoints.size === 2) {
       pinching = true;
@@ -584,6 +596,8 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     box.append(element("div", "panel-title", "行动"));
     const row = element("div", "panel-row");
     for (const option of state.menu.options) {
+      // R34：炮兵改为直接点目标开炮，不再显示「开炮」按钮
+      if (option === "fire") continue;
       const button = element("button", "action-button", ACTION_LABEL[option]);
       button.dataset.action = option;
       button.addEventListener("click", () => handlers.onAction(option));
@@ -815,6 +829,20 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         fogLabel.append(fogInput, element("span", "", "战争迷雾"));
         fogRow.append(fogLabel);
         left.append(fogRow);
+      }
+
+      // 3D 绘图：与战争迷雾并列，两种人机模式都可选
+      {
+        const use3dRow = element("div", "config-row");
+        const use3dLabel = element("label", "use3d-toggle");
+        const use3dInput = document.createElement("input");
+        use3dInput.type = "checkbox";
+        use3dInput.checked = match.use3d;
+        use3dInput.dataset.use3d = "toggle";
+        use3dInput.addEventListener("change", () => handlers.onUse3dChange(use3dInput.checked));
+        use3dLabel.append(use3dInput, element("span", "", "3D绘图"));
+        use3dRow.append(use3dLabel);
+        left.append(use3dRow);
       }
 
       // 载入进度：文件选择框藏在按钮后面

@@ -899,7 +899,8 @@ body {
   font-weight: 700;
 }
 
-.fog-toggle {
+.fog-toggle,
+.use3d-toggle {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -908,7 +909,8 @@ body {
   cursor: pointer;
 }
 
-.fog-toggle input {
+.fog-toggle input,
+.use3d-toggle input {
   accent-color: #b5483c;
   cursor: pointer;
 }
@@ -990,22 +992,22 @@ body {
   font-size: 16px;
 }
 
-/* R33：抽签卡改为 3:4 竖版，设置在上、README 在下 */
+/* R34：抽签卡改为 4:3 横版，左设置、右 README */
 .match-card.draw {
   align-items: stretch;
-  width: min(calc((100dvh - 56px) * 0.75), calc(100vw - 40px), 600px);
-  aspect-ratio: 3 / 4;
+  width: min(calc((100dvh - 56px) * 4 / 3), calc(100vw - 40px), 1040px);
+  aspect-ratio: 4 / 3;
   max-height: calc(100dvh - 40px);
   padding: 22px 24px 14px;
-  gap: 10px;
+  gap: 12px;
   overflow: hidden;
 }
 
 .match-columns {
   display: grid;
-  grid-template-columns: 1fr;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 20px;
   flex: 1;
   min-height: 0;
 }
@@ -1014,11 +1016,11 @@ body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
-  justify-content: flex-start;
+  gap: 10px;
+  justify-content: space-between;
   min-width: 0;
   overflow: visible;
-  padding-right: 0;
+  padding-right: 20px;
   padding-bottom: 2px;
 }
 
@@ -1038,9 +1040,10 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding-top: 12px;
-  padding-left: 0;
-  border-top: 1px solid #e2dac7;
+  padding-top: 0;
+  padding-left: 20px;
+  border-top: none;
+  border-left: 1px solid #e2dac7;
 }
 
 .match-readme-title {
@@ -1137,6 +1140,10 @@ body {
     padding-left: 0;
     border-top: 1px solid #e2dac7;
     border-left: none;
+  }
+
+  .match-left {
+    padding-right: 0;
   }
 }
 

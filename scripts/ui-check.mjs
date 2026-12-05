@@ -629,20 +629,9 @@ try {
   });
   log("迷雾炮兵布置", fogSetup);
   await pressCell(fogSetup.artRow, fogSetup.artCol);
-  log("迷雾炮兵可开炮", await page.locator('.panel button[data-action="fire"]').count());
-  await slowPress(page.locator('.panel button[data-action="fire"]'));
-  log("迷雾瞄准反馈", await page.evaluate(() => {
-    const state = window.__bocchi.getState();
-    const message = document.querySelector(".message");
-    return {
-      aiming: state.aiming !== null,
-      message: state.message,
-      messageVisible: message !== null && message.getBoundingClientRect().height > 0,
-      fogAimZones: document.querySelectorAll(".cell.fog .fog-aim-zone").length,
-    };
-  }));
+  log("开炮按钮已移除", await page.locator('.panel button[data-action="fire"]').count());
   await pressCell(fogSetup.foeRow, fogSetup.foeCol, 160);
-  log("迷雾中开炮命中", await page.evaluate((p) => {
+  log("迷雾中直接点目标开炮", await page.evaluate((p) => {
     const state = window.__bocchi.getState();
     const target = state.board[p.foeRow - 1][p.foeCol - 1].piece;
     return { hp: target ? target.hp : null, message: state.message, aiming: state.aiming };
@@ -748,6 +737,60 @@ try {
       cells: await page.locator(".cell.fire-red").count(),
       cancelButton: artButtons.filter((text) => text.includes("取消")).length,
     });
+    // R34：炮兵改为直接点目标格开炮——在火力区放一个敌方目标并点它
+    const directTarget = await page.evaluate(() => {
+      const s = window.__bocchi.getInstant();
+      let art = null;
+      for (let row = 0; row < s.board.length; row += 1) {
+        for (let col = 0; col < s.board[row].length; col += 1) {
+          const piece = s.board[row][col].piece;
+          if (piece?.type === "artillery" && piece.owner === s.humanSide) {
+            art = { row: row + 1, col: col + 1, piece };
+          }
+        }
+      }
+      if (art === null) return null;
+      const clock = s.clocks.get(art.piece);
+      if (clock) clock.readyAt = s.time - 1;
+      s.ap = 20;
+      const other = s.humanSide === "red" ? "blue" : "red";
+      let enemy = null;
+      let enemyAt = null;
+      for (let row = 0; row < s.board.length && enemy === null; row += 1) {
+        for (let col = 0; col < s.board[row].length; col += 1) {
+          const piece = s.board[row][col].piece;
+          if (piece?.type === "infantry" && piece.owner === other) {
+            enemy = piece;
+            enemyAt = { row, col };
+            break;
+          }
+        }
+      }
+      const target = [
+        { row: art.row, col: art.col + 1 },
+        { row: art.row, col: art.col - 1 },
+      ].find((cell) => cell.col >= 1 && cell.col <= s.board[0].length && s.board[cell.row - 1][cell.col - 1].piece === null);
+      if (enemy === null || enemyAt === null || target === undefined) return null;
+      s.board[enemyAt.row][enemyAt.col].piece = null;
+      const cell = s.board[target.row - 1][target.col - 1];
+      cell.gas = false;
+      cell.piece = enemy;
+      return { target, hp: enemy.hp };
+    });
+    if (directTarget !== null) {
+      await page.locator('.cell[data-row="' + directTarget.target.row + '"][data-col="' + directTarget.target.col + '"]').click();
+      await page.waitForTimeout(250);
+      log("即时制直接点目标开炮", await page.evaluate((info) => {
+        const s = window.__bocchi.getInstant();
+        const hit = s.board[info.target.row - 1][info.target.col - 1].piece;
+        return {
+          fired: s.message,
+          hpBefore: info.hp,
+          hpAfter: hit ? hit.hp : null,
+          fireButton: document.querySelectorAll('.instant-selection [data-action="fire"]').length,
+        };
+      }, directTarget));
+    }
     await artCell.click();
     await page.waitForTimeout(150);
     log("即时制再次点击取消选择（炮兵）", await page.evaluate(() => window.__bocchi.getInstant().selected));

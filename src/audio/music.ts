@@ -38,7 +38,8 @@ function formatTime(seconds: number): string {
 class MusicPlayer {
   private tracks: Track[] = TRACKS.map((track) => ({ ...track }));
   /** 播放顺序（元素是 tracks 下标），可由用户拖动改变 */
-  private order: number[] = TRACKS.map((_, index) => index);
+  // R34：初始播放顺序 v0.3 → v0.2 → v0.1（TRACKS 下标 2/1/0）
+  private order: number[] = [2, 1, 0];
   /** 当前曲目在 tracks 里的下标 */
   private index = 0;
   private volume = DEFAULT_VOLUME;
@@ -77,6 +78,8 @@ class MusicPlayer {
     element.addEventListener("loadedmetadata", () => this.updateProgress());
     element.addEventListener("durationchange", () => this.updateProgress());
 
+    // 初始播放顺序由 order 决定，从 order 的第一首开始
+    this.index = this.order[0] ?? 0;
     this.buildPanel();
     this.loadTrack(this.index, false);
     this.render();

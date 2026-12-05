@@ -1,0 +1,18 @@
+/* R34：3D 棋盘叠在 2D viewport 上；2D 棋盘保留 DOM 与事件但不可见 */
+.board-viewport > canvas.scene3d-canvas {
+  display: none;
+}
+
+.app.use-3d .board-viewport > canvas.scene3d-canvas {
+  display: block;
+  z-index: 1;
+}
+
+.app.use-3d .board-viewport .board {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.app.use-3d .board-viewport {
+  overflow: hidden;
+}
