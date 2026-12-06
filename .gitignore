@@ -7,6 +7,7 @@ play-check.png
 .tools/
 /audio/
 /music/
+/release/
 /docs/
 *.m4a
 ui-check-failed.png

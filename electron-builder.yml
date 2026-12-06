@@ -1,0 +1,20 @@
+# 备用方案：当前网络无法安装 electron-builder（git 依赖被断），实际打包用 scripts/package-portable.mjs
+appId: com.fromrhein.bocchi
+productName: BOCCHI
+directories:
+  output: release
+files:
+  - dist/**/*
+  - desktop/**/*
+  - package.json
+win:
+  target:
+    - nsis
+    - portable
+  artifactName: BOCCHI-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

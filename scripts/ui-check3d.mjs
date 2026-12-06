@@ -90,7 +90,7 @@ try {
   // ---------- 标题页：版本、4:3 双栏、3D 开关、音乐顺序 ----------
   await openTitle();
   log("版本号", await page.locator(".version-label").textContent());
-  expect("版本号为 V0.3 测试版", (await page.locator(".version-label").textContent()).includes("V0.3"));
+  expect("版本号为 v0.4 公测版", (await page.locator(".version-label").textContent()).includes("v0.4"));
   const layout = await page.evaluate(() => {
     const card = document.querySelector(".match-card.draw").getBoundingClientRect();
     const left = document.querySelector(".match-left").getBoundingClientRect();

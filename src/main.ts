@@ -50,6 +50,13 @@ import type { ActionResult, InstantState } from "./instant/engine";
 import { mountInstant3D } from "./ui/instant3d";
 import { openConfirmDialog } from "./ui/confirm";
 import type { InstantAction, InstantHandlers, InstantView } from "./instant/ui";
+import { openOnlineLobby } from "./online/lobby";
+import type { LobbyHandle } from "./online/lobby";
+import type { OnlineSession } from "./online/session";
+import type { InstantCommand, OnlineEvent, OnlineStart, TurnCommand } from "./online/protocol";
+import { applyInstantSnapshot } from "./online/snapshot";
+import type { InstantSnapshot } from "./online/snapshot";
+import { RELEASES_URL } from "./version";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app === null) {
@@ -108,6 +115,358 @@ let prefetchJob: PlanJob | null = null;
 let prefetchSeq = 0;
 let prefetchTimer = 0;
 let planRequestSeq = 0;
+
+/** 联机对局：房主权威，客人只发命令 */
+let onlineSession: OnlineSession | null = null;
+let lobbyHandle: LobbyHandle | null = null;
+let onlineHostSide: Player = "red";
+let onlineGuestSide: Player = "blue";
+let onlineAwaiting = false;
+let onlineUndoPending = false;
+let instantPublishAt = 0;
+
+const ONLINE_REQUESTED = params.get("online") === "1";
+
+function oppositeSide(player: Player): Player {
+  return player === "red" ? "blue" : "red";
+}
+
+function onlineHost(): boolean {
+  return onlineSession?.isHost() === true;
+}
+
+function onlineGuest(): boolean {
+  return onlineSession?.isGuest() === true;
+}
+
+/** 房主每次改完棋盘都把完整回合制状态发给客人 */
+function publishTurnIfHost(): void {
+  if (onlineHost()) onlineSession?.publishTurnState(state);
+}
+
+/** 房主立刻发一份即时制快照（操作后马上同步，不等下一次定时广播） */
+function publishInstantNow(): void {
+  if (!onlineHost() || instant === null) return;
+  onlineSession?.publishInstantState(instant);
+  instantPublishAt = performance.now();
+}
+
+/** 联机模式下把提示写到当前对局的消息栏 */
+function noticeOnline(text: string): void {
+  if (match.mode === "instant" && instant !== null) {
+    instant.message = text;
+    instant.messageOwner = match.humanSide;
+  } else {
+    state.message = text;
+  }
+  redraw();
+}
+
+/** 把残局状态补齐字段，避免旧存档缺项让界面报错 */
+function normalizeOnlineTurnState(saved: GameState): void {
+  normalizeBarrierOwners(saved);
+  saved.events = [];
+  saved.buildNotice = null;
+  saved.turnedArtillery ??= [];
+  saved.outOfSupplyArtillery ??= [];
+  saved.resupplyLockedArtillery ??= [];
+  saved.history ??= [];
+  saved.historyTurnStart = Math.min(
+    saved.historyTurnStart ?? saved.history.length,
+    saved.history.length,
+  );
+  saved.turnNumber ??= 1;
+  saved.boardRows = saved.board.length;
+}
+
+/** 大厅关闭后回到标题页，不重开大厅 */
+function leaveOnlineGame(reason: string): void {
+  const session = onlineSession;
+  onlineSession = null;
+  onlineAwaiting = false;
+  onlineUndoPending = false;
+  if (session !== null) {
+    session.setListener(null);
+    session.leaveRoom(reason);
+    session.close();
+  }
+  backToDraw();
+  state.message = reason;
+  redraw();
+}
+
+/** 打开大厅；大厅自己负责连接与发现 */
+function openOnlineLobbyNow(): void {
+  if (lobbyHandle !== null) return;
+  lobbyHandle = openOnlineLobby({
+    onStart: (session, start) => {
+      lobbyHandle = null;
+      startOnlineGame(session, start);
+    },
+  });
+}
+
+/** 大厅协商完成后正式开局（回合制或即时制） */
+function startOnlineGame(session: OnlineSession, start: OnlineStart): void {
+  runToken += 1;
+  cancelPrefetch();
+  stopInstant();
+  onlineSession = session;
+  session.setListener((event) => {
+    void handleOnlineEvent(event);
+  });
+  onlineHostSide = start.hostSide;
+  onlineGuestSide = start.guestSide;
+  onlineAwaiting = session.isGuest();
+  onlineUndoPending = false;
+  const mySide = session.isHost() ? start.hostSide : start.guestSide;
+  const firstText = start.firstPlayer === "red" ? "红方" : "蓝方";
+  match = {
+    phase: "playing",
+    mode: start.settings.mode,
+    humanSide: mySide,
+    botSide: oppositeSide(mySide),
+    locked: start.settings.mode === "instant",
+    botThinking: false,
+    cursor: null,
+    thinkMs: match.thinkMs,
+    boardRows: start.settings.boardRows,
+    fog: start.settings.fog,
+    instantTier: start.settings.tier,
+    online: true,
+  };
+  if (start.settings.mode === "turn") {
+    const initial = start.turnState;
+    if (initial === null) {
+      leaveOnlineGame("联机开局失败：没有拿到初始局面");
+      return;
+    }
+    configureBoard(initial.board.length);
+    state = initial;
+    normalizeOnlineTurnState(state);
+    state.currentPlayer = start.firstPlayer;
+    state.message = "联机对局开始：" + firstText + "先手";
+    match.locked = false;
+    mountTurnView();
+    redraw();
+    publishTurnIfHost();
+    return;
+  }
+  instant = createInstantState(start.settings.boardRows, mySide, start.settings.tier, start.settings.fog);
+  instant.botSide = oppositeSide(mySide);
+  // 联机模式没有机器人，置成无穷大让机器人推进器不再触发
+  instant.botNext = Number.POSITIVE_INFINITY;
+  instant.message = "";
+  instant.messageOwner = null;
+  instantView = mountInstant3D(app!, instant, instantHandlers);
+  instantLastAt = performance.now();
+  instantTimer = window.setInterval(instantLoop, 100);
+  instantPublishAt = 0;
+  if (onlineHost()) publishInstantNow();
+  redraw();
+}
+
+/** 客人收到房主的回合制完整状态 */
+function applyOnlineTurnState(incoming: GameState): void {
+  if (!onlineGuest()) return;
+  configureBoard(incoming.board.length);
+  state = incoming;
+  normalizeOnlineTurnState(state);
+  onlineAwaiting = false;
+  finishIfWon();
+  redraw();
+}
+
+/** 客人收到房主的即时制快照（原地改，视图持有这个对象） */
+function applyOnlineInstantState(snapshot: InstantSnapshot): void {
+  const current = instant;
+  if (!onlineGuest() || current === null) return;
+  applyInstantSnapshot(current, snapshot, onlineGuestSide);
+  onlineAwaiting = false;
+  if (current.winner !== null) {
+    match.phase = "over";
+    match.locked = true;
+  }
+  redraw();
+}
+
+/** 房主执行客人发来的回合制命令 */
+function applyOnlineTurnCommand(command: TurnCommand): void {
+  if (!onlineHost() || match.mode !== "turn" || state.winner !== null) return;
+  if (state.currentPlayer !== onlineGuestSide) return;
+  switch (command.type) {
+    case "select":
+      if (command.choice !== undefined) selectPiece(state, command.choice);
+      break;
+    case "cell":
+      if (command.coord !== undefined) handleCellClick(state, command.coord);
+      break;
+    case "end":
+      endTurn(state);
+      break;
+    case "action":
+      if (command.action !== undefined) chooseAction(state, command.action);
+      break;
+    case "orientation":
+      if (command.value !== undefined) chooseOrientation(state, command.value);
+      break;
+    case "demolish":
+      confirmDemolition(state);
+      break;
+    case "cancel":
+      cancelPending(state);
+      break;
+    case "fire-at":
+      if (command.coord !== undefined) {
+        chooseAction(state, "fire");
+        handleCellClick(state, command.coord);
+      }
+      break;
+    default:
+      return;
+  }
+  flushSounds();
+  finishIfWon();
+  redraw();
+  publishTurnIfHost();
+}
+
+/** 客人把即时制操作发给房主；等下一份快照回来再解锁 */
+function sendInstantCommand(command: InstantCommand): void {
+  if (!onlineGuest() || onlineSession === null || onlineAwaiting) return;
+  onlineAwaiting = true;
+  onlineSession.sendInstantCommand(command);
+}
+
+/** 房主执行客人发来的即时制命令 */
+function applyOnlineInstantCommand(command: InstantCommand): void {
+  const current = instant;
+  if (!onlineHost() || current === null || current.winner !== null) return;
+  const guest = onlineGuestSide;
+  let result: ActionResult | null = null;
+  switch (command.type) {
+    case "place":
+      result = placeAt(current, guest, command.choice, command.coord, command.orientation, command.facing);
+      break;
+    case "fire":
+      result = fire(current, guest, command.from, command.target);
+      break;
+    case "move":
+      result = moveAlongRail(current, guest, command.from, command.target);
+      break;
+    case "demolish":
+      result = demolish(current, guest, command.from, command.target);
+      break;
+    case "turn":
+      result = turnArtillery(current, guest, command.coord);
+      break;
+    case "upgrade":
+      result = upgrade(current, guest, command.coord);
+      break;
+    case "bomb":
+      result = bomb(current, guest, command.coord);
+      break;
+    case "expand":
+      result = expandFortress(current, guest, command.coord);
+      break;
+    case "turn-gas":
+      result = turnGas(current, guest, command.coord, command.facing);
+      break;
+    case "pause":
+      setPaused(current, !current.paused);
+      audio.playPauseNote();
+      if (!current.paused) flushInstantSounds();
+      redraw();
+      publishInstantNow();
+      return;
+    case "speed": {
+      const next = Math.min(2, Math.max(0, current.tier + command.delta)) as 0 | 1 | 2;
+      if (next !== current.tier) setInstantTier(current, next);
+      redraw();
+      publishInstantNow();
+      return;
+    }
+    default:
+      return;
+  }
+  finishInstantAction(result);
+  publishInstantNow();
+}
+
+/** 房主同意悔棋：回退一步并广播 */
+function performOnlineUndo(): void {
+  if (!onlineHost() || match.mode !== "turn") return;
+  const ok = undo(state);
+  if (ok) {
+    state.message = "悔棋成功（对手同意）";
+    flushSounds();
+    finishIfWon();
+    redraw();
+    publishTurnIfHost();
+  }
+  onlineUndoPending = false;
+}
+
+/** 任意一方点悔棋：先征求对方同意 */
+function requestOnlineUndo(): void {
+  if (onlineSession === null) return;
+  onlineUndoPending = true;
+  onlineSession.requestUndo();
+  noticeOnline("已请求悔棋，等待对方同意…");
+}
+
+async function handleOnlineEvent(event: OnlineEvent): Promise<void> {
+  if (onlineSession === null) return;
+  switch (event.type) {
+    case "state":
+      if (onlineGuest()) {
+        if (match.mode === "turn") applyOnlineTurnState(event.state as GameState);
+        else applyOnlineInstantState(event.state as InstantSnapshot);
+      }
+      return;
+    case "command":
+      if (match.mode === "turn") applyOnlineTurnCommand(event.command as TurnCommand);
+      else applyOnlineInstantCommand(event.command as InstantCommand);
+      return;
+    case "undo-request": {
+      const ok = await openConfirmDialog(event.from + " 请求悔棋，是否同意？");
+      if (onlineSession === null) return;
+      onlineSession.answerUndo(ok);
+      if (!ok) {
+        noticeOnline("已拒绝对方的悔棋请求");
+        return;
+      }
+      if (onlineHost()) performOnlineUndo();
+      return;
+    }
+    case "undo-answer":
+      if (event.ok) {
+        if (onlineHost()) performOnlineUndo();
+      } else {
+        onlineUndoPending = false;
+        noticeOnline("对方拒绝了悔棋请求");
+      }
+      return;
+    case "left":
+      leaveOnlineGame(event.reason || "对手离开了对局");
+      return;
+    case "notice":
+      noticeOnline(event.text);
+      return;
+    case "version":
+      noticeOnline("对方版本与你不一致（" + event.peerVersion + "），请更新后再联机");
+      window.open(RELEASES_URL, "_blank", "noopener,noreferrer");
+      return;
+    case "status":
+      if (event.status === "reconnecting") noticeOnline("网络连接中断，正在重连…");
+      else if (event.status === "connected" && onlineSession.isGuest() && onlineAwaiting) {
+        noticeOnline("已重新连接，等待房主同步…");
+      }
+      return;
+    default:
+      return;
+  }
+}
 
 /** 进入对局后，按钮/棋盘点击与落子统一用音符盒，音高每次随机；其余动作保留自己的音效 */
 // R31：落子与按钮仍用音符盒；毒气/炮兵/要塞恢复各自音效，避免「步兵听起来像毒气」
@@ -194,6 +553,8 @@ function humanCanAct(): boolean {
   if (match.phase !== "playing" || match.locked || state.winner !== null) return false;
   // 即时制由 instantHandlers 判定，不走回合制的人工输入锁
   if (match.mode !== "turn") return false;
+  // 联机客人正在等房主同步时，先锁住输入，避免重复发命令
+  if (onlineGuest() && onlineAwaiting) return false;
   return state.currentPlayer === match.humanSide;
 }
 
@@ -254,6 +615,7 @@ function backToDraw(): void {
   match = {
     phase: "draw",
     mode,
+    online: false,
     humanSide: null,
     botSide: null,
     locked: true,
@@ -270,6 +632,8 @@ function backToDraw(): void {
 
 /** 如果现在轮到机器人，就让机器人开始操作 */
 function maybeBotTurn(): void {
+  // 联机对局没有机器人，双方都由真人操作
+  if (onlineSession !== null) return;
   if (match.mode !== "turn") return;
   if (match.phase !== "playing" || state.winner !== null) return;
   if (state.currentPlayer !== match.botSide) return;
@@ -339,6 +703,8 @@ function canPreviewNextTurn(): boolean {
 
 /** 人类每走一步就安排一次后台预计算；连续操作会取消上一份，只保留最新局面 */
 function schedulePrefetch(): void {
+  // 联机对局没有机器人可算
+  if (onlineSession !== null) return;
   if (match.mode !== "turn" || match.phase !== "playing" || match.locked) return;
   if (state.winner !== null || state.currentPlayer !== match.humanSide) return;
   if (!canPreviewNextTurn()) return;
@@ -583,12 +949,34 @@ async function importProgress(file: File): Promise<void> {
 const turnHandlers: GameHandlers = {
   onSelectPalette(choice) {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "select", choice });
+      return;
+    }
     selectPiece(state, choice);
     flushSounds();
     redraw();
+    publishTurnIfHost();
   },
   onCellClick(coord) {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      // 客人的点击先转成命令；炮兵火力区内点击直接表示开炮
+      let command: TurnCommand = { type: "cell", coord };
+      if (state.menu !== null && state.menu.options.includes("fire")) {
+        const piece = getCell(state.board, state.menu.coord.row, state.menu.coord.col).piece;
+        if (piece !== null && piece.type === "artillery" && piece.owner === state.currentPlayer) {
+          const targets = artilleryTargets(state.board, state.menu.coord, piece.orientation, undefined, piece.owner);
+          if (targets.some((cell) => cell.row === coord.row && cell.col === coord.col)) {
+            command = { type: "fire-at", coord };
+          }
+        }
+      }
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand(command);
+      return;
+    }
     // R34：选中己方炮兵后，直接点它火力区内的格子即开炮
     if (state.menu !== null && state.menu.options.includes("fire")) {
       const piece = getCell(state.board, state.menu.coord.row, state.menu.coord.col).piece;
@@ -603,18 +991,30 @@ const turnHandlers: GameHandlers = {
     flushSounds();
     finishIfWon();
     redraw();
+    publishTurnIfHost();
     schedulePrefetch();
   },
   onEndTurn() {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "end" });
+      return;
+    }
     endTurn(state);
     flushSounds();
     finishIfWon();
     redraw();
+    publishTurnIfHost();
     maybeBotTurn();
   },
   onUndo() {
     if (!humanCanAct()) return;
+    // 联机悔棋要对方同意，任何一方都不能直接回退
+    if (onlineSession !== null) {
+      requestOnlineUndo();
+      return;
+    }
     const ok = undo(state);
     if (ok && match.mode === "turn") state.message = "悔棋成功（机器人同意）";
     flushSounds();
@@ -626,33 +1026,57 @@ const turnHandlers: GameHandlers = {
   },
   onAction(kind) {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "action", action: kind });
+      return;
+    }
     chooseAction(state, kind);
     flushSounds();
     finishIfWon();
     redraw();
+    publishTurnIfHost();
     schedulePrefetch();
   },
   onOrientation(value) {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "orientation", value });
+      return;
+    }
     chooseOrientation(state, value);
     flushSounds();
     finishIfWon();
     redraw();
+    publishTurnIfHost();
     schedulePrefetch();
   },
   onDemolishConfirm() {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "demolish" });
+      return;
+    }
     confirmDemolition(state);
     flushSounds();
     finishIfWon();
     redraw();
+    publishTurnIfHost();
     schedulePrefetch();
   },
   onCancel() {
     if (!humanCanAct()) return;
+    if (onlineGuest()) {
+      onlineAwaiting = true;
+      onlineSession?.sendTurnCommand({ type: "cancel" });
+      return;
+    }
     cancelPending(state);
     flushSounds();
     redraw();
+    publishTurnIfHost();
   },
   onDraw() {
     startMatch();
@@ -660,7 +1084,9 @@ const turnHandlers: GameHandlers = {
   async onRestart() {
     audio.playNote();
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
-    if (ok) backToDraw();
+    if (!ok) return;
+    if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
+    else backToDraw();
   },
   onThinkChange(ms) {
     if (match.phase !== "draw") return;
@@ -752,6 +1178,7 @@ function finishInstantAction(result: ActionResult | null): void {
     }
   }
   redraw();
+  publishInstantNow();
 }
 
 const instantHandlers: InstantHandlers = {
@@ -827,12 +1254,44 @@ const instantHandlers: InstantHandlers = {
         redraw();
         return;
       }
+      if (onlineGuest()) {
+        sendInstantCommand({
+          type: "place",
+          choice,
+          coord,
+          orientation: current.orientation,
+          facing: current.facing,
+        });
+        current.mode = "idle";
+        current.placeChoice = null;
+        current.pendingPlace = null;
+        redraw();
+        return;
+      }
       result = placeAt(current, current.humanSide, choice, coord, current.orientation, current.facing);
     } else if (current.mode === "fire" && current.selected !== null) {
+      if (onlineGuest()) {
+        sendInstantCommand({ type: "fire", from: current.selected, target: coord });
+        current.mode = "idle";
+        redraw();
+        return;
+      }
       result = fire(current, current.humanSide, current.selected, coord);
     } else if (current.mode === "move" && current.selected !== null) {
+      if (onlineGuest()) {
+        sendInstantCommand({ type: "move", from: current.selected, target: coord });
+        current.mode = "idle";
+        redraw();
+        return;
+      }
       result = moveAlongRail(current, current.humanSide, current.selected, coord);
     } else if (current.mode === "demolish" && current.selected !== null) {
+      if (onlineGuest()) {
+        sendInstantCommand({ type: "demolish", from: current.selected, target: coord });
+        current.mode = "idle";
+        redraw();
+        return;
+      }
       result = demolish(current, current.humanSide, current.selected, coord);
     } else {
       // R34：已选中己方就绪炮兵时，直接点火力区内的格子开炮
@@ -845,6 +1304,12 @@ const instantHandlers: InstantHandlers = {
           selectedPiece.owner === current.humanSide &&
           fireTargets(current, selectedCoord).some((cell) => cell.row === coord.row && cell.col === coord.col)
         ) {
+          if (onlineGuest()) {
+            sendInstantCommand({ type: "fire", from: selectedCoord, target: coord });
+            current.mode = "idle";
+            redraw();
+            return;
+          }
           finishInstantAction(fire(current, current.humanSide, selectedCoord, coord));
           return;
         }
@@ -899,6 +1364,14 @@ const instantHandlers: InstantHandlers = {
       return;
     }
     const coord = current.selected;
+    if (onlineGuest()) {
+      if (action === "turn") sendInstantCommand({ type: "turn", coord });
+      else if (action === "upgrade") sendInstantCommand({ type: "upgrade", coord });
+      else if (action === "bomb") sendInstantCommand({ type: "bomb", coord });
+      else if (action === "expand") sendInstantCommand({ type: "expand", coord });
+      redraw();
+      return;
+    }
     let result: ActionResult | null = null;
     if (action === "turn") result = turnArtillery(current, current.humanSide, coord);
     else if (action === "upgrade") result = upgrade(current, current.humanSide, coord);
@@ -920,6 +1393,19 @@ const instantHandlers: InstantHandlers = {
         return;
       }
       current.pendingPlace = null;
+      if (onlineGuest()) {
+        const orientation = current.orientation;
+        const facing = current.facing;
+        if (choice === "artillery" && (value === "horizontal" || value === "vertical")) {
+          sendInstantCommand({ type: "place", choice, coord, orientation: value, facing });
+        } else if (choice === "poison" && value !== "horizontal" && value !== "vertical") {
+          sendInstantCommand({ type: "place", choice, coord, orientation, facing: value });
+        }
+        current.mode = "idle";
+        current.placeChoice = null;
+        redraw();
+        return;
+      }
       const result = placeAt(current, current.humanSide, choice, coord, current.orientation, current.facing);
       finishInstantAction(result);
       return;
@@ -932,31 +1418,48 @@ const instantHandlers: InstantHandlers = {
   onGasTurn(facing) {
     const current = instant;
     if (current === null || current.selected === null) return;
+    if (onlineGuest()) {
+      sendInstantCommand({ type: "turn-gas", coord: current.selected, facing });
+      redraw();
+      return;
+    }
     finishInstantAction(turnGas(current, current.humanSide, current.selected, facing));
   },
   onPause() {
     const current = instant;
     if (current === null) return;
+    if (onlineGuest()) {
+      sendInstantCommand({ type: "pause" });
+      return;
+    }
     setPaused(current, !current.paused);
     audio.playPauseNote();
     // 取消暂停：引擎会按入队顺序执行，音效在这里一起发出
     if (!current.paused) flushInstantSounds();
     redraw();
+    publishInstantNow();
   },
   // R31：时间流逝控制器——减速 / 加速切换行动点档位
   onSpeed(delta) {
     const current = instant;
     if (current === null) return;
+    if (onlineGuest()) {
+      sendInstantCommand({ type: "speed", delta });
+      return;
+    }
     const next = Math.min(2, Math.max(0, current.tier + delta)) as 0 | 1 | 2;
     if (next === current.tier) return;
     setInstantTier(current, next);
     audio.playNote();
     redraw();
+    publishInstantNow();
   },
   async onRestart() {
     audio.playNote();
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
-    if (ok) backToDraw();
+    if (!ok) return;
+    if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
+    else backToDraw();
   },
 };
 
@@ -967,9 +1470,18 @@ function instantLoop(): void {
   const now = performance.now();
   const delta = Math.min(250, Math.max(0, now - instantLastAt));
   instantLastAt = now;
-  tick(current, delta);
-  stepInstantBot(current);
-  flushInstantSounds();
+  if (onlineHost()) {
+    // 房主权威推进时间，并把快照按约 4Hz 广播给客人
+    tick(current, delta);
+    flushInstantSounds();
+    if (now - instantPublishAt >= 250) publishInstantNow();
+  } else if (onlineGuest()) {
+    // 客人不推进引擎，只按房主快照重绘
+  } else {
+    tick(current, delta);
+    stepInstantBot(current);
+    flushInstantSounds();
+  }
   if (current.winner !== null && match.phase === "playing") {
     match.phase = "over";
     match.locked = true;
@@ -1037,6 +1549,8 @@ function startApp(): void {
   music.init();
   mountTurnView();
   redraw();
+  // 从启动器点「联机模式」会带 ?online=1 进来，直接打开大厅
+  if (ONLINE_REQUESTED) openOnlineLobbyNow();
 }
 
 runBoot(startApp);
@@ -1054,6 +1568,13 @@ declare global {
       usedMechanics: Set<Mechanic>;
       getSearchStats: () => { lastDepth: number; nodes: number; elapsedMs: number };
       getLastPlanError: () => string | null;
+      getOnline: () => {
+        role: "host" | "guest" | null;
+        hostSide: Player;
+        guestSide: Player;
+        awaiting: boolean;
+        undoPending: boolean;
+      };
     };
   }
 }
@@ -1068,4 +1589,11 @@ window.__bocchi = {
   usedMechanics,
   getSearchStats: () => ({ ...searchStats }),
   getLastPlanError: () => lastPlanError,
+  getOnline: () => ({
+    role: onlineSession?.getRole() ?? null,
+    hostSide: onlineHostSide,
+    guestSide: onlineGuestSide,
+    awaiting: onlineAwaiting,
+    undoPending: onlineUndoPending,
+  }),
 };

@@ -68,11 +68,7 @@ const RAIL_SIDES: { name: "up" | "down" | "left" | "right"; dr: number; dc: numb
 /** SVG 命名空间（补给链路用矢量画线） */
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** 公开仓库地址：开始弹窗底部的仓库链接 */
-const REPO_URL = "https://github.com/fromRhein/bocchi";
-
-/** 当前版本号：显示在开始弹窗最下方 */
-const VERSION_LABEL = "V0.3 测试版";
+import { REPO_URL, VERSION_LABEL } from "../version";
 
 export interface GameHandlers {
   onSelectPalette: (choice: BuildChoice) => void;
@@ -129,6 +125,8 @@ export interface MatchView {
   fog: boolean;
   /** 即时制行动点档位：0=0.5/秒，1=1/秒，2=1.5/秒 */
   instantTier: 0 | 1 | 2;
+  /** 联机对局：对手是真人，不显示「机器人」字样 */
+  online?: boolean;
 }
 
 export type GameView = {
@@ -703,9 +701,9 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
     box.append(
       element("div", "match-line", (match.mode === "instant" ? "即时制 · " : "") + "你：" + sideName(match.humanSide)),
-      element("div", "match-line", "机器人：" + sideName(match.botSide)),
+      element("div", "match-line", (match.online ? "对手：" : "机器人：") + sideName(match.botSide)),
     );
-    if (match.botThinking && !fogActive) {
+    if (match.botThinking && !fogActive && !match.online) {
       box.append(element("div", "match-line bot-thinking", "机器人正在操作…"));
     }
     return box;
@@ -868,7 +866,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     } else {
       const humanWon = state.winner !== null && state.winner === match.humanSide;
       card.append(
-        element("div", "match-title", humanWon ? "你赢了！" : "机器人获胜"),
+        element("div", "match-title", humanWon ? "你赢了！" : match.online ? "对手获胜" : "机器人获胜"),
         element("p", "match-text", (state.winner === "red" ? "红方" : "蓝方") + "获胜。"),
       );
       const restart = element("button", "action-button primary", "再来一局");

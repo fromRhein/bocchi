@@ -21,8 +21,7 @@
 
 ## 二、当前轮次策略
 
-暂无进行中的轮次。
-
+（暂无进行中的轮次。每轮策略先写在这里，完成后归档到第三节。）
 
 ## 三、项目综合算法实现说明
 
@@ -41,7 +40,11 @@
 ```
 D:/bocchi
 ├─ index.html          页面入口，含 <div id="app">
-├─ package.json        依赖与脚本
+├─ launcher.html       桌面启动器页面（BOCCHI / 版本 / GitHub / 两个模式按钮）
+├─ package.json        依赖与脚本（main 指向 desktop/main.cjs）
+├─ desktop/            Electron 主进程、预载桥与 TCP MQTT 客户端
+├─ electron-builder.yml 打包配置（当前改用 scripts/package-portable.mjs）
+├─ pnpm-workspace.yaml  pnpm 12 的 onlyBuiltDependencies 配置
 ├─ tsconfig.json       TS 配置（include: src, vite.config.ts）
 ├─ vite.config.ts      Vite 配置（base "./"，端口 5173）
 ├─ .gitignore          忽略 node_modules / dist / docs / 素材 audio / *.m4a / 截图 / .tmp / .tools
@@ -62,12 +65,17 @@ D:/bocchi
 │  ├─ make-ambient.mjs 合成环境音（风声）
 │  ├─ make-music.mjs   配乐动态压缩 + 响度归一
 │  ├─ make-sfx.mjs     个别音效重制（换素材 + 增益）
+│  ├─ online-check.mjs 网页端双页联机冒烟
+│  ├─ package-portable.mjs 便携版打包（Electron 运行时 + dist → zip）
 │  └─ legacy-instant-bot.ts 旧即时制机器人归档（R30 胜率对照用，不参与构建）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
 ├─ public/audio/       生产音频：sfx/*.mp3、ambient/open_air.mp3、music/*.mp3（三首配乐）
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
-│  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面
+│  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面，并接入联机会话
+│  ├─ version.ts       版本号与仓库地址（启动器、标题页共用）
+│  ├─ launcher/        桌面启动器脚本与样式
+│  ├─ online/          联机：MQTT 客户端、传输适配层、协议、会话、快照、大厅
 │  ├─ style.css        全局样式（棋盘、棋子、候选栏、高亮）
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
 │  ├─ audio/
@@ -713,6 +721,22 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **CI 与线上**：首次 R39 CI run 47602877153 在 src/ai/search.test.ts 的「带随机源时开局不总是同一步」失败——6 轮随机采样恰好都撞到同一候选（该用例历史上已有同类抖动）。把采样从 6 轮提到 12 轮并注明原因（commit fda4b7d），CI run 47603744540 全绿。GitHub Pages 已更新到 R39：Playwright 线上实测 1440×900，canvas 1440×900、panel [1116,12,312,382]、handle [1127,21,290,24] 显示 flex；拖 handle 后 panel [686,142]，双击复位 [1116,12]；pageerror / console.error 均为 []，初始棋盘水平居中、四周露出一圈战场背景。截图 preview3d/65-live-r39-title.png、66-live-r39-initial.png、67-live-r39-drag.png。
 - **涉及文件**：src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/three3d/fx3d.ts、src/three3d/three3d.css、src/ui/hudDrag.ts、src/ui/view3d.ts、src/ui/instant3d.ts、src/style.css、src/ai/search.test.ts、agent.md。
 
+### 3.34 R40：Windows 桌面端、启动器与联机大厅
+
+- **目标（m00880、m00887）**：保留网页版与规则层不动，交付 Windows 桌面程序；启动器提供「联机模式 / 本地模式」；联机覆盖回合制与即时制，开局抽签定红蓝（红先），可从未完成残局开始并指定先手，悔棋需对方同意；版本不一致给出 GitHub 更新入口。版本号统一为 `src/version.ts` 的 `v0.4 公测版`。
+- **桌面外壳**：`desktop/main.cjs` 启动只监听 127.0.0.1 的静态 HTTP 服务（端口 0，root=`app.getAppPath()/dist`），窗口加载 `/launcher.html`；MIME 覆盖 html/js/css/svg/png/jpg/mp3/ogg/woff2，HTML 不缓存；单实例锁；`setWindowOpenHandler`/`will-navigate` 只允许站内，https 交系统浏览器；`ipcMain.handle("bocchi:open-external")` 只接受 https 且 hostname 为 github.com。`desktop/preload.cjs` 用 contextBridge 暴露 `bocchiDesktop{isDesktop,version,openExternal,getVersion,online}`。
+- **联机传输（关键环境结论）**：当前网络封掉 WebSocket 的 8083/8084，只放行 TCP 1883/8883；因此桌面端在 **Electron 主进程** 用 `desktop/online.cjs` 的 `TcpMqttClient` 走 MQTT 3.1.1 over TLS 8883，页面只通过 IPC 收发。broker 顺序 `mqttyyc.top:8883 → broker.emqx.io:8883 → broker.hivemq.com:8883 → test.mosquitto.org:8883`，连接失败自动切换、成功后重连同 broker（连续失败 2 次再换），指数重连 1s→10s，keepalive 30s，LWT 发空 retained presence，断线缓存非 retain 消息最多 64 条。网页端保留 `src/online/mqtt.ts`（WSS 8084）作为回退。`src/online/transport.ts` 的 `createTransport` 检测 `window.bocchiDesktop?.online` 走 `DesktopTransport`，否则走 WebSocket 客户端。
+- **协议（`src/online/protocol.ts`）**：`TOPIC_ROOT="bocchi/v1/cn"`；`presence/<clientId>` retained、`room/<roomId>` retained、`room/<roomId>/msg`；信封 `OnlineEnvelope{v,from,fromName,to?,kind}`，kind = join/join-ok/join-reject/ready/start/command/state/undo-request/undo-answer/leave。`OnlineStart` 含 settings/hostSide/guestSide/firstPlayer/双方昵称/可选 `turnState`。
+- **会话（`src/online/session.ts`）**：clientId=randomId(10)、昵称、room/role、presence 与 rooms Map、心跳 15s 重发 presence 与房主房间快照、pagehide 清残留。房主建房（open）→ 客人 join（校验版本完全一致与空位）→ ready → `beginStart` 抽签 `Math.random()` 定 hostSide、普通局 firstPlayer 红、残局用房间指定的 firstPlayer，深拷贝 initialTurnState 并 `currentPlayer=firstPlayer`。防重入判断 `room.status==="playing"`；`handleEnvelope` 用 `from===clientId` 丢弃自回显，避免房主收到自己的悔棋请求。
+- **大厅（`src/online/lobby.ts` + `online.css`）**：`?online=1` 时盖 `.online-overlay`；在线玩家列表（presence，60s 过期）、开放房间列表、创建房间（模式/行数/迷雾/残局 + 先手）、房间等待页（房主开始、客人准备、离开）。残局只接受 `{mode:"turn", state, winner:null}` 且盘面行数 ≥5。版本不一致弹窗并 `openExternal(RELEASES_URL)`。
+- **对局同步（`src/main.ts` + `src/online/snapshot.ts`）**：房主权威。客人把 UI 意图打包为 `TurnCommand`（select/cell/end/action/orientation/demolish/cancel/fire-at）或 `InstantCommand`（place/fire/move/demolish/turn/upgrade/bomb/expand/turn-gas/pause/speed），房主在本地状态上重放并广播全量 `state`；回合制直接替换 `state`（`applyOnlineTurnState`），即时制因视图长期持有对象引用，用 `applyInstantSnapshot` 原地改字段。即时制房主按 `instantPublishAt` 节流到 4Hz 广播，客人 `instantLoop` 不 tick 只 render。抽签后 `match.humanSide` 由 host/guestSide 决定，`maybeBotTurn` / `schedulePrefetch` / `stepInstantBot` 在联机时直接返回。悔棋走 `undo-request/undo-answer`，房主收到同意才 `undo` 并广播。
+- **启动器（`launcher.html` + `src/launcher/`）**：背景 `public/launcher/beautiful-everyday.jpg`，pointermove 写 `--mx/--my` 驱动背景视差 ±13/±9px 与按钮 2.5D 倾斜；左侧 BOCCHI 衬线标题 + `v0.4 公测版` + 左下 GitHub 图标；右侧两枚毛玻璃按钮（多层渐变、backdrop-filter、hover 光泽、active 下压、click 音效）；本地 → `index.html`，联机 → `index.html?online=1`。`.github-link` 必须放在 `.stage`（不能放进带 transform 的 `.brand`，否则 fixed 相对品牌区定位）。
+- **多页构建**：`vite.config.ts` 的 `build.rollupOptions.input = { main: "index.html", launcher: "launcher.html" }`（相对项目根路径，无需 `__dirname`，项目无 @types/node）；产物 `dist/launcher.html` + `dist/index.html`。
+- **便携版打包**：electron-builder 因 `@electron/node-gyp` 的 git 依赖在当前网络拉不下来（TLS handshake），改用 `scripts/package-portable.mjs`：复制 `node_modules/.pnpm/electron@38.2.2/.../dist` → `release/BOCCHI-win32-x64`，`electron.exe` 改名 `BOCCHI.exe`、删 `resources/default_app.asar`，把 `desktop/*.cjs` 与 `dist/` 放进 `resources/app` 并写 `package.json{main:"desktop/main.cjs"}`，最后用 PowerShell `Compress-Archive` 出 `BOCCHI-0.4.0-win32-x64.zip`。实测打包后的 exe 能开启动器、`bocchiDesktop.isDesktop=true`。
+- **踩坑**：① WebSocket MQTT 公共 broker 在本网络全部不可用，只放行 1883/8883，必须走主进程 TCP；② 安装 electron 相关包必须带 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`，否则 postinstall 下载二进制失败；③ pnpm 12 不再读 package.json 的 `pnpm.onlyBuiltDependencies`，应写 `pnpm-workspace.yaml`；④ 页面发 `Uint8Array` 给 WebSocket 会触发 TS7 的 `BufferSource` 类型错误，需 `bytes.buffer.slice(byteOffset, byteOffset+byteLength)`；⑤ 两个 Electron 实例调试必须加不同 `--user-data-dir`，否则单实例锁让第二个不启动；⑥ 联机测试点击后要等 700~1200ms 再断言状态，房主广播是异步的；⑦ 启动器按钮文案与标题页按钮重名会让 Playwright strict mode 报错，需限定在 `.online-wait` 内定位。
+- **验证**：`pnpm exec tsc --noEmit` 干净；`pnpm test` 154 passed / 2 skipped；`pnpm build` 产出双页面；两个 Electron 实例走通建房/加入/抽签/回合制双向落子/即时制快照与暂停/悔棋同意；启动器截图与本地模式跳转正常；`scripts/online-check.mjs` 提供网页端两页联机冒烟。
+- **涉及文件**：`desktop/main.cjs`、`desktop/preload.cjs`、`desktop/online.cjs`、`electron-builder.yml`、`pnpm-workspace.yaml`、`launcher.html`、`src/launcher/`、`src/online/`、`src/version.ts`、`src/desktop.d.ts`、`src/main.ts`、`src/ui/render.ts`、`vite.config.ts`、`package.json`、`scripts/package-portable.mjs`、`scripts/online-check.mjs`、`rules.md`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -760,3 +784,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R37 | 标题页改黑场（近黑玻璃卡片、暖白正文、金色/铜金控件，非对局阶段不再灰按钮）；音效与环境音 OGG→MP3（20+1），运行时、预载、生成器与探针同步；三档尺寸截图、21 个 MP3 浏览器解码、154 单测 / 构建全过 |
 | R38 | 3D 视觉修复：机器人红点禁用 3D 过渡、受损要塞去掉悬空垛口并贴地、棋子恢复 V2 锈迹材质、要塞序号 V2 字体放大居中填充（980px/1.96 平面）、要塞保护与炮兵/毒气范围加粗描边+斜纹；播放器按钮全部改内联 SVG、面板改黑玻璃深色主题；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
 | R39 | 补给线点击只重建覆盖层并保留流动相位；外围地面改 256 细节 + 1:1 低频焦土 macro、删除焦坑圆盘与远距烟团、铁丝网贴边并裁掉越界端点；3D HUD 增加可拖动把手（双击复位），首屏相机水平居中并放宽 1.26 倍露出背景；手机画布修回全屏；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
+| R40 | Windows 桌面端：Electron 主进程内置 127.0.0.1 静态服务 + 启动器（BOCCHI/v0.4/视差背景/毛玻璃按钮/GitHub 入口/点击音效）；多页构建 launcher.html；联机大厅（presence/房间/抽签定红蓝红先/残局指定先手/悔棋需同意/版本不一致跳 GitHub）；桌面端在主进程用 TCP 8883 跑 MQTT（WebSocket 8084 在本网络被封）、网页端 WSS 回退；即时制全量快照 4Hz 同步；便携版 zip 打包；154 单测 / 双页构建 / 双 Electron 实例端到端全过 |
