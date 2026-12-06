@@ -592,16 +592,7 @@ export function createFx3D(THREE: ThreeModule, scene: any, locate: (key: Key, ro
     embers.length = 0;
     const width = cols * 3;
     const depth = rows * 3;
-    for (let i = 0; i < 20; i += 1) {
-      const angle = (i / 20) * Math.PI * 2 + Math.random() * 0.3;
-      const radius = Math.max(width, depth) * (0.62 + Math.random() * 0.45);
-      const sprite = makeSprite(textured.fog[i % 3], 0x4a463f, 0.1 + Math.random() * 0.08, false, true);
-      sprite.position.set(Math.cos(angle) * radius, 2.4 + Math.random() * 5.5, Math.sin(angle) * radius);
-      sprite.scale.setScalar(12 + Math.random() * 16);
-      sprite.renderOrder = 1;
-      ambientGroup.add(sprite);
-      smokeColumns.push({ sprite, x: sprite.position.x, z: sprite.position.z, y: sprite.position.y, phase: Math.random() * Math.PI * 2, sway: 1.2 + Math.random() * 2.4, speed: 0.05 + Math.random() * 0.09 });
-    }
+    // 远处整块烟团会读成突兀的棕色圆盘，氛围改由焦土、余烬与光照承担
     for (let i = 0; i < 34; i += 1) {
       const sprite = makeSprite(textured.spark, 0xff6a30, 0.13 + Math.random() * 0.14, true, false);
       sprite.position.set((Math.random() - 0.5) * width * 1.4, 0.3 + Math.random() * 2.4, (Math.random() - 0.5) * depth * 1.4);

@@ -700,6 +700,18 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：pnpm build exit 0，53 modules（index-C-0FwnDP.js 244.00kB、index-BYKcTJaT.css 30.54kB、botWorker 37.20kB）；无浏览器并发时 pnpm test 13 文件 11 passed / 2 skipped，154 passed / 2 skipped（此前 10 failed 全是截图并发抢 CPU 导致的 bot/search/tactics 超时，单独重跑全过）；BOCCHI_PORT=4179 node scripts/ui-check3d.mjs exit 0：版本 V0.3、标题卡 1.333、无 3D 开关、160 格回退、首帧 pieces8/calls207/triangles14632、炮兵 arrows5、毒气云 3 后淡出、迷雾 fogged152/fogClouds456/fogOpacity .669、即时制落子；失败 []、pageerror []、console.error []。截图 preview3d/46-cursor-fixed.png、47-player-dark.png、48b-fortress-crop.png、50-intact-serial.png、51-breached-serial.png、53-player-mobile.png、54-player-landscape.png。
 - **涉及文件**：src/audio/music.ts、src/style.css、src/three3d/pieces3d.ts、src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/ui/view3d.ts、agent.md。
 
+### 3.33 R39：战场背景、补给线点击性能与可拖动 HUD
+
+- **目标（m05461）**：补给线在点击动作时重刷导致动画卡顿；棋盘周围背景贴图重复粗糙、缩远时铁丝围栏线伸出棋盘、外围出现错误棕色圆盘；浮层操作栏可拖动，进入对局的鸟瞰要把棋盘放屏幕正中并拉远露出周围背景。规则层 rules.ts / game.ts / instant/engine.ts 未改。
+- **补给线**：src/three3d/scene3d.ts 拆出 pieceSignature（rows/cols/pieces/railway/gasFilled/fogged），buildStatic(next, rebuildPieces) 仅在棋子世界变化时 clear(pieceGroup) 并重建棋子/铁路/毒气；选中、提示、火力区等点击态只清覆盖层，保留 pickables/readyDots/billboards。新增 linkPhase，tick 中 `linkPhase = (linkPhase + delta * 0.9) % 1`，所有补给线材质 offset.x = -linkPhase；重建覆盖层时沿用相位。探针点选红方步兵后 overlayBuilds 1→2、pieceBuilds 保持 1，linkPhase 从 .315 连续到 .36，不再归零。
+- **背景**：src/three3d/tex3d.ts 新增 groundMacroTexture（768、ClampToEdge、唯一低频焦土/灰烬/车辙图）；原来的 256 细节贴图保留，repeat 46→18，基础颜色式降为 `52 + big*18 + low*12 + grain*11 + ash*8 - track*4`；scene3d 的 groundMaterial.onBeforeCompile 注入 `uniform sampler2D groundMacro;`，在 map_fragment 后乘 `0.58 + macroGround * 0.86` 并混入暖色，彻底打破重复方格。删除 addBattlefieldProps 内 14 个纯色 CircleGeometry 焦坑圆盘，也删除 fx3d 的 20 个远距 ambient smoke Sprite，消除误读成棕色圆盘的画面。
+- **围栏**：铁丝网内缩到棋盘边缘外 0.55（原 ±2.2/±1.8），采样 `t = Math.min(1, (i + k/4) / (posts.length - 1))`，修掉最后一段越界 1.25 的问题；木桩、双层铁丝和弹壳保留，缩远时不再伸出棋盘。
+- **可拖动 HUD**：新建 src/ui/hudDrag.ts 的 installHudDrag(panel)，在 aside.side / aside.instant-side 顶部插入 .hud-drag-handle（6 点 grip + “拖动”，role=button、tabindex=0），pointer capture 拖动、8px 边缘 clamp、双击或 Enter/空格复位；MutationObserver 在 render.ts 的 side.innerHTML="" 后把把手重新 prepend，避免被重建删除。src/ui/view3d.ts、src/ui/instant3d.ts 在 mount 后安装并在 destroy 时卸载；src/style.css 加深色玻璃把手、金色 hover、拖动阴影，且只在 .app.use-3d 下显示。
+- **首屏相机**：src/three3d/scene3d.ts 新增 INITIAL_FIT_PADDING=1.26，fitDistance 返回 fitted*1.26；updateCamera 删除水平 shiftX，让桌面棋盘严格水平居中，仅保留手机底部抽屉的 shiftZ。初始 targetT 仍为 0，因此已经是最大拉远；实拍 1440×900 棋盘 770×462、中心 [720,450]，四周露出一圈战场。
+- **手机视口**：原来的 mountScene3D 会在 host position 为 static 时写内联 relative，覆盖 .app.use-3d 的全屏绝对定位，导致 390×844 下 canvas 只有 574 高、棋盘偏上；删除该写入后，src/three3d/three3d.css 的 .app.scene-booting/.app.use-3d .board-viewport 改为 absolute inset:0; width/height:100%; max-height:none。手机实测 canvas 390×844、panel [8,474,374,362]，棋盘居中于面板上方空白区。
+- **验证**：pnpm build exit 0，54 modules（index-DgCIdZAF.js 247.36kB、index-D_5yeBq0.css 31.80kB、botWorker 37.20kB）；无浏览器并发 pnpm test exit 0，13 文件 11 passed / 2 skipped，154 passed / 2 skipped；BOCCHI_PORT=4179 node scripts/ui-check3d.mjs 全绿：首帧 pieces8/calls205/triangles14856、炮兵 arrows5、毒气 3→0、迷雾 fogged152/fogClouds456/fogOpacity .669、即时制落子，失败 []、pageerror []、console.error []。截图 preview3d/60-r39-initial.png、61-r39-selected.png、62-r39-hud-drag.png、63-r39-far.png、64-r39-mobile.png。
+- **涉及文件**：src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/three3d/fx3d.ts、src/three3d/three3d.css、src/ui/hudDrag.ts、src/ui/view3d.ts、src/ui/instant3d.ts、src/style.css、agent.md。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -746,3 +758,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R36 | 启动预载页：先流式下载 3D 引擎（`three.min.js`）与全部 21 个音效，完成后再挂标题页；加载页下方的进度条与实时 B/s·KB/s·MB/s、错误重载/2D 兜底；加载期隐藏 2D 棋盘，154 单测 / 构建 / 3D 探针 / 冷缓存限速验证全过 |
 | R37 | 标题页改黑场（近黑玻璃卡片、暖白正文、金色/铜金控件，非对局阶段不再灰按钮）；音效与环境音 OGG→MP3（20+1），运行时、预载、生成器与探针同步；三档尺寸截图、21 个 MP3 浏览器解码、154 单测 / 构建全过 |
 | R38 | 3D 视觉修复：机器人红点禁用 3D 过渡、受损要塞去掉悬空垛口并贴地、棋子恢复 V2 锈迹材质、要塞序号 V2 字体放大居中填充（980px/1.96 平面）、要塞保护与炮兵/毒气范围加粗描边+斜纹；播放器按钮全部改内联 SVG、面板改黑玻璃深色主题；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
+| R39 | 补给线点击只重建覆盖层并保留流动相位；外围地面改 256 细节 + 1:1 低频焦土 macro、删除焦坑圆盘与远距烟团、铁丝网贴边并裁掉越界端点；3D HUD 增加可拖动把手（双击复位），首屏相机水平居中并放宽 1.26 倍露出背景；手机画布修回全屏；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |

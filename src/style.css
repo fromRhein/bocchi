@@ -2177,6 +2177,76 @@ body {
   flex: none;
 }
 
+/* R39：3D 浮层顶部拖动把手，双击复位 */
+.hud-drag-handle {
+  display: none;
+}
+
+.app.use-3d .hud-drag-handle {
+  position: sticky;
+  top: -5px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  margin: -4px -2px 0;
+  padding: 6px 10px;
+  border: 1px solid rgba(218, 213, 192, 0.16);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(32, 37, 33, 0.94), rgba(14, 17, 16, 0.8));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 4px 12px rgba(0, 0, 0, 0.22);
+  color: rgba(230, 222, 201, 0.72);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  letter-spacing: 0.16em;
+}
+
+.app.use-3d .hud-drag-handle:active,
+.app.use-3d .side.hud-dragging .hud-drag-handle,
+.app.use-3d .instant-side.hud-dragging .hud-drag-handle {
+  cursor: grabbing;
+  color: #ecd9a8;
+  border-color: rgba(216, 178, 90, 0.4);
+}
+
+.app.use-3d .hud-drag-handle:focus-visible {
+  outline: 2px solid rgba(216, 178, 90, 0.7);
+  outline-offset: 2px;
+}
+
+.hud-drag-grip {
+  display: grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-auto-rows: 3px;
+  gap: 2px;
+}
+
+.hud-drag-grip i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.hud-drag-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.app.use-3d .side.hud-dragging,
+.app.use-3d .instant-side.hud-dragging {
+  box-shadow:
+    0 30px 70px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(216, 178, 90, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
 .app.use-3d .panel {
   border: 1px solid rgba(220, 213, 190, 0.16);
   border-radius: 10px;

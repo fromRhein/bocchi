@@ -187,7 +187,8 @@ export function groundTexture(THREE: ThreeModule): any {
       const grain = hash2(x, y, 5.1) - 0.5;
       const track = Math.abs(Math.sin((fx * 9 + fy * 2.2) * Math.PI)) < 0.07 ? 0.18 : 0;
       const ash = smooth(Math.max(0, Math.min(1, (fbm(fx * 9, fy * 9, 18.9, 3) - 0.58) * 4)));
-      const base = 44 + big * 46 + low * 30 + grain * 12 + ash * 20 - track * 18;
+      // 细节层只保留细颗粒，低频大块交给 1:1 的 groundMacro，避免重复出方格
+      const base = 52 + big * 18 + low * 12 + grain * 11 + ash * 8 - track * 4;
       const index = (y * size + x) * 4;
       image.data[index] = clamp255(base + ash * 6);
       image.data[index + 1] = clamp255(base - 2 + ash * 4);
@@ -202,6 +203,41 @@ export function groundTexture(THREE: ThreeModule): any {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   miscCache.set("ground", texture);
+  return texture;
+}
+
+/** 战场大范围底色：唯一一张低频焦土/灰烬/车辙图，用来打破 256 细节贴图的重复感 */
+export function groundMacroTexture(THREE: ThreeModule): any {
+  const cached = miscCache.get("ground-macro");
+  if (cached) return cached;
+  const size = 768;
+  const { canvas, ctx } = canvas2d(size);
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const fx = x / size;
+      const fy = y / size;
+      const broad = fbm(fx * 1.35 + 2.7, fy * 1.35 + 8.1, 12.7, 4) - 0.5;
+      const mid = fbm(fx * 3.2 + 11.2, fy * 3.2 + 4.4, 55.1, 3) - 0.5;
+      const burn = smooth(Math.max(0, Math.min(1, (fbm(fx * 2.25, fy * 2.25, 77.7, 3) - 0.58) * 4.2)));
+      const ash = smooth(Math.max(0, Math.min(1, (fbm(fx * 5.7, fy * 5.7, 19.2, 2) - 0.63) * 5.5)));
+      const track = Math.abs(fy - 0.5 - Math.sin(fx * 3.6 + 0.8) * 0.035 - fx * 0.12) < 0.028 ? 0.08 : 0;
+      let tone = 0.52 + broad * 0.54 + mid * 0.17 + ash * 0.09 - burn * 0.24 - track;
+      tone = Math.max(0.08, Math.min(0.92, tone));
+      const index = (y * size + x) * 4;
+      image.data[index] = clamp255(tone * 255);
+      image.data[index + 1] = clamp255((tone * 0.93 + ash * 0.03) * 255);
+      image.data[index + 2] = clamp255((tone * 0.77 + burn * 0.015) * 255);
+      image.data[index + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  miscCache.set("ground-macro", texture);
   return texture;
 }
 

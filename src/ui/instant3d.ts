@@ -1,6 +1,7 @@
 /** 即时制 3D 视图：同样复用原有 HUD 与事件，只替换棋盘渲染 */
 import type { InstantHandlers, InstantView } from "../instant/ui";
 import { mountInstant } from "../instant/ui";
+import { installHudDrag } from "./hudDrag";
 import type { InstantState } from "../instant/engine";
 import { parseKey } from "../three3d/board3d";
 import { buildInstantModel } from "../three3d/model3d";
@@ -16,6 +17,8 @@ export function mountInstant3D(
   const base = mountInstant(root, state, handlers);
   const viewport = root.querySelector<HTMLElement>(".board-viewport");
   const app = root.querySelector<HTMLElement>(".app");
+  const sidePanel = root.querySelector<HTMLElement>(".instant-side");
+  const disposeHud = sidePanel === null ? null : installHudDrag(sidePanel);
   // 3D 初始化前先藏住 2D 棋盘，避免第一帧闪一下
   app?.classList.add("scene-booting");
   if (viewport === null) app?.classList.remove("scene-booting");
@@ -89,6 +92,7 @@ export function mountInstant3D(
       disposed = true;
       scene?.destroy();
       scene = null;
+      disposeHud?.();
       (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
       app?.classList.remove("use-3d");
       app?.classList.remove("scene-booting");

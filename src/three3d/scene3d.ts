@@ -5,7 +5,7 @@ import type { PieceFactory } from "./pieces3d";
 import { createPieceFactory } from "./pieces3d";
 import { arrowShape, box, extrudeLying, yawForDelta } from "./kit3d";
 import { createFx3D } from "./fx3d";
-import { boardTexture, createMaterials, dashTexture, groundTexture } from "./tex3d";
+import { boardTexture, createMaterials, dashTexture, groundMacroTexture, groundTexture } from "./tex3d";
 import { loadThree } from "./three-loader";
 
 type ThreeModule = Record<string, any>;
@@ -40,6 +40,8 @@ interface PickInfo {
 const FOV = 34;
 const MIN_T = 0;
 const MAX_T = 1;
+/** 首屏给棋盘外留出的呼吸空间，让一圈战场背景可见 */
+const INITIAL_FIT_PADDING = 1.26;
 
 function clamp(value: number, low: number, high: number): number {
   return Math.max(low, Math.min(high, value));
@@ -69,7 +71,7 @@ export async function mountScene3D(
   canvas.style.display = "block";
   canvas.style.touchAction = "none";
   canvas.style.cursor = "grab";
-  if (getComputedStyle(host).position === "static") host.style.position = "relative";
+  // 不在 3D 挂载时给 host 写内联 position：会覆盖 .app.use-3d 的全屏绝对定位，手机上把棋盘压进 68dvh
   host.append(canvas);
 
   const scene = new THREE.Scene();
@@ -107,6 +109,20 @@ export async function mountScene3D(
   const factory: PieceFactory = createPieceFactory(THREE, materials);
   const fx = createFx3D(THREE, scene, (key, rows, cols) => worldOf(rows, cols, key));
   const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x2f2b23, roughness: 1, metalness: 0 });
+  let groundMacro: any = null;
+  // Three r147 的 map_fragment 使用 vUv；把一张唯一的低频焦土图叠在重复细节之上
+  groundMaterial.onBeforeCompile = (shader: any) => {
+    shader.uniforms.groundMacro = { value: groundMacro };
+    groundMaterial.userData.shader = shader;
+    shader.fragmentShader = "uniform sampler2D groundMacro;\n" + shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      float macroGround = texture2D(groundMacro, vUv).r;
+      diffuseColor.rgb *= 0.58 + macroGround * 0.86;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.04, 0.86), smoothstep(0.40, 0.78, macroGround));`,
+    );
+  };
+  groundMaterial.customProgramCacheKey = () => "ground-macro-r39";
   const rimMaterial = new THREE.MeshStandardMaterial({ color: 0x241d16, roughness: 0.88, metalness: 0.04 });
   const flatCache = new Map<string, any>();
   const stripeCache = new Map<string, any>();
@@ -248,6 +264,11 @@ export async function mountScene3D(
   let targetT = MIN_T;
   let disposed = false;
   let signature = "";
+  let pieceSignature = "";
+  /** 补给线流动相位，重建覆盖层时继续沿用，避免点击时虚线跳回起点 */
+  let linkPhase = 0;
+  let pieceBuilds = 0;
+  let overlayBuilds = 0;
   let frame = 0;
 
   /** 给棋盘让出右侧毛玻璃栏和手机底部抽屉，像素值由视图层提供 */
@@ -264,26 +285,16 @@ export async function mountScene3D(
     const usableWidth = Math.max(220, hostWidth - hudInsetRight());
     const usableHeight = Math.max(200, hostHeight - hudInsetBottom());
     const tan = Math.tan((FOV * Math.PI) / 360);
-    return Math.max(
+    const fitted = Math.max(
       ((builtCols * CELL) / 2 + 1.7) * hostHeight / (tan * usableWidth),
       ((builtRows * CELL) / 2 + 1.7) * hostHeight / (tan * usableHeight),
     );
+    return fitted * INITIAL_FIT_PADDING;
   }
 
-  /** 战场外围：焦坑、沙袋、铁丝网、烧焦树桩、弹药箱与弹壳 */
+  /** 战场外围：沙袋、铁丝网、烧焦树桩、弹药箱与弹壳 */
   function addBattlefieldProps(width: number, depth: number): void {
-    const craterMaterial = new THREE.MeshStandardMaterial({ color: 0x17120e, roughness: 1, metalness: 0 });
-    const craterGeometry = new THREE.CircleGeometry(1, 20);
-    craterGeometry.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 14; i += 1) {
-      const angle = Math.random() * Math.PI * 2;
-      const radius = Math.max(width, depth) * 0.5 + 4 + Math.random() * 20;
-      const crater = new THREE.Mesh(craterGeometry, craterMaterial);
-      crater.position.set(Math.cos(angle) * radius, -0.445, Math.sin(angle) * radius);
-      crater.scale.setScalar(0.6 + Math.random() * 1.7);
-      crater.receiveShadow = true;
-      boardGroup.add(crater);
-    }
+    // 旧版外围是一圈纯色圆盘，远看像渲染错误的棕色圆；氛围交给地面焦土、余烬与实战爆炸痕
 
     const bagGeometry = new THREE.SphereGeometry(0.42, 8, 6);
     const bagMaterial = new THREE.MeshStandardMaterial({ color: 0x4c422f, roughness: 0.98, metalness: 0 });
@@ -306,12 +317,14 @@ export async function mountScene3D(
 
     const postGeometry = new THREE.CylinderGeometry(0.07, 0.1, 1.5, 6);
     const postMaterial = new THREE.MeshStandardMaterial({ color: 0x31281d, roughness: 0.96, metalness: 0.02 });
-    const wireMaterial = new THREE.LineBasicMaterial({ color: 0x625846, transparent: true, opacity: 0.52 });
+    // 铁丝网贴着棋盘边缘，缩远视角时不再向战场外多延伸一圈
+    const wireInset = 0.55;
+    const wireMaterial = new THREE.LineBasicMaterial({ color: 0x625846, transparent: true, opacity: 0.4 });
     const wireSides: Array<[number, number, number, number]> = [
-      [-width / 2 - 2.2, -depth / 2 - 1.8, width / 2 + 2.2, -depth / 2 - 1.8],
-      [-width / 2 - 2.2, depth / 2 + 1.8, width / 2 + 2.2, depth / 2 + 1.8],
-      [-width / 2 - 2.2, -depth / 2 - 1.8, -width / 2 - 2.2, depth / 2 + 1.8],
-      [width / 2 + 2.2, -depth / 2 - 1.8, width / 2 + 2.2, depth / 2 + 1.8],
+      [-width / 2 - wireInset, -depth / 2 - wireInset, width / 2 + wireInset, -depth / 2 - wireInset],
+      [-width / 2 - wireInset, depth / 2 + wireInset, width / 2 + wireInset, depth / 2 + wireInset],
+      [-width / 2 - wireInset, -depth / 2 - wireInset, -width / 2 - wireInset, depth / 2 + wireInset],
+      [width / 2 + wireInset, -depth / 2 - wireInset, width / 2 + wireInset, depth / 2 + wireInset],
     ];
     for (const side of wireSides) {
       const posts: any[] = [];
@@ -329,7 +342,7 @@ export async function mountScene3D(
         const points: any[] = [];
         for (let i = 0; i < posts.length; i += 1) {
           for (let k = 0; k < 4; k += 1) {
-            const t = (i + k / 4) / (posts.length - 1);
+            const t = Math.min(1, (i + k / 4) / (posts.length - 1));
             const x = side[0] + (side[2] - side[0]) * t;
             const z = side[1] + (side[3] - side[1]) * t;
             points.push(new THREE.Vector3(x, height - Math.sin(t * Math.PI * 5) * 0.045, z));
@@ -406,9 +419,11 @@ export async function mountScene3D(
     groundMap.needsUpdate = true;
     groundMap.wrapS = THREE.RepeatWrapping;
     groundMap.wrapT = THREE.RepeatWrapping;
-    groundMap.repeat.set(46, 46);
+    groundMap.repeat.set(18, 18);
     groundMap.anisotropy = 8;
     groundMaterial.map = groundMap;
+    groundMacro = groundMacroTexture(THREE);
+    if (groundMaterial.userData.shader) groundMaterial.userData.shader.uniforms.groundMacro.value = groundMacro;
     groundMaterial.needsUpdate = true;
     const table = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), groundMaterial);
     table.rotation.x = -Math.PI / 2;
@@ -442,8 +457,52 @@ export async function mountScene3D(
     };
   }
 
-  function buildStatic(next: BoardModel): void {
-    clear(pieceGroup);
+  function buildStatic(next: BoardModel, rebuildPieces = true): void {
+    const fogged = new Set(next.fogged);
+
+    // 棋子/铁路/毒气变化才重建棋子层；选中、提示、范围等点击态只刷新覆盖层
+    if (rebuildPieces) {
+      clear(pieceGroup);
+      pieceBuilds += 1;
+      const rail = new Set(next.railway);
+
+      for (const piece of next.pieces) {
+        if (fogged.has(piece.key)) continue;
+        const group = factory.build({
+          type: piece.type,
+          owner: piece.owner,
+          orientation: piece.orientation,
+          facing: piece.facing,
+          hp: piece.hp,
+          serial: piece.serial,
+          expanded: piece.expanded,
+        });
+        const pos = worldOf(next.rows, next.cols, piece.key);
+        group.position.set(pos.x, 0.02, pos.z);
+        if (piece.cutoff) {
+          group.traverse((child: any) => {
+            if (child.isMesh === true && child.material && child.material.color) {
+              const cloned = child.material.clone();
+              cloned.color.setHex(0x8d9490);
+              cloned.roughness = 0.92;
+              child.material = cloned;
+            }
+          });
+        }
+        pieceGroup.add(group);
+      }
+
+      for (const key of next.railway) {
+        if (fogged.has(key)) continue;
+        const group = factory.railway(railwayConnections(key, rail));
+        const pos = worldOf(next.rows, next.cols, key);
+        group.position.set(pos.x, 0.02, pos.z);
+        pieceGroup.add(group);
+      }
+
+      fx.setGas(next.gasFilled.filter((key) => !fogged.has(key)), next.rows, next.cols);
+    }
+
     clear(overlayGroup);
     clear(arrowGroup);
     pickables.length = 0;
@@ -451,45 +510,7 @@ export async function mountScene3D(
     billboards.length = 0;
     jobBars.clear();
     cooldownBars.clear();
-
-    const fogged = new Set(next.fogged);
-    const rail = new Set(next.railway);
-
-    for (const piece of next.pieces) {
-      if (fogged.has(piece.key)) continue;
-      const group = factory.build({
-        type: piece.type,
-        owner: piece.owner,
-        orientation: piece.orientation,
-        facing: piece.facing,
-        hp: piece.hp,
-        serial: piece.serial,
-        expanded: piece.expanded,
-      });
-      const pos = worldOf(next.rows, next.cols, piece.key);
-      group.position.set(pos.x, 0.02, pos.z);
-      if (piece.cutoff) {
-        group.traverse((child: any) => {
-          if (child.isMesh === true && child.material && child.material.color) {
-            const cloned = child.material.clone();
-            cloned.color.setHex(0x8d9490);
-            cloned.roughness = 0.92;
-            child.material = cloned;
-          }
-        });
-      }
-      pieceGroup.add(group);
-    }
-
-    for (const key of next.railway) {
-      if (fogged.has(key)) continue;
-      const group = factory.railway(railwayConnections(key, rail));
-      const pos = worldOf(next.rows, next.cols, key);
-      group.position.set(pos.x, 0.02, pos.z);
-      pieceGroup.add(group);
-    }
-
-    fx.setGas(next.gasFilled.filter((key) => !fogged.has(key)), next.rows, next.cols);
+    overlayBuilds += 1;
 
     const zones: Array<{
       cells: Key[];
@@ -581,6 +602,8 @@ export async function mountScene3D(
       materialCopy.map = asset.texture.clone();
       materialCopy.map.needsUpdate = true;
       materialCopy.map.repeat.set(repeat, 1);
+      // 相位跨重建保留，点击选中时补给线不会跳回起点
+      materialCopy.map.offset.x = -linkPhase;
       item.material = materialCopy;
       item.position.set((from.x + to.x) / 2, 0.42, (from.z + to.z) / 2);
       item.rotation.y = -Math.atan2(dz, dx);
@@ -817,6 +840,11 @@ export async function mountScene3D(
     ]);
   }
 
+  /** 只关心棋子世界本身；选中、提示、范围变化不应重建棋子 */
+  function pieceSignatureOf(next: BoardModel): string {
+    return JSON.stringify([next.rows, next.cols, next.pieces, next.railway, next.gasFilled, next.fogged]);
+  }
+
   function updateCamera(): void {
     const size = renderer.getSize(new THREE.Vector2());
     aspect = size.width > 0 ? size.width / size.height : 1;
@@ -836,13 +864,12 @@ export async function mountScene3D(
       panX = clamp(panX, -limitX, limitX);
       panZ = clamp(panZ, -limitZ, limitZ);
     }
-    // 棋盘中心从整屏中心往 HUD 反方向挪，保证浮层不压住棋盘
+    // 首屏棋盘水平居中；只有手机底部抽屉需要把棋盘整体上移，避免被压住
     const worldPerPixel = (2 * dist * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, hostHeight);
-    const shiftX = (hudInsetRight() / 2) * worldPerPixel;
     const shiftZ = (hudInsetBottom() / 2) * worldPerPixel;
-    camera.position.set(panX + shiftX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
+    camera.position.set(panX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
     camera.up.set(0, 0, -1);
-    camera.lookAt(panX + shiftX, 0, panZ + shiftZ);
+    camera.lookAt(panX, 0, panZ + shiftZ);
   }
 
   function resize(): void {
@@ -1019,11 +1046,12 @@ export async function mountScene3D(
     t += (targetT - t) * Math.min(1, delta * 9);
     updateCamera();
     fx.update(delta, rawDelta);
+    linkPhase = (linkPhase + delta * 0.9) % 1;
 
     for (const item of billboards) {
       const flow = item.userData.flow;
       if (flow !== undefined) {
-        flow.texture.offset.x -= delta * 0.9;
+        flow.texture.offset.x = -linkPhase;
       } else {
         item.quaternion.copy(camera.quaternion);
       }
@@ -1056,16 +1084,19 @@ export async function mountScene3D(
   function render(next: BoardModel): void {
     const previous = model;
     const nextSignature = signatureOf(next);
+    const nextPieceSignature = pieceSignatureOf(next);
     const changedSize = next.rows !== builtRows || next.cols !== builtCols;
+    const rebuildPieces = changedSize || nextPieceSignature !== pieceSignature;
     if (changedSize) {
       buildBoard(next.rows, next.cols);
       updateCamera();
     }
     if (nextSignature !== signature || changedSize) {
-      if (!changedSize) spawnTransitions(previous, next);
+      if (!changedSize && rebuildPieces) spawnTransitions(previous, next);
       signature = nextSignature;
+      pieceSignature = nextPieceSignature;
       model = next;
-      buildStatic(next);
+      buildStatic(next, rebuildPieces);
       return;
     }
     model = next;
@@ -1105,6 +1136,9 @@ export async function mountScene3D(
       pieces: model.pieces.length,
       fogged: model.fogged.length,
       links: model.links.length,
+      linkPhase,
+      pieceBuilds,
+      overlayBuilds,
       ...fx.info(),
       overlays: overlayGroup.children.length,
       arrows: arrowGroup.children.length,

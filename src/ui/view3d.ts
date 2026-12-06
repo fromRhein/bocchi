@@ -7,6 +7,7 @@ import type { SceneHandle } from "../three3d/scene3d";
 import { mountScene3D } from "../three3d/scene3d";
 import type { GameHandlers, GameView, MatchView } from "./render";
 import { mountGame } from "./render";
+import { installHudDrag } from "./hudDrag";
 import "../three3d/three3d.css";
 
 /** 3D 棋盘挂进现有 viewport；任一步失败就保持 2D */
@@ -14,6 +15,8 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   const base = mountGame(root, handlers);
   const viewport = root.querySelector<HTMLElement>(".board-viewport");
   const app = root.querySelector<HTMLElement>(".app");
+  const sidePanel = root.querySelector<HTMLElement>(".side");
+  const disposeHud = sidePanel === null ? null : installHudDrag(sidePanel);
   // 3D 初始化前先藏住 2D 棋盘，避免第一帧闪一下
   app?.classList.add("scene-booting");
   if (viewport === null) app?.classList.remove("scene-booting");
@@ -125,6 +128,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     destroy(): void {
       disposed = true;
       stop();
+      disposeHud?.();
       app?.classList.remove("use-3d");
       app?.classList.remove("scene-booting");
     },
