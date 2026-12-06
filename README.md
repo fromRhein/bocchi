@@ -42,7 +42,7 @@
 # 仓库说明
 
 
-**点击查看[游戏规则](https://github.com/fromRhein/bocchi/blob/main/rules.md)**
+点击查看[游戏规则](https://github.com/fromRhein/bocchi/blob/main/rules.md)
 
 这个是agent的[工作流程](https://github.com/fromRhein/bocchi/blob/main/agent.md)汇总
 
@@ -121,3 +121,16 @@
 这个项目设计的时候因为是以纸为媒介所以砍掉了很多没法实现的构想。不过现在可是电子化了欸
 
 当我意识到这一点时就根本停不下来了（
+
+
+**2026.12.6**
+
+在消耗了近0.9B-tokens后本项目WEB版总算是大抵完成了（喜）
+
+算是人生中第一个有实际产物的vibe coding项目......没想到一个人、一个周、一台双核笔记本能干出将近100次commit
+
+简直是新型毒品啊......
+
+由于囊中羞涩不得不暂时搁浅联机模式和手机&桌面端的移植进程
+
+先攒一攒bug吧
