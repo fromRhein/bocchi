@@ -95,7 +95,8 @@ describe("搜索深度", () => {
   it("带随机源时开局不总是同一步", () => {
     const state = createGame();
     const seen = new Set<string>();
-    for (let index = 0; index < 6; index += 1) {
+    // 6 次在 CI 上偶发全部撞到同一候选（近似最佳集合较小时概率不低）；多采几轮降低假阴性
+    for (let index = 0; index < 12; index += 1) {
       seen.add(JSON.stringify(chooseBotTurnPlan(state, new Set(), 1000, Math.random)));
     }
     expect(seen.size).toBeGreaterThan(1);
