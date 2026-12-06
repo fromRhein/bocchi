@@ -710,7 +710,8 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **首屏相机**：src/three3d/scene3d.ts 新增 INITIAL_FIT_PADDING=1.26，fitDistance 返回 fitted*1.26；updateCamera 删除水平 shiftX，让桌面棋盘严格水平居中，仅保留手机底部抽屉的 shiftZ。初始 targetT 仍为 0，因此已经是最大拉远；实拍 1440×900 棋盘 770×462、中心 [720,450]，四周露出一圈战场。
 - **手机视口**：原来的 mountScene3D 会在 host position 为 static 时写内联 relative，覆盖 .app.use-3d 的全屏绝对定位，导致 390×844 下 canvas 只有 574 高、棋盘偏上；删除该写入后，src/three3d/three3d.css 的 .app.scene-booting/.app.use-3d .board-viewport 改为 absolute inset:0; width/height:100%; max-height:none。手机实测 canvas 390×844、panel [8,474,374,362]，棋盘居中于面板上方空白区。
 - **验证**：pnpm build exit 0，54 modules（index-DgCIdZAF.js 247.36kB、index-D_5yeBq0.css 31.80kB、botWorker 37.20kB）；无浏览器并发 pnpm test exit 0，13 文件 11 passed / 2 skipped，154 passed / 2 skipped；BOCCHI_PORT=4179 node scripts/ui-check3d.mjs 全绿：首帧 pieces8/calls205/triangles14856、炮兵 arrows5、毒气 3→0、迷雾 fogged152/fogClouds456/fogOpacity .669、即时制落子，失败 []、pageerror []、console.error []。截图 preview3d/60-r39-initial.png、61-r39-selected.png、62-r39-hud-drag.png、63-r39-far.png、64-r39-mobile.png。
-- **涉及文件**：src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/three3d/fx3d.ts、src/three3d/three3d.css、src/ui/hudDrag.ts、src/ui/view3d.ts、src/ui/instant3d.ts、src/style.css、agent.md。
+- **CI 与线上**：首次 R39 CI run 47602877153 在 src/ai/search.test.ts 的「带随机源时开局不总是同一步」失败——6 轮随机采样恰好都撞到同一候选（该用例历史上已有同类抖动）。把采样从 6 轮提到 12 轮并注明原因（commit fda4b7d），CI run 47603744540 全绿。GitHub Pages 已更新到 R39：Playwright 线上实测 1440×900，canvas 1440×900、panel [1116,12,312,382]、handle [1127,21,290,24] 显示 flex；拖 handle 后 panel [686,142]，双击复位 [1116,12]；pageerror / console.error 均为 []，初始棋盘水平居中、四周露出一圈战场背景。截图 preview3d/65-live-r39-title.png、66-live-r39-initial.png、67-live-r39-drag.png。
+- **涉及文件**：src/three3d/scene3d.ts、src/three3d/tex3d.ts、src/three3d/fx3d.ts、src/three3d/three3d.css、src/ui/hudDrag.ts、src/ui/view3d.ts、src/ui/instant3d.ts、src/style.css、src/ai/search.test.ts、agent.md。
 
 ### 3.11 版本记录
 
