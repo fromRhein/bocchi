@@ -297,11 +297,24 @@ body {
   background-color: rgba(44, 95, 208, 0.14);
 }
 
-/* 可放置 / 炮击目标 / 铁路点选 */
+/* 可放置：黄色斜线阴影叠在铁路上方，不再盖住铁轨 */
 .cell.hint {
-  background-color: #ffef9b;
+  box-shadow: inset 0 0 0 2px rgba(214, 172, 45, 0.55);
 }
 
+.hint-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(238, 196, 58, 0.42) 0 4px,
+    rgba(255, 235, 150, 0.16) 4px 9px
+  );
+}
+
+/* 炮击目标仍用红色底色；它上面一般没有铁轨 */
 .cell.target {
   background-color: #ffc0bb;
 }
@@ -1246,7 +1259,25 @@ body {
 
 /* R37：标题页改为黑场，文字/控件全部按暗色战地玻璃处理 */
 .match-overlay:has(.match-card.draw) {
-  background: rgba(3, 6, 8, 0.72);
+  background:
+    radial-gradient(circle at 50% 42%, rgba(4, 7, 10, 0.18), rgba(2, 4, 6, 0.82) 78%),
+    var(--game-bg) center / cover no-repeat;
+}
+
+.match-overlay:has(.match-card.draw)::before {
+  content: "";
+  position: absolute;
+  inset: -3%;
+  background: var(--game-bg) center / cover no-repeat;
+  filter: blur(14px) brightness(0.5) saturate(0.85);
+  transform: scale(1.04);
+  animation: draw-bg-drift 18s ease-in-out infinite alternate;
+  z-index: -1;
+}
+
+@keyframes draw-bg-drift {
+  from { transform: scale(1.04) translate3d(-0.5%, -0.4%, 0); }
+  to { transform: scale(1.08) translate3d(0.6%, 0.5%, 0); }
 }
 
 .match-card.draw {

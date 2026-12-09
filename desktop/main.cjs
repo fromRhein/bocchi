@@ -112,7 +112,9 @@ async function boot() {
     backgroundColor: "#070908",
     autoHideMenuBar: true,
     title: "BOCCHI",
+    icon: path.join(DIST, "launcher", "icon.png"),
     webPreferences: {
+      autoplayPolicy: "no-user-gesture-required",
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,

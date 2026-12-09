@@ -33,6 +33,11 @@ function openExternal(url: string): void {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
+/** 回到启动器主页（桌面端与网页端都从当前目录取 launcher.html） */
+function goHome(): void {
+  window.location.assign(new URL("launcher.html", window.location.href).href);
+}
+
 /** 读取残局存档：只接受回合制导出文件，且局面里还没有胜负 */
 function readSaveFile(file: File): Promise<{ state: GameState; name: string }> {
   return file.text().then((text) => {
@@ -68,6 +73,7 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
   let view: "lobby" | "create" | "room" = "lobby";
   let saveState: GameState | null = null;
   let saveName = "";
+  let roomPassword = "";
   let closed = false;
   let noticeTimer = 0;
 
@@ -190,9 +196,16 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
       join.type = "button";
       join.disabled = room.status !== "open";
       join.addEventListener("click", () => {
-        session.joinRoom(room.id);
+        if (room.hasPassword === true) askRoomPassword(room);
+        else session.joinRoom(room.id);
       });
-      row.append(info, join);
+      const watch = el("button", "online-secondary online-watch", "观战");
+      watch.type = "button";
+      watch.addEventListener("click", () => session.watchRoom(room.id));
+      const actions = el("div", "online-room-actions");
+      actions.append(watch);
+      if (room.status === "open") actions.append(join);
+      row.append(info, actions);
       roomList.append(row);
     }
     roomColumn.append(roomList);
@@ -320,10 +333,23 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
         showNotice("请先选择残局存档");
         return;
       }
-      session.createRoom(settings, settings.save ? saveState : null);
+      session.createRoom(settings, settings.save ? saveState : null, roomPassword);
     });
     actions.append(back, create);
     form.append(actions);
+
+    const passwordRow = el("div", "online-form-row");
+    passwordRow.append(el("span", "online-form-label", "房间密码"));
+    const passwordInput = el("input", "online-text-input");
+    passwordInput.type = "password";
+    passwordInput.maxLength = 16;
+    passwordInput.placeholder = "留空则无密码";
+    passwordInput.value = roomPassword;
+    passwordInput.addEventListener("input", () => {
+      roomPassword = passwordInput.value.trim();
+    });
+    passwordRow.append(passwordInput);
+    form.insertBefore(passwordRow, actions);
     body.append(form);
   };
 
@@ -331,12 +357,15 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
     view = "room";
     body.replaceChildren();
     foot.hidden = true;
+    const host = session.isHost();
+    const spectator = session.isSpectator();
 
     const card = el("div", "online-wait");
     const heading = el("div", "online-wait-head");
     heading.append(el("h2", "online-form-title", "房间 " + room.id));
     const badge = el("span", "online-badge", room.status === "open" ? "等待加入" : room.status === "waiting" ? "准备中" : "对局中");
     heading.append(badge);
+    if (room.hasPassword === true) heading.append(el("span", "online-badge locked", "密码"));
     card.append(heading);
 
     const summary = el("div", "online-summary");
@@ -344,6 +373,7 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
       el("span", "", modeLabel(room.mode)),
       el("span", "", room.boardRows + " 行"),
       el("span", "", room.fog ? "战争迷雾" : "无迷雾"),
+      el("span", "", "观战 " + (room.spectatorCount ?? 0) + " 人"),
     );
     if (room.save) summary.append(el("span", "", "残局 · " + (room.firstPlayer === "red" ? "红方" : "蓝方") + "先手"));
     card.append(summary);
@@ -355,10 +385,25 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
     const guestRow = el("div", "online-wait-player");
     if (room.guestId !== undefined) {
       guestRow.append(el("span", "online-presence-dot idle"), el("span", "", room.guestName ?? "对手"), el("span", "online-row-meta", "客人"));
+      if (host) {
+        const kickGuest = el("button", "online-kick", "移除");
+        kickGuest.type = "button";
+        kickGuest.addEventListener("click", () => session.kick(room.guestId!));
+        guestRow.append(kickGuest);
+      }
     } else {
       guestRow.append(el("span", "online-presence-dot pending"), el("span", "online-wait-empty", "等待对手加入…"));
     }
     playerList.append(guestRow);
+    for (const watcher of host ? session.getSpectatorList() : []) {
+      const row = el("div", "online-wait-player");
+      row.append(el("span", "online-presence-dot idle"), el("span", "", watcher.name), el("span", "online-row-meta", "观战"));
+      const kickWatcher = el("button", "online-kick", "移除");
+      kickWatcher.type = "button";
+      kickWatcher.addEventListener("click", () => session.kick(watcher.id));
+      row.append(kickWatcher);
+      playerList.append(row);
+    }
     card.append(playerList);
 
     const actions = el("div", "online-form-actions");
@@ -366,12 +411,14 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
     leave.type = "button";
     leave.addEventListener("click", () => session.leaveRoom("离开"));
     actions.append(leave);
-    if (session.isHost()) {
+    if (host) {
       const start = el("button", "online-primary", "开始对局");
       start.type = "button";
-      start.disabled = room.guestId === undefined;
+      start.disabled = room.guestId === undefined || room.status === "playing";
       start.addEventListener("click", () => session.startNow());
       actions.append(start);
+    } else if (spectator) {
+      actions.append(el("span", "online-wait-empty", "观战中（只读）"));
     } else {
       const ready = el("button", "online-primary", "准备");
       ready.type = "button";
@@ -385,6 +432,39 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
     }
     card.append(actions);
     body.append(card);
+  };
+
+  /** 有密码的房间：先问密码再加入 */
+  const askRoomPassword = (room: OnlineRoom): void => {
+    const existing = dialogLayer.querySelector(".online-dialog");
+    if (existing !== null) return;
+    const dialog = el("div", "online-dialog");
+    dialog.append(
+      el("h2", "online-dialog-title", "房间密码"),
+      el("p", "online-dialog-text", "请输入「" + room.hostName + "」的房间密码"),
+    );
+    const input = el("input", "online-text-input");
+    input.type = "password";
+    input.maxLength = 16;
+    dialog.append(input);
+    const actions = el("div", "online-dialog-actions");
+    const cancel = el("button", "online-secondary", "取消");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => dialog.remove());
+    const enter = el("button", "online-primary", "加入");
+    enter.type = "button";
+    const submit = (): void => {
+      dialog.remove();
+      session.joinRoom(room.id, input.value.trim());
+    };
+    enter.addEventListener("click", submit);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    actions.append(cancel, enter);
+    dialog.append(actions);
+    dialogLayer.append(dialog);
+    input.focus();
   };
 
   const showVersionDialog = (peerVersion: string): void => {
@@ -454,6 +534,7 @@ export function openOnlineLobby(options: LobbyOptions): LobbyHandle {
     session.close();
     closed = true;
     overlay.remove();
+    goHome();
   });
 
   createButton.addEventListener("click", () => renderCreate());

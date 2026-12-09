@@ -56,6 +56,9 @@ import type { OnlineSession } from "./online/session";
 import type { InstantCommand, OnlineEvent, OnlineStart, TurnCommand } from "./online/protocol";
 import { applyInstantSnapshot } from "./online/snapshot";
 import type { InstantSnapshot } from "./online/snapshot";
+import { mountChat } from "./online/chat";
+import type { ChatHandle } from "./online/chat";
+import { hideLoader, showLoader } from "./ui/loader";
 import { RELEASES_URL } from "./version";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -72,6 +75,8 @@ const parsedDelay = rawDelay === null ? Number.NaN : Number(rawDelay);
 const BOT_CLICK_DELAY = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 500;
 // 抽签本来是随机的，自动化测试用 ?first=bot / ?first=human 固定先后手
 const FORCED_FIRST = params.get("first");
+// 从启动器的「教学模式」进入：index.html?tutorial=1
+const TUTORIAL_REQUESTED = params.get("tutorial") === "1";
 
 let state: GameState = createGame(10);
 let view: GameView;
@@ -124,6 +129,11 @@ let onlineGuestSide: Player = "blue";
 let onlineAwaiting = false;
 let onlineUndoPending = false;
 let instantPublishAt = 0;
+/** 对局内聊天窗与观战标记 */
+let chatHandle: ChatHandle | null = null;
+let spectatorTag: HTMLDivElement | null = null;
+/** 双方红点：按执方各自保留一份，2.6 秒没有新位置就消失 */
+const onlinePointers = new Map<Player, { cursor: BotCursor; timer: number }>();
 
 const ONLINE_REQUESTED = params.get("online") === "1";
 
@@ -137,6 +147,11 @@ function onlineHost(): boolean {
 
 function onlineGuest(): boolean {
   return onlineSession?.isGuest() === true;
+}
+
+/** 观战者是只读的：看得到双方红点，但不能操作 */
+function onlineSpectator(): boolean {
+  return onlineSession?.isSpectator() === true;
 }
 
 /** 房主每次改完棋盘都把完整回合制状态发给客人 */
@@ -190,6 +205,13 @@ function leaveOnlineGame(reason: string): void {
     session.leaveRoom(reason);
     session.close();
   }
+  chatHandle?.destroy();
+  chatHandle = null;
+  spectatorTag?.remove();
+  spectatorTag = null;
+  for (const entry of onlinePointers.values()) window.clearTimeout(entry.timer);
+  onlinePointers.clear();
+  hideLoader();
   backToDraw();
   state.message = reason;
   redraw();
@@ -206,38 +228,98 @@ function openOnlineLobbyNow(): void {
   });
 }
 
+/** 观战者顶部的只读标记 */
+function showSpectatorTag(show: boolean): void {
+  if (!show) {
+    spectatorTag?.remove();
+    spectatorTag = null;
+    return;
+  }
+  if (spectatorTag !== null) return;
+  const tag = document.createElement("div");
+  tag.className = "online-spectator-tag";
+  tag.textContent = "观战中 · 只读";
+  document.body.appendChild(tag);
+  spectatorTag = tag;
+}
+
+/** 把双方红点同步给渲染层；观战者两份都显示 */
+function syncOnlineCursors(): void {
+  match.cursors = [...onlinePointers.values()].map((entry) => entry.cursor);
+}
+
+/** 收到对手/另一方的落点红点 */
+function noteOnlinePointer(side: Player, coord: { row: number; col: number }): void {
+  if (match.spectator !== true && side === match.humanSide) return;
+  const existing = onlinePointers.get(side);
+  if (existing !== undefined) window.clearTimeout(existing.timer);
+  const timer = window.setTimeout(() => {
+    onlinePointers.delete(side);
+    syncOnlineCursors();
+    redraw();
+  }, 2600);
+  onlinePointers.set(side, { cursor: { kind: "cell", coord }, timer });
+  syncOnlineCursors();
+  redraw();
+}
+
+let lastPointerSentAt = 0;
+
+/** 鼠标划过棋盘时把落点发给对方，节流到约 8 次/秒 */
+function sendOnlinePointer(coord: { row: number; col: number }): void {
+  if (onlineSession === null || onlineSpectator()) return;
+  const now = performance.now();
+  if (now - lastPointerSentAt < 120) return;
+  lastPointerSentAt = now;
+  onlineSession.sendPointer(coord);
+}
+
 /** 大厅协商完成后正式开局（回合制或即时制） */
 function startOnlineGame(session: OnlineSession, start: OnlineStart): void {
   runToken += 1;
   cancelPrefetch();
   stopInstant();
+  chatHandle?.destroy();
+  chatHandle = null;
+  spectatorTag?.remove();
+  spectatorTag = null;
+  for (const entry of onlinePointers.values()) window.clearTimeout(entry.timer);
+  onlinePointers.clear();
   onlineSession = session;
   session.setListener((event) => {
     void handleOnlineEvent(event);
   });
   onlineHostSide = start.hostSide;
   onlineGuestSide = start.guestSide;
-  onlineAwaiting = session.isGuest();
+  const spectator = start.spectator === true || session.isSpectator();
+  onlineAwaiting = !spectator && session.isGuest();
   onlineUndoPending = false;
-  const mySide = session.isHost() ? start.hostSide : start.guestSide;
+  const mySide = spectator ? start.guestSide : session.isHost() ? start.hostSide : start.guestSide;
   const firstText = start.firstPlayer === "red" ? "红方" : "蓝方";
   match = {
     phase: "playing",
     mode: start.settings.mode,
     humanSide: mySide,
     botSide: oppositeSide(mySide),
-    locked: start.settings.mode === "instant",
+    locked: spectator || start.settings.mode === "instant",
     botThinking: false,
     cursor: null,
     thinkMs: match.thinkMs,
     boardRows: start.settings.boardRows,
-    fog: start.settings.fog,
+    // 观战不启用战争迷雾，否则看不到双方行动
+    fog: spectator ? false : start.settings.fog,
     instantTier: start.settings.tier,
     online: true,
+    spectator,
+    cursors: [],
   };
+  showLoader("正在进入对局");
+  chatHandle = mountChat(session);
+  if (spectator) showSpectatorTag(true);
   if (start.settings.mode === "turn") {
     const initial = start.turnState;
     if (initial === null) {
+      hideLoader();
       leaveOnlineGame("联机开局失败：没有拿到初始局面");
       return;
     }
@@ -245,30 +327,38 @@ function startOnlineGame(session: OnlineSession, start: OnlineStart): void {
     state = initial;
     normalizeOnlineTurnState(state);
     state.currentPlayer = start.firstPlayer;
-    state.message = "联机对局开始：" + firstText + "先手";
-    match.locked = false;
+    state.message = spectator ? "观战中 · 只读" : "联机对局开始：" + firstText + "先手";
+    match.locked = spectator;
     mountTurnView();
     redraw();
-    publishTurnIfHost();
+    hideLoader(420);
+    if (!spectator) publishTurnIfHost();
     return;
   }
-  instant = createInstantState(start.settings.boardRows, mySide, start.settings.tier, start.settings.fog);
+  instant = createInstantState(start.settings.boardRows, mySide, start.settings.tier, spectator ? false : start.settings.fog);
   instant.botSide = oppositeSide(mySide);
   // 联机模式没有机器人，置成无穷大让机器人推进器不再触发
   instant.botNext = Number.POSITIVE_INFINITY;
-  instant.message = "";
+  instant.message = spectator ? "观战中 · 只读" : "";
   instant.messageOwner = null;
+  // 中途加入的观战者要用房主最近的快照补全局面
+  if (start.instantState !== undefined && start.instantState !== null) {
+    applyInstantSnapshot(instant, start.instantState as InstantSnapshot, start.guestSide);
+    instant.message = "观战中 · 只读";
+    instant.messageOwner = null;
+  }
   instantView = mountInstant3D(app!, instant, instantHandlers);
   instantLastAt = performance.now();
   instantTimer = window.setInterval(instantLoop, 100);
   instantPublishAt = 0;
-  if (onlineHost()) publishInstantNow();
   redraw();
+  hideLoader(420);
+  if (onlineHost()) publishInstantNow();
 }
 
 /** 客人收到房主的回合制完整状态 */
 function applyOnlineTurnState(incoming: GameState): void {
-  if (!onlineGuest()) return;
+  if (!onlineGuest() && !onlineSpectator()) return;
   configureBoard(incoming.board.length);
   state = incoming;
   normalizeOnlineTurnState(state);
@@ -280,7 +370,7 @@ function applyOnlineTurnState(incoming: GameState): void {
 /** 客人收到房主的即时制快照（原地改，视图持有这个对象） */
 function applyOnlineInstantState(snapshot: InstantSnapshot): void {
   const current = instant;
-  if (!onlineGuest() || current === null) return;
+  if ((!onlineGuest() && !onlineSpectator()) || current === null) return;
   applyInstantSnapshot(current, snapshot, onlineGuestSide);
   onlineAwaiting = false;
   if (current.winner !== null) {
@@ -419,10 +509,16 @@ async function handleOnlineEvent(event: OnlineEvent): Promise<void> {
   if (onlineSession === null) return;
   switch (event.type) {
     case "state":
-      if (onlineGuest()) {
+      if (onlineGuest() || onlineSpectator()) {
         if (match.mode === "turn") applyOnlineTurnState(event.state as GameState);
         else applyOnlineInstantState(event.state as InstantSnapshot);
       }
+      return;
+    case "chat":
+      chatHandle?.addMessage(event.name, event.text, event.fromSelf);
+      return;
+    case "pointer":
+      noteOnlinePointer(event.side, event.coord);
       return;
     case "command":
       if (match.mode === "turn") applyOnlineTurnCommand(event.command as TurnCommand);
@@ -459,7 +555,11 @@ async function handleOnlineEvent(event: OnlineEvent): Promise<void> {
       return;
     case "status":
       if (event.status === "reconnecting") noticeOnline("网络连接中断，正在重连…");
-      else if (event.status === "connected" && onlineSession.isGuest() && onlineAwaiting) {
+      else if (
+        event.status === "connected" &&
+        (onlineSession.isGuest() || onlineSession.isSpectator()) &&
+        onlineAwaiting
+      ) {
         noticeOnline("已重新连接，等待房主同步…");
       }
       return;
@@ -948,7 +1048,7 @@ async function importProgress(file: File): Promise<void> {
 
 const turnHandlers: GameHandlers = {
   onSelectPalette(choice) {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "select", choice });
@@ -959,8 +1059,15 @@ const turnHandlers: GameHandlers = {
     redraw();
     publishTurnIfHost();
   },
+  onHoverCell(coord) {
+    if (onlineSession !== null && !onlineSpectator()) sendOnlinePointer(coord);
+  },
   onCellClick(coord) {
-    if (!humanCanAct()) return;
+    if (tutorialActive) {
+      tutorialCellClick(coord);
+      return;
+    }
+    if (onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       // 客人的点击先转成命令；炮兵火力区内点击直接表示开炮
       let command: TurnCommand = { type: "cell", coord };
@@ -995,7 +1102,7 @@ const turnHandlers: GameHandlers = {
     schedulePrefetch();
   },
   onEndTurn() {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "end" });
@@ -1009,7 +1116,7 @@ const turnHandlers: GameHandlers = {
     maybeBotTurn();
   },
   onUndo() {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     // 联机悔棋要对方同意，任何一方都不能直接回退
     if (onlineSession !== null) {
       requestOnlineUndo();
@@ -1025,7 +1132,7 @@ const turnHandlers: GameHandlers = {
     }
   },
   onAction(kind) {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "action", action: kind });
@@ -1039,7 +1146,7 @@ const turnHandlers: GameHandlers = {
     schedulePrefetch();
   },
   onOrientation(value) {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "orientation", value });
@@ -1053,7 +1160,7 @@ const turnHandlers: GameHandlers = {
     schedulePrefetch();
   },
   onDemolishConfirm() {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "demolish" });
@@ -1067,7 +1174,7 @@ const turnHandlers: GameHandlers = {
     schedulePrefetch();
   },
   onCancel() {
-    if (!humanCanAct()) return;
+    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "cancel" });
@@ -1079,10 +1186,22 @@ const turnHandlers: GameHandlers = {
     publishTurnIfHost();
   },
   onDraw() {
+    showLoader("正在布置棋盘");
     startMatch();
+    hideLoader(650);
+  },
+  onHome() {
+    window.location.assign(new URL("launcher.html", window.location.href).href);
   },
   async onRestart() {
     audio.playNote();
+    if (tutorialActive) {
+      tutorialActive = false;
+      clearTutorialTip();
+      backToDraw();
+      redraw();
+      return;
+    }
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
     if (!ok) return;
     if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
@@ -1183,6 +1302,7 @@ function finishInstantAction(result: ActionResult | null): void {
 
 const instantHandlers: InstantHandlers = {
   onPalette(choice) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null || current.winner !== null) return;
     if (current.mode === "place" && current.placeChoice === choice) {
@@ -1217,6 +1337,7 @@ const instantHandlers: InstantHandlers = {
     redraw();
   },
   onCellClick(coord) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null || current.winner !== null) return;
     let result: ActionResult | null = null;
@@ -1338,6 +1459,7 @@ const instantHandlers: InstantHandlers = {
     finishInstantAction(result);
   },
   onAction(action: InstantAction) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null || current.winner !== null) return;
     if (action === "cancel") {
@@ -1380,6 +1502,7 @@ const instantHandlers: InstantHandlers = {
     finishInstantAction(result);
   },
   onOrientation(value) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null) return;
     if (current.mode === "place" && current.pendingPlace !== null && current.placeChoice !== null) {
@@ -1416,6 +1539,7 @@ const instantHandlers: InstantHandlers = {
     redraw();
   },
   onGasTurn(facing) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null || current.selected === null) return;
     if (onlineGuest()) {
@@ -1426,6 +1550,7 @@ const instantHandlers: InstantHandlers = {
     finishInstantAction(turnGas(current, current.humanSide, current.selected, facing));
   },
   onPause() {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null) return;
     if (onlineGuest()) {
@@ -1441,6 +1566,7 @@ const instantHandlers: InstantHandlers = {
   },
   // R31：时间流逝控制器——减速 / 加速切换行动点档位
   onSpeed(delta) {
+    if (onlineSpectator()) return;
     const current = instant;
     if (current === null) return;
     if (onlineGuest()) {
@@ -1456,6 +1582,13 @@ const instantHandlers: InstantHandlers = {
   },
   async onRestart() {
     audio.playNote();
+    if (tutorialActive) {
+      tutorialActive = false;
+      clearTutorialTip();
+      backToDraw();
+      redraw();
+      return;
+    }
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
     if (!ok) return;
     if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
@@ -1544,13 +1677,289 @@ window.addEventListener("keydown", (event) => {
   instantHandlers.onPause();
 });
 
+/**
+ * 教学模式：10×16、无迷雾、玩家执红。每一步只开放一个高亮格，
+ * 对手（蓝方）的应手也写成固定脚本，保证新手看到的局面永远一致。
+ */
+interface TutorialStep {
+  title: string;
+  text: string;
+  /** 需要玩家点的格子；为 null 时用「继续」按钮推进 */
+  target: { row: number; col: number } | null;
+  /** 点击后要执行的固定棋步 */
+  run?: () => void;
+}
+
+let tutorialActive = false;
+let tutorialIndex = 0;
+let tutorialTip: HTMLElement | null = null;
+let tutorialBusy = false;
+
+const TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    title: "建造第一个步兵",
+    text: "棋盘左边的大本营是你的家。步兵周围的浅色格子处于补给范围，可以在这里建造。点击高亮格。",
+    target: { row: 2, col: 2 },
+    run: () => {
+      selectPiece(state, "infantry");
+      handleCellClick(state, { row: 2, col: 2 });
+    },
+  },
+  {
+    title: "一个回合一个动作",
+    text: "刚才的建造已经用掉了这一回合。点「继续」结束回合，让对手也走一步。",
+    target: null,
+    run: () => {
+      endTurn(state);
+      window.setTimeout(() => {
+        // 蓝方的固定应手：在自家大本营旁建一个步兵
+        selectPiece(state, "infantry");
+        handleCellClick(state, { row: 8, col: 15 });
+        flushSounds();
+        redraw();
+        window.setTimeout(() => {
+          endTurn(state);
+          flushSounds();
+          redraw();
+          advanceTutorial();
+        }, 900);
+      }, 700);
+    },
+  },
+  {
+    title: "铺一段铁路",
+    text: "铁路能从己方步兵或已有铁路延伸出去，补给也会沿着铁路走。点击高亮格铺一段铁路。",
+    target: { row: 2, col: 3 },
+    run: () => {
+      selectPiece(state, "railway");
+      handleCellClick(state, { row: 2, col: 3 });
+    },
+  },
+  {
+    title: "铁路让补给延伸",
+    text: "铁路铺好后，补给线会沿着铁路向前推进。点「继续」结束回合。",
+    target: null,
+    run: () => {
+      endTurn(state);
+      window.setTimeout(() => {
+        selectPiece(state, "railway");
+        handleCellClick(state, { row: 8, col: 14 });
+        flushSounds();
+        redraw();
+        window.setTimeout(() => {
+          endTurn(state);
+          flushSounds();
+          redraw();
+          advanceTutorial();
+        }, 900);
+      }, 700);
+    },
+  },
+  {
+    title: "建造一门炮兵",
+    text: "炮兵能隔着障碍打三格宽的火力区，是破防的主力。点击高亮格建造炮兵。",
+    target: { row: 3, col: 2 },
+    run: () => {
+      selectPiece(state, "artillery");
+      handleCellClick(state, { row: 3, col: 2 });
+      // 炮兵落位要先定炮口；教学固定朝右，免得卡在朝向步骤
+      chooseOrientation(state, "horizontal");
+    },
+  },
+  {
+    title: "查看火力区",
+    text: "选中炮兵后，红色斜线就是它的火力区。开炮不占本回合行动，所以可以先开炮再落子。",
+    target: { row: 3, col: 2 },
+    run: () => {
+      // 这里不是建造，而是点选已经落位的炮兵
+      selectPiece(state, null);
+      handleCellClick(state, { row: 3, col: 2 });
+    },
+  },
+  {
+    title: "教学完成",
+    text: "你已经学会建造、回合、铁路、补给与炮兵。剩下的兵种和胜负条件可以在对局里慢慢摸索。",
+    target: null,
+  },
+];
+
+function clearTutorialTip(): void {
+  tutorialTip?.remove();
+  tutorialTip = null;
+}
+
+function paintTutorialTarget(step: TutorialStep): void {
+  if (step.target === null) return;
+  const cell = app!.querySelector<HTMLElement>(
+    '.cell[data-row="' + step.target.row + '"][data-col="' + step.target.col + '"]',
+  );
+  cell?.classList.add("tutorial-target");
+}
+
+function renderTutorialStep(): void {
+  clearTutorialTip();
+  const step = TUTORIAL_STEPS[tutorialIndex];
+  if (step === undefined) {
+    finishTutorial();
+    return;
+  }
+  const box = document.createElement("section");
+  box.className = "tutorial-tip";
+  const head = document.createElement("div");
+  head.className = "tutorial-tip-head";
+  const stepLabel = document.createElement("span");
+  stepLabel.className = "tutorial-tip-step";
+  stepLabel.textContent = "教学模式 · " + (tutorialIndex + 1) + " / " + TUTORIAL_STEPS.length;
+  const title = document.createElement("h3");
+  title.className = "tutorial-tip-title";
+  title.textContent = step.title;
+  head.append(stepLabel, title);
+  const text = document.createElement("p");
+  text.className = "tutorial-tip-text";
+  text.textContent = step.text;
+  box.append(head, text);
+  if (step.target === null) {
+    const next = document.createElement("button");
+    next.className = "action-button primary tutorial-next";
+    next.textContent = "继续";
+    next.dataset.action = "tutorial-next";
+    next.addEventListener("click", () => runTutorialStep());
+    box.append(next);
+  } else {
+    const hint = document.createElement("p");
+    hint.className = "tutorial-tip-hint";
+    hint.textContent = "点击棋盘上闪动的格子";
+    box.append(hint);
+  }
+  document.body.append(box);
+  tutorialTip = box;
+  paintTutorialTarget(step);
+}
+
+function runTutorialStep(): void {
+  if (!tutorialActive || tutorialBusy) return;
+  const step = TUTORIAL_STEPS[tutorialIndex];
+  if (step === undefined || step.target !== null) return;
+  if (tutorialIndex === TUTORIAL_STEPS.length - 1) {
+    finishTutorial();
+    return;
+  }
+  tutorialBusy = true;
+  clearTutorialTip();
+  step.run?.();
+  flushSounds();
+  redraw();
+  if (step.run === undefined) {
+    tutorialBusy = false;
+    advanceTutorial();
+    return;
+  }
+  // run 里的对手应手结束后会自己调用 advanceTutorial 解锁
+  window.setTimeout(() => {
+    tutorialBusy = false;
+  }, 2400);
+}
+
+function advanceTutorial(): void {
+  tutorialBusy = false;
+  tutorialIndex += 1;
+  renderTutorialStep();
+}
+
+/** 教学模式下点棋盘：只认当前高亮格，其余点击一律忽略 */
+function tutorialCellClick(coord: { row: number; col: number }): void {
+  if (!tutorialActive || tutorialBusy) return;
+  const step = TUTORIAL_STEPS[tutorialIndex];
+  if (step === undefined || step.target === null) return;
+  if (coord.row !== step.target.row || coord.col !== step.target.col) return;
+  tutorialBusy = true;
+  clearTutorialTip();
+  step.run?.();
+  flushSounds();
+  finishIfWon();
+  redraw();
+  window.setTimeout(() => {
+    tutorialBusy = false;
+    advanceTutorial();
+  }, 650);
+}
+
+function finishTutorial(): void {
+  tutorialActive = false;
+  tutorialBusy = false;
+  clearTutorialTip();
+  const overlay = document.createElement("div");
+  overlay.className = "tutorial-done";
+  const card = document.createElement("div");
+  card.className = "tutorial-done-card";
+  const title = document.createElement("h2");
+  title.textContent = "教学完成";
+  const text = document.createElement("p");
+  text.textContent = "去联机大厅找一位对手，或者在本地模式里继续练习吧。";
+  const button = document.createElement("button");
+  button.className = "action-button primary";
+  button.textContent = "返回启动器";
+  button.addEventListener("click", () => {
+    window.location.assign(new URL("launcher.html", window.location.href).href);
+  });
+  card.append(title, text, button);
+  overlay.append(card);
+  document.body.append(overlay);
+}
+
+/** 从启动器带 ?tutorial=1 进来时，直接进入教学局 */
+function startTutorial(): void {
+  runToken += 1;
+  stopInstant();
+  configureBoard(10);
+  state = createGame(10);
+  state.currentPlayer = "red";
+  match = {
+    phase: "playing",
+    mode: "turn",
+    humanSide: "red",
+    botSide: "blue",
+    locked: false,
+    botThinking: false,
+    cursor: null,
+    thinkMs: 1000,
+    boardRows: 10,
+    fog: false,
+    instantTier: 1,
+  };
+  tutorialActive = true;
+  tutorialIndex = 0;
+  tutorialBusy = false;
+  mountTurnView();
+  redraw();
+  renderTutorialStep();
+}
+
 /** 预载结束后才挂标题页，避免 2D 棋盘先闪出来 */
 function startApp(): void {
+  // 标题页 / 联机大厅的共享背景，运行时解析路径，兼容网页子路径与桌面本地服务
+  document.body.style.setProperty(
+    "--game-bg",
+    'url("' + new URL("launcher/beautiful-everyday.jpg", document.baseURI).href + '")',
+  );
   music.init();
   mountTurnView();
   redraw();
+  // 鼠标划过棋盘格时把落点发给对方；观战者与本地对局不发送
+  app!.addEventListener("pointerover", (event) => {
+    if (onlineSession === null || onlineSpectator()) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const cell = target.closest<HTMLElement>(".cell[data-row][data-col]");
+    if (cell === null) return;
+    const row = Number(cell.dataset.row);
+    const col = Number(cell.dataset.col);
+    if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+    sendOnlinePointer({ row, col });
+  });
   // 从启动器点「联机模式」会带 ?online=1 进来，直接打开大厅
   if (ONLINE_REQUESTED) openOnlineLobbyNow();
+  if (TUTORIAL_REQUESTED) startTutorial();
 }
 
 runBoot(startApp);
@@ -1569,7 +1978,7 @@ declare global {
       getSearchStats: () => { lastDepth: number; nodes: number; elapsedMs: number };
       getLastPlanError: () => string | null;
       getOnline: () => {
-        role: "host" | "guest" | null;
+        role: "host" | "guest" | "spectator" | null;
         hostSide: Player;
         guestSide: Player;
         awaiting: boolean;

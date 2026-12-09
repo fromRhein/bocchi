@@ -68,12 +68,19 @@ export interface OnlineRoom {
   status: "open" | "waiting" | "playing";
   guestId?: string;
   guestName?: string;
+  /** 房间是否设了密码；密码本身只留在房主内存里 */
+  hasPassword?: boolean;
+  /** 房主/客人执方，观战者进来时用来区分红点 */
+  hostSide?: Player;
+  guestSide?: Player;
+  /** 观战人数 */
+  spectatorCount?: number;
   ts: number;
 }
 
 /** 版本不一致时拒绝加入的附加信息 */
 export interface JoinRejection {
-  reason: "version" | "full" | "closed";
+  reason: "version" | "full" | "closed" | "password";
   version?: string;
 }
 
@@ -93,6 +100,12 @@ export interface OnlineEnvelope {
     | "state"
     | "undo-request"
     | "undo-answer"
+    | "watch"
+    | "watch-ok"
+    | "watch-start"
+    | "kick"
+    | "chat"
+    | "pointer"
     | "leave";
   data?: unknown;
 }
@@ -107,6 +120,10 @@ export interface OnlineStart {
   guestName: string;
   /** 回合制初始局面；即时制为 null */
   turnState: GameState | null;
+  /** 即时制观战/中途加入时附带的当前快照 */
+  instantState?: unknown;
+  /** 观战者收到的开局信息（不能操作） */
+  spectator?: boolean;
 }
 
 export interface TurnCommand {
@@ -145,12 +162,15 @@ export type OnlineEvent =
   | { type: "notice"; text: string }
   | { type: "presence"; players: OnlinePlayer[] }
   | { type: "rooms"; rooms: OnlineRoom[] }
-  | { type: "room"; room: OnlineRoom | null; role: "host" | "guest" | null }
+  | { type: "room"; room: OnlineRoom | null; role: "host" | "guest" | "spectator" | null }
   | { type: "start"; start: OnlineStart }
   | { type: "state"; state: unknown }
   | { type: "command"; command: TurnCommand | InstantCommand; from: string }
   | { type: "undo-request"; from: string }
   | { type: "undo-answer"; ok: boolean }
+  | { type: "watch-ok"; room: OnlineRoom }
+  | { type: "chat"; name: string; text: string; fromSelf: boolean }
+  | { type: "pointer"; coord: Coord; side: Player }
   | { type: "left"; reason: string }
   | { type: "version"; peerVersion: string };
 

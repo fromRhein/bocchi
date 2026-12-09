@@ -47,11 +47,17 @@ export class OnlineSession {
   private listener: Listener | null = null;
   private nickname = "玩家";
   private room: OnlineRoom | null = null;
-  private role: "host" | "guest" | null = null;
+  private role: "host" | "guest" | "spectator" | null = null;
   private readonly presence = new Map<string, OnlinePlayer>();
   private readonly rooms = new Map<string, OnlineRoom>();
+  private readonly spectators = new Map<string, string>();
   private pendingJoin: string | null = null;
+  private pendingWatch: string | null = null;
+  private roomPassword = "";
   private initialTurnState: GameState | null = null;
+  /** 最近一次广播的局面：观战者中途加入时先补一份 */
+  private lastTurnState: GameState | null = null;
+  private lastInstantState: unknown = null;
   private heartbeat = 0;
   private disposed = false;
 
@@ -68,8 +74,21 @@ export class OnlineSession {
     return this.room;
   }
 
-  getRole(): "host" | "guest" | null {
+  getRole(): "host" | "guest" | "spectator" | null {
     return this.role;
+  }
+
+  isSpectator(): boolean {
+    return this.role === "spectator";
+  }
+
+  /** 房主界面用：当前观战者名单 */
+  getSpectatorList(): { id: string; name: string }[] {
+    return [...this.spectators.entries()].map(([id, name]) => ({ id, name }));
+  }
+
+  spectatorCount(): number {
+    return this.spectators.size;
   }
 
   isHost(): boolean {
@@ -113,10 +132,14 @@ export class OnlineSession {
     window.addEventListener("pagehide", this.handlePageHide);
   }
 
-  /** 创建房间；saveState 为房主选择的残局（仅回合制） */
-  createRoom(settings: OnlineSettings, saveState: GameState | null): void {
+  /** 创建房间；saveState 为房主选择的残局（仅回合制），password 只留在房主内存 */
+  createRoom(settings: OnlineSettings, saveState: GameState | null, password = ""): void {
     if (this.mqtt === null) return;
     this.initialTurnState = saveState;
+    this.roomPassword = password.trim();
+    this.lastTurnState = null;
+    this.lastInstantState = null;
+    this.spectators.clear();
     const id = randomId(6);
     this.room = {
       id,
@@ -131,6 +154,8 @@ export class OnlineSession {
       save: settings.save,
       firstPlayer: settings.firstPlayer,
       status: "open",
+      hasPassword: this.roomPassword.length > 0,
+      spectatorCount: 0,
       ts: Date.now(),
     };
     this.role = "host";
@@ -139,12 +164,20 @@ export class OnlineSession {
     this.emit({ type: "room", room: this.room, role: "host" });
   }
 
-  /** 加入别人的房间（等房主回 join-ok） */
-  joinRoom(roomId: string): void {
+  /** 加入别人的房间（等房主回 join-ok）；有密码时一并带上 */
+  joinRoom(roomId: string, password = ""): void {
     if (this.mqtt === null || this.room !== null) return;
     this.pendingJoin = roomId;
-    this.send(roomId, "join", { version: VERSION_LABEL });
+    this.send(roomId, "join", { version: VERSION_LABEL, password });
     this.emit({ type: "notice", text: "正在加入房间…" });
+  }
+
+  /** 申请观战：房主同意后进入只读对局 */
+  watchRoom(roomId: string): void {
+    if (this.mqtt === null || this.room !== null) return;
+    this.pendingWatch = roomId;
+    this.send(roomId, "watch", { version: VERSION_LABEL });
+    this.emit({ type: "notice", text: "正在进入观战…" });
   }
 
   /** 客人表示已准备好 */
@@ -170,21 +203,76 @@ export class OnlineSession {
     this.room = null;
     this.role = null;
     this.pendingJoin = null;
+    this.pendingWatch = null;
     this.initialTurnState = null;
+    this.roomPassword = "";
+    this.spectators.clear();
+    this.lastTurnState = null;
+    this.lastInstantState = null;
     this.publishPresence("idle");
     this.emit({ type: "room", room: null, role: null });
+  }
+
+  /** 房主移除客人或观战者 */
+  kick(id: string): void {
+    const room = this.room;
+    if (room === null || this.role !== "host") return;
+    this.send(room.id, "kick", { reason: "房主移出了你" }, id);
+    if (room.guestId === id) {
+      room.guestId = undefined;
+      room.guestName = undefined;
+      room.status = "open";
+      this.lastTurnState = null;
+      this.lastInstantState = null;
+      this.emit({ type: "left", reason: "对手已被移出房间" });
+    } else if (this.spectators.delete(id)) {
+      room.spectatorCount = this.spectators.size;
+      this.emit({ type: "notice", text: "已移除一名观战者" });
+    }
+    this.publishRoom();
+    this.emit({ type: "room", room, role: "host" });
+  }
+
+  /** 把观战者也移出房间（房主在房间页统一管理） */
+  kickSpectators(): void {
+    for (const id of [...this.spectators.keys()]) this.kick(id);
   }
 
   /** 房主广播回合制完整状态 */
   publishTurnState(state: GameState): void {
     if (this.room === null || this.role !== "host") return;
+    this.lastTurnState = state;
+    this.lastInstantState = null;
     this.send(this.room.id, "state", state);
   }
 
   /** 房主广播即时制快照 */
   publishInstantState(state: Parameters<typeof serializeInstant>[0]): void {
     if (this.room === null || this.role !== "host") return;
-    this.send(this.room.id, "state", serializeInstant(state));
+    const snapshot = serializeInstant(state);
+    this.lastInstantState = snapshot;
+    this.lastTurnState = null;
+    this.send(this.room.id, "state", snapshot);
+  }
+
+  /** 发送聊天：先在自己的界面显示，再交给房主转发 */
+  sendChat(text: string): void {
+    const room = this.room;
+    const clean = text.trim().slice(0, 200);
+    if (room === null || clean === "") return;
+    this.emit({ type: "chat", name: this.nickname, text: clean, fromSelf: true });
+    this.send(room.id, "chat", { name: this.nickname, text: clean, originId: this.clientId });
+  }
+
+  /** 对手操作红点；观战者不发，只接收 */
+  sendPointer(coord: { row: number; col: number }): void {
+    const room = this.room;
+    if (room === null) return;
+    if (this.role === "host") {
+      this.send(room.id, "pointer", { coord, side: room.hostSide ?? "red" });
+    } else if (this.role === "guest") {
+      this.send(room.id, "pointer", { coord, side: room.guestSide ?? "blue" });
+    }
   }
 
   sendTurnCommand(command: TurnCommand): void {
@@ -316,11 +404,23 @@ export class OnlineSession {
         this.pendingJoin = null;
         this.publishPresence("in-room");
         this.emit({ type: "room", room: joined, role: "guest" });
+      } else if (envelope.kind === "watch-ok") {
+        const joined = envelope.data as OnlineRoom;
+        if (this.pendingWatch !== null && joined.id !== this.pendingWatch) return;
+        this.room = joined;
+        this.role = "spectator";
+        this.pendingWatch = null;
+        this.publishPresence("in-room");
+        this.emit({ type: "room", room: joined, role: "spectator" });
+        this.emit({ type: "notice", text: "已进入观战" });
       } else if (envelope.kind === "join-reject") {
         const rejection = envelope.data as JoinRejection;
         this.pendingJoin = null;
+        this.pendingWatch = null;
         if (rejection.reason === "version") {
           this.emit({ type: "version", peerVersion: rejection.version ?? "未知版本" });
+        } else if (rejection.reason === "password") {
+          this.emit({ type: "notice", text: "房间密码不正确" });
         } else {
           this.emit({ type: "notice", text: rejection.reason === "full" ? "房间已经满了" : "房间已关闭" });
         }
@@ -330,6 +430,9 @@ export class OnlineSession {
     switch (envelope.kind) {
       case "join":
         this.handleJoin(envelope);
+        break;
+      case "watch":
+        this.handleWatch(envelope);
         break;
       case "join-ok":
         break;
@@ -342,17 +445,80 @@ export class OnlineSession {
         }
         break;
       case "start":
-        if (this.role === "guest") {
+        if (this.role === "guest" || this.role === "spectator") {
+          // 握手消息里带执方；客人要把它记进房间，后续 pointer 过滤才知道谁是房主
+          const start = envelope.data as OnlineStart;
+          room.hostSide = start.hostSide;
+          room.guestSide = start.guestSide;
           room.status = "playing";
-          this.publishPresence("playing");
-          this.emit({ type: "start", start: envelope.data as OnlineStart });
+          this.publishPresence(this.role === "spectator" ? "in-room" : "playing");
+          this.emit({ type: "start", start });
+        }
+        break;
+      case "watch-start":
+        if (this.role === "spectator" && envelope.from === room.hostId) {
+          const start = envelope.data as OnlineStart;
+          room.hostSide = start.hostSide;
+          room.guestSide = start.guestSide;
+          room.status = "playing";
+          this.emit({ type: "start", start });
         }
         break;
       case "state":
-        if (this.role === "guest" && envelope.from === room.hostId) {
+        if ((this.role === "guest" || this.role === "spectator") && envelope.from === room.hostId) {
           this.emit({ type: "state", state: envelope.data });
         }
         break;
+      case "kick":
+        if (envelope.to === this.clientId) {
+          this.room = null;
+          this.role = null;
+          this.publishPresence("idle");
+          this.emit({ type: "room", room: null, role: null });
+          this.emit({ type: "left", reason: (envelope.data as { reason?: string }).reason ?? "你已被移出房间" });
+        }
+        break;
+      case "chat": {
+        const chat = envelope.data as { name?: string; text?: string; originId?: string };
+        // 自己发的聊天在发送时已经本地显示，房主转发回来不要再显示一次
+        if (chat.originId === this.clientId) break;
+        if (this.role === "host") {
+          // 房主转发给所有人，再显示在自己的聊天窗里
+          this.send(room.id, "chat", chat);
+          this.emit({
+            type: "chat",
+            name: chat.name ?? envelope.fromName,
+            text: chat.text ?? "",
+            fromSelf: false,
+          });
+        } else {
+          this.emit({
+            type: "chat",
+            name: chat.name ?? envelope.fromName,
+            text: chat.text ?? "",
+            fromSelf: chat.originId === this.clientId,
+          });
+        }
+        break;
+      }
+      case "pointer": {
+        const pointer = envelope.data as { coord?: { row: number; col: number }; side?: Player; originId?: string };
+        if (pointer.coord === undefined || pointer.side === undefined) break;
+        if (this.role === "host") {
+          const side = room.guestSide ?? pointer.side;
+          this.emit({ type: "pointer", coord: pointer.coord, side });
+          // 观战者要同时看到双方红点
+          for (const id of this.spectators.keys()) {
+            this.send(room.id, "pointer", { coord: pointer.coord, side, originId: envelope.from }, id);
+          }
+        } else if (this.role === "guest") {
+          if (pointer.side !== room.hostSide) break;
+          this.emit({ type: "pointer", coord: pointer.coord, side: pointer.side });
+        } else if (this.role === "spectator") {
+          this.emit({ type: "pointer", coord: pointer.coord, side: pointer.side });
+        }
+        break;
+      }
       case "command":
         if (this.role === "host" && envelope.from === room.guestId) {
           const data = envelope.data as
@@ -382,7 +548,17 @@ export class OnlineSession {
       this.send(room.id, "join-reject", { reason: "full" } satisfies JoinRejection, envelope.from);
       return;
     }
-    const peerVersion = (envelope.data as { version?: string }).version;
+    const joinData = envelope.data as { version?: string; password?: string };
+    if (room.hasPassword === true && (joinData.password ?? "") !== this.roomPassword) {
+      this.send(
+        room.id,
+        "join-reject",
+        { reason: "password" } satisfies JoinRejection,
+        envelope.from,
+      );
+      return;
+    }
+    const peerVersion = joinData.version;
     if (peerVersion !== VERSION_LABEL) {
       this.send(
         room.id,
@@ -401,6 +577,61 @@ export class OnlineSession {
     this.emit({ type: "notice", text: envelope.fromName + " 加入了房间" });
   }
 
+  /** 观战申请：只读加入，房主负责补当前局面 */
+  private handleWatch(envelope: OnlineEnvelope): void {
+    const room = this.room;
+    if (room === null || this.role !== "host") return;
+    if ((envelope.data as { version?: string }).version !== VERSION_LABEL) {
+      this.send(
+        room.id,
+        "join-reject",
+        { reason: "version", version: (envelope.data as { version?: string }).version ?? "未知版本" },
+        envelope.from,
+      );
+      return;
+    }
+    if (envelope.from === room.guestId || this.spectators.has(envelope.from)) {
+      this.send(room.id, "watch-ok", room, envelope.from);
+      if (this.spectators.has(envelope.from) && room.status === "playing") {
+        this.send(room.id, "watch-start", this.spectatorStart(), envelope.from);
+      }
+      return;
+    }
+    this.spectators.set(envelope.from, envelope.fromName);
+    room.spectatorCount = this.spectators.size;
+    this.publishRoom();
+    this.send(room.id, "watch-ok", room, envelope.from);
+    if (room.status === "playing") {
+      this.send(room.id, "watch-start", this.spectatorStart(), envelope.from);
+    }
+    this.emit({ type: "room", room, role: "host" });
+    this.emit({ type: "notice", text: envelope.fromName + " 进入观战" });
+  }
+
+  /** 观战开局包：沿用房主已经抽好的执方与最近局面 */
+  private spectatorStart(): OnlineStart {
+    const room = this.room;
+    if (room === null) throw new Error("不在房间里");
+    return {
+      settings: {
+        mode: room.mode,
+        boardRows: room.boardRows,
+        fog: room.fog,
+        tier: room.tier,
+        save: room.save,
+        firstPlayer: room.firstPlayer,
+      },
+      hostSide: room.hostSide ?? "red",
+      guestSide: room.guestSide ?? "blue",
+      firstPlayer: room.firstPlayer,
+      hostName: room.hostName,
+      guestName: room.guestName ?? "对手",
+      turnState: room.mode === "turn" ? this.lastTurnState : null,
+      instantState: room.mode === "instant" ? this.lastInstantState : undefined,
+      spectator: true,
+    };
+  }
+
   private handleLeave(envelope: OnlineEnvelope): void {
     const room = this.room;
     if (room === null) return;
@@ -408,10 +639,16 @@ export class OnlineSession {
       room.guestId = undefined;
       room.guestName = undefined;
       room.status = "open";
+      this.lastTurnState = null;
+      this.lastInstantState = null;
       this.publishRoom();
       this.emit({ type: "room", room, role: "host" });
       this.emit({ type: "left", reason: "对手离开了房间" });
-    } else if (this.role === "guest" && envelope.from === room.hostId) {
+    } else if (this.role === "host" && this.spectators.delete(envelope.from)) {
+      room.spectatorCount = this.spectators.size;
+      this.publishRoom();
+      this.emit({ type: "room", room, role: "host" });
+    } else if ((this.role === "guest" || this.role === "spectator") && envelope.from === room.hostId) {
       this.room = null;
       this.role = null;
       this.publishPresence("idle");
@@ -428,6 +665,8 @@ export class OnlineSession {
     if (room.status === "playing") return;
     const hostSide: Player = Math.random() < 0.5 ? "red" : "blue";
     const guestSide: Player = hostSide === "red" ? "blue" : "red";
+    room.hostSide = hostSide;
+    room.guestSide = guestSide;
     const firstPlayer: Player = room.save ? room.firstPlayer : "red";
     let turnState: GameState | null = null;
     if (room.mode === "turn") {
@@ -460,10 +699,16 @@ export class OnlineSession {
       guestName: room.guestName ?? "对手",
       turnState,
     };
+    this.lastTurnState = turnState;
+    this.lastInstantState = null;
     room.status = "playing";
+    room.spectatorCount = this.spectators.size;
     this.publishRoom();
     this.publishPresence("playing");
     this.send(room.id, "start", start, room.guestId);
+    for (const id of this.spectators.keys()) {
+      this.send(room.id, "start", { ...start, spectator: true }, id);
+    }
     this.emit({ type: "start", start });
   }
 

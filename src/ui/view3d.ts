@@ -5,7 +5,7 @@ import { keyOf, parseKey } from "../three3d/board3d";
 import { buildTurnModel } from "../three3d/model3d";
 import type { SceneHandle } from "../three3d/scene3d";
 import { mountScene3D } from "../three3d/scene3d";
-import type { GameHandlers, GameView, MatchView } from "./render";
+import type { BotCursor, GameHandlers, GameView, MatchView } from "./render";
 import { mountGame } from "./render";
 import { installHudDrag } from "./hudDrag";
 import "../three3d/three3d.css";
@@ -61,15 +61,28 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   // 2D 的红点按 2D 棋盘格定位；3D 下必须重新投影到 WebGL 画面
   const syncCursor = (): void => {
     if (latest === null || scene === null || app === null) return;
-    const cursor = latest.match.cursor;
-    if (cursor === null || cursor.kind !== "cell") return;
-    const dot = app.querySelector<HTMLElement>(".bot-cursor");
-    if (dot === null) return;
-    const point = scene.screenOf(keyOf(cursor.coord.row, cursor.coord.col));
-    if (point === null) return;
-    const box = app.getBoundingClientRect();
-    dot.style.left = `${point.x - box.left}px`;
-    dot.style.top = `${point.y - box.top}px`;
+    const cursorList: BotCursor[] = [];
+    if (latest.match.cursor !== null) cursorList.push(latest.match.cursor);
+    if (latest.match.cursors) cursorList.push(...latest.match.cursors);
+    const dots = app.querySelectorAll<HTMLElement>(".bot-cursor");
+    const activeScene = scene;
+    dots.forEach((dot, index) => {
+      const cursor = cursorList[index];
+      if (cursor === undefined || cursor.kind !== "cell") {
+        dot.style.display = "none";
+        return;
+      }
+      const point = activeScene.screenOf(keyOf(cursor.coord.row, cursor.coord.col));
+      // 放大/平移后目标格在画面外：直接隐藏，不能把红点贴在边缘
+      if (point === null) {
+        dot.style.display = "none";
+        return;
+      }
+      dot.style.display = "";
+      const box = app.getBoundingClientRect();
+      dot.style.left = `${point.x - box.left}px`;
+      dot.style.top = `${point.y - box.top}px`;
+    });
   };
 
   const start = (): void => {
@@ -90,6 +103,10 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         else handlers.onOrientation(value as Direction8);
       },
       onCancel: () => handlers.onCancel(),
+      onHoverCell: (key) => {
+        if (key === null) return;
+        handlers.onHoverCell?.(parseKey(key));
+      },
     }, { insetRight: hudInsetRight, insetBottom: hudInsetBottom })
       .then((handle) => {
         if (disposed) {

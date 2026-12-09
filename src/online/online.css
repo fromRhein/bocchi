@@ -473,3 +473,361 @@
     gap: 10px;
   }
 }
+
+/* R41：大厅改成与本地页面一致的深色纸墨 + 金色风格 */
+.online-overlay {
+  background:
+    radial-gradient(circle at 50% 42%, rgba(6, 9, 12, 0.24), rgba(2, 4, 6, 0.84) 78%),
+    var(--game-bg) center / cover no-repeat;
+  backdrop-filter: blur(10px);
+}
+
+.online-panel {
+  border: 1px solid rgba(201, 164, 94, 0.34);
+  background: linear-gradient(160deg, rgba(32, 29, 24, 0.98) 0%, rgba(18, 16, 13, 0.99) 100%);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  color: #efe6d3;
+}
+
+.online-head,
+.online-foot {
+  border-color: rgba(201, 164, 94, 0.18);
+}
+
+.online-title {
+  color: #f6ecd8;
+  font-family: "Georgia", "Songti SC", serif;
+}
+
+.online-status { color: #9d8f77; }
+.online-status.notice { color: #e0a071; }
+.online-close { border-color: rgba(201, 164, 94, 0.34); color: #d8c7a4; }
+.online-close:hover { background: rgba(201, 164, 94, 0.12); }
+.online-section-title { color: #b7a27a; }
+.online-empty { border-color: rgba(201, 164, 94, 0.22); color: #8e8168; }
+
+.online-row,
+.online-wait-player {
+  border-color: rgba(201, 164, 94, 0.16);
+  background: rgba(255, 250, 238, 0.035);
+}
+
+.online-row-name { color: #f0e6d2; }
+.online-row-meta,
+.online-file-name,
+.online-wait-empty { color: #9b8d74; }
+
+.online-primary {
+  border-color: #b08a45;
+  background: linear-gradient(160deg, #e2c07c 0%, #c39a4f 100%);
+  color: #2a1e0b;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset, 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.online-secondary {
+  border-color: rgba(201, 164, 94, 0.32);
+  background: rgba(255, 250, 238, 0.05);
+  color: #d9c9aa;
+}
+
+.online-secondary:hover:not(:disabled) { background: rgba(201, 164, 94, 0.14); }
+.online-nickname { color: #9d8f77; }
+
+.online-nickname-input,
+.online-text-input {
+  border-color: rgba(201, 164, 94, 0.28);
+  background: rgba(0, 0, 0, 0.28);
+  color: #f1e7d4;
+}
+
+.online-nickname-input:focus,
+.online-text-input:focus {
+  border-color: #c9a45e;
+  box-shadow: 0 0 0 3px rgba(201, 164, 94, 0.16);
+}
+
+.online-text-input {
+  border: 1px solid rgba(201, 164, 94, 0.28);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.online-form-title,
+.online-dialog-title { color: #f4ead7; }
+.online-form-label { color: #a89a80; }
+
+.online-choice {
+  border-color: rgba(201, 164, 94, 0.24);
+  background: rgba(255, 250, 238, 0.04);
+  color: #b8a98d;
+}
+
+.online-choice.selected {
+  border-color: #c9a45e;
+  background: rgba(201, 164, 94, 0.2);
+  color: #f0dfbc;
+}
+
+.online-range,
+.online-check-row input { accent-color: #c9a45e; }
+.online-form-value { color: #e5d5b4; }
+.online-badge { border-color: rgba(201, 164, 94, 0.28); color: #b8a98d; }
+.online-badge.locked { border-color: rgba(201, 164, 94, 0.55); color: #e2c485; }
+.online-summary span { background: rgba(201, 164, 94, 0.09); color: #b9a98c; }
+.online-dialog { border-color: rgba(201, 164, 94, 0.38); background: #201d18; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }
+.online-dialog-text { color: #a89a80; }
+
+.online-room-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.online-watch { padding: 7px 12px; font-size: 12px; }
+
+.online-kick {
+  margin-left: auto;
+  border: 1px solid rgba(196, 96, 70, 0.4);
+  border-radius: 7px;
+  background: transparent;
+  color: #d99277;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.online-kick:hover { background: rgba(196, 96, 70, 0.16); }
+
+/* 对局内聊天浮窗：可收起、可拖动，观战者也能用 */
+.online-chat {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 65;
+  width: min(310px, 82vw);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid rgba(201, 164, 94, 0.32);
+  background: rgba(18, 16, 13, 0.92);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  color: #eadfc9;
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+
+.online-chat.collapsed { width: auto; }
+.online-chat.collapsed .online-chat-body,
+.online-chat.collapsed .online-chat-form { display: none; }
+
+.online-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.online-chat-head:active { cursor: grabbing; }
+.online-chat-title { font-size: 12.5px; letter-spacing: 0.12em; color: #d9c39a; }
+
+.online-chat-toggle {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #b8a98d;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.online-chat-body {
+  max-height: 200px;
+  min-height: 74px;
+  overflow: auto;
+  padding: 0 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.online-chat-line { color: #d7cbb6; word-break: break-word; }
+.online-chat-line.self { color: #e9cf9a; }
+.online-chat-line .online-chat-name { color: #9c8d72; }
+
+.online-chat-form {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid rgba(201, 164, 94, 0.16);
+}
+
+.online-chat-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(201, 164, 94, 0.24);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #f0e6d1;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.online-chat-send {
+  border: 1px solid #b08a45;
+  border-radius: 7px;
+  background: linear-gradient(160deg, #e2c07c, #c39a4f);
+  color: #2a1e0b;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.online-spectator-tag {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 64;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 164, 94, 0.4);
+  background: rgba(18, 16, 13, 0.85);
+  color: #e2c485;
+  padding: 5px 14px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  pointer-events: none;
+}
+
+/* 加载遮罩：沿用启动器背景，进入对局前过渡 */
+.game-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  overflow: hidden;
+  background: #07060a;
+  color: #efe3c8;
+  opacity: 1;
+  transition: opacity 0.45s ease;
+}
+
+.game-loader.fade { opacity: 0; pointer-events: none; }
+
+.game-loader-bg {
+  position: absolute;
+  inset: -4%;
+  background-position: center;
+  background-size: cover;
+  filter: brightness(0.42) saturate(0.8);
+  animation: loader-drift 14s ease-in-out infinite alternate;
+}
+
+.game-loader::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(10, 8, 6, 0.1) 0%, rgba(6, 5, 8, 0.85) 75%);
+}
+
+.game-loader-ring {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid rgba(201, 164, 94, 0.22);
+  border-top-color: #d9b26a;
+  animation: loader-spin 0.9s linear infinite;
+}
+
+.game-loader-text {
+  position: relative;
+  font-size: 13px;
+  letter-spacing: 0.24em;
+  color: #cfbd9c;
+}
+
+@keyframes loader-spin { to { transform: rotate(360deg); } }
+
+@keyframes loader-drift {
+  from { transform: scale(1.02) translate3d(-0.6%, -0.4%, 0); }
+  to { transform: scale(1.08) translate3d(0.8%, 0.5%, 0); }
+}
+
+/* 教学关提示 */
+.tutorial-tip {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 66;
+  width: min(560px, 90vw);
+  border-radius: 12px;
+  border: 1px solid rgba(201, 164, 94, 0.4);
+  background: rgba(18, 16, 13, 0.94);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  padding: 12px 16px;
+  color: #eadfc9;
+  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+
+.tutorial-tip-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 5px; }
+.tutorial-tip-step { color: #c9a45e; font-size: 11.5px; letter-spacing: 0.16em; }
+.tutorial-tip-title { font-size: 14px; font-weight: 700; }
+.tutorial-tip-text { margin: 0; color: #b9ab90; font-size: 12.5px; line-height: 1.6; }
+
+.tutorial-done {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 7, 5, 0.62);
+  backdrop-filter: blur(8px);
+}
+
+.tutorial-done-card {
+  width: min(420px, 88vw);
+  border-radius: 16px;
+  border: 1px solid rgba(201, 164, 94, 0.38);
+  background: linear-gradient(160deg, #241f19, #15120f);
+  padding: 28px;
+  text-align: center;
+  color: #efe4cf;
+}
+
+.tutorial-done-card h2 { margin: 0 0 10px; font-family: Georgia, "Songti SC", serif; font-size: 24px; color: #f0dfb8; }
+.tutorial-done-card p { margin: 0 0 20px; color: #b3a487; font-size: 13px; line-height: 1.7; }
+
+.tutorial-tip-hint { margin: 8px 0 0; color: #c9a45e; font-size: 11.5px; letter-spacing: 0.05em; }
+.tutorial-next { margin-top: 10px; width: 100%; }
+.tutorial-done-card button { width: 100%; }
+
+/* 教学高亮：不挡铁路，只描一圈会呼吸的金边 */
+.cell.tutorial-target {
+  outline: 3px solid #f0c25c;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 18px rgba(240, 194, 92, 0.45);
+  animation: tutorial-pulse 1.15s ease-in-out infinite;
+  z-index: 6;
+}
+
+@keyframes tutorial-pulse {
+  0%,
+  100% { outline-color: rgba(240, 194, 92, 0.45); }
+  50% { outline-color: rgba(255, 226, 150, 1); }
+}

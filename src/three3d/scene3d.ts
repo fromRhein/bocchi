@@ -14,6 +14,8 @@ export interface SceneCallbacks {
   onCell?: (key: Key) => void;
   onArrow?: (value: string) => void;
   onCancel?: () => void;
+  /** 鼠标划过棋盘时报告格子；移出棋盘报告 null。用于联机对手光标。 */
+  onHoverCell?: (key: Key | null) => void;
 }
 
 /** 右侧/底部浮层占用的屏幕像素；棋盘会避开这些区域 */
@@ -921,6 +923,8 @@ export async function mountScene3D(
     if (key !== null) callbacks.onCell?.(key);
   }
 
+  let hoveredCellKey: Key | null = null;
+
   function updateHover(clientX: number, clientY: number): void {
     const rect = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(
@@ -931,6 +935,17 @@ export async function mountScene3D(
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(ndc, camera);
+    // 先算指针所在的格子，通知外面（3D 下格子 DOM 被画布盖住，拿不到 pointerover）
+    const hoverPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hoverPoint = new THREE.Vector3();
+    let hoveredKey: Key | null = null;
+    if (raycaster.ray.intersectPlane(hoverPlane, hoverPoint) !== null) {
+      hoveredKey = cellAt(model.rows, model.cols, hoverPoint.x, hoverPoint.z);
+    }
+    if (hoveredKey !== hoveredCellKey) {
+      hoveredCellKey = hoveredKey;
+      callbacks.onHoverCell?.(hoveredKey);
+    }
     const hits = raycaster.intersectObjects(pickables, false);
     const next = hits.length > 0 ? hits[0].object : null;
     if (hovered !== null && hovered !== next) hovered.scale.set(1, 1, 1);
@@ -1121,7 +1136,8 @@ export async function mountScene3D(
   function screenOf(key: Key): { x: number; y: number } | null {
     const point = worldOf(model.rows, model.cols, key);
     const ndc = new THREE.Vector3(point.x, 0.3, point.z).project(camera);
-    if (ndc.z > 1 || ndc.z < -1) return null;
+    // 视角放大或平移后，落在画面外的格子不应再把红点贴到画布边缘
+    if (ndc.z > 1 || ndc.z < -1 || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) return null;
     const rect = canvas.getBoundingClientRect();
     return {
       x: rect.left + (ndc.x * 0.5 + 0.5) * rect.width,

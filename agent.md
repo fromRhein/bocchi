@@ -40,7 +40,7 @@
 ```
 D:/bocchi
 ├─ index.html          页面入口，含 <div id="app">
-├─ launcher.html       桌面启动器页面（BOCCHI / 版本 / GitHub / 两个模式按钮）
+├─ launcher.html       桌面启动器页面（开场头像与制作人、BOCCHI / 版本 / GitHub / 联机·本地·教学三个入口）
 ├─ package.json        依赖与脚本（main 指向 desktop/main.cjs）
 ├─ desktop/            Electron 主进程、预载桥与 TCP MQTT 客户端
 ├─ electron-builder.yml 打包配置（当前改用 scripts/package-portable.mjs）
@@ -69,18 +69,27 @@ D:/bocchi
 │  ├─ package-portable.mjs 便携版打包（Electron 运行时 + dist → zip）
 │  └─ legacy-instant-bot.ts 旧即时制机器人归档（R30 胜率对照用，不参与构建）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
-├─ public/audio/       生产音频：sfx/*.mp3、ambient/open_air.mp3、music/*.mp3（三首配乐）
+├─ public/audio/       生产音频：sfx/*.mp3、ambient/open_air.mp3、music/*.mp3（四首配乐，v0.4 优先）
+├─ public/launcher/    启动器素材：背景图、开场头像、图标源图与 icon.png
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面，并接入联机会话
 │  ├─ version.ts       版本号与仓库地址（启动器、标题页共用）
-│  ├─ launcher/        桌面启动器脚本与样式
-│  ├─ online/          联机：MQTT 客户端、传输适配层、协议、会话、快照、大厅
+│  ├─ launcher/        桌面启动器脚本与样式（视差、开场、Jingle、BGM 渐弱）
+│  ├─ online/          联机：MQTT/桌面传输、协议、会话、快照、大厅、聊天与样式
+│  │  ├─ mqtt.ts       浏览器 MQTT（WebSocket）客户端
+│  │  ├─ transport.ts  传输适配层（桌面 IPC 优先，网页 WSS 回退）
+│  │  ├─ protocol.ts   信封、房间、玩家、命令与事件类型
+│  │  ├─ session.ts    联机会话：连接、房间、观战、密码、移除、聊天、红点转发
+│  │  ├─ snapshot.ts   即时制状态快照序列化 / 应用（Piece 引用换坐标）
+│  │  ├─ lobby.ts      联机大厅 UI（玩家/房间列表、创建、密码、房间管理）
+│  │  ├─ chat.ts       对局聊天浮窗（可拖动、可收起）
+│  │  └─ online.css    联机大厅/房间/聊天/教学模式样式
 │  ├─ style.css        全局样式（棋盘、棋子、候选栏、高亮）
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
 │  ├─ audio/
 │  │  ├─ engine.ts     音频引擎：解锁、音效、环境音、音乐母线（attachMusic）
-│  │  └─ music.ts      音乐播放器：三首 mp3、拖动排序、按列表顺序播放、进度/音量
+│  │  └─ music.ts      音乐播放器：四首 mp3、拖动排序、按列表顺序播放、进度/音量、fadeTo 渐弱
 │  ├─ game/
 │  │  ├─ types.ts      Player / PieceType / Piece / Cell / Board / Coord
 │  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营、铁路归属
@@ -121,6 +130,7 @@ D:/bocchi
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ confirm.ts    自定义确认框（重启对局等，返回 Promise<boolean>）
+│     ├─ loader.ts     全屏加载层（启动器背景 + 进度文案，进入对局时遮住空棋盘）
 │     ├─ markdown.ts   极简 Markdown → DOM（标题/列表/引用/粗体/粗斜体/斜体/链接/行内代码，全走 textContent）
 │     └─ render.ts     DOM 渲染（可缩放棋盘 + 补给链路 SVG + 候选栏 + 侧栏 + 规则弹窗）
 ├─ rules.md            规则书（按轮次维护）
@@ -737,6 +747,23 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：`pnpm exec tsc --noEmit` 干净；`pnpm test` 154 passed / 2 skipped；`pnpm build` 产出双页面；两个 Electron 实例走通建房/加入/抽签/回合制双向落子/即时制快照与暂停/悔棋同意；启动器截图与本地模式跳转正常；`scripts/online-check.mjs` 提供网页端两页联机冒烟。
 - **涉及文件**：`desktop/main.cjs`、`desktop/preload.cjs`、`desktop/online.cjs`、`electron-builder.yml`、`pnpm-workspace.yaml`、`launcher.html`、`src/launcher/`、`src/online/`、`src/version.ts`、`src/desktop.d.ts`、`src/main.ts`、`src/ui/render.ts`、`vite.config.ts`、`package.json`、`scripts/package-portable.mjs`、`scripts/online-check.mjs`、`rules.md`、`agent.md`。
 
+### 3.35 R41：启动器改版、联机房间能力、观战/聊天、教学模式与提示修正
+
+- **目标（m01991）**：14 项界面/联机/教学需求 + 3 项整体问题：启动器排版与深蓝按钮、图标、本地返回主页、联机关闭回启动器、加载动画与共享背景、v0.4 配乐优先、开场动画与 Jingle、启动器/对局音量 0.7→0.3、房间密码与移除玩家、观战只读、对手红点、聊天浮窗、教学模式、可放置提示斜线、放大视角外红点隐藏。
+- **启动器（launcher.html + src/launcher/）**：stage 两列（品牌 / 按钮），品牌 align-self:start、按钮区 align-self:end，实现「文字靠上、按钮靠下」；按钮改深蓝毛玻璃（--blue-face rgba(13,31,55,.62)），保留 2.5D 倾斜、backdrop-filter、hover 光泽与 click 音效；第三枚 tutorial-button 进入 index.html?tutorial=1。左上版本、左下 GitHub 仍在正确位置。开场 intro 黑底 + 圆形头像 Tomori-profile + 「Produced by 默默没有闻」，4.7s 后自动移除；同一次会话用 sessionStorage bocchi.introSeen 跳过重复开场。Jingle bocchi.mp3 只播一次；BGM 由 music 播放器启动即尝试 play（Electron 主进程 autoplayPolicy:"no-user-gesture-required"，浏览器被拦则首次手势补播），音量 0.7，点击模式按钮后 music.fadeTo(0.3,520) 再切页。
+- **音乐**：src/audio/music.ts 的 TRACKS 增加 v0.4-(bruckner-sym.8-mvt.1).mp3，播放顺序 [3,2,1,0]（v0.4 优先），新增 fadeTo(volume,ms) 定时插值，游戏内仍由 engine 的 MUSIC_VOLUME=0.3 接管。
+- **素材与图标**：public/launcher/beautiful-everyday.jpg（启动器背景）、tomori-profile.jpg（开场头像）、icon-source.jpg + icon.png（512×512，源 D:/pictures/oekaki_bibbi.jpg）；launcher.html/index.html favicon 与 Electron BrowserWindow icon 均指向 launcher/icon.png；public/audio/music/bocchi.mp3 与 v0.4 长曲入库。注意素材源文件带 Windows alternate streams，ops_copy 会报 METADATA_UNSUPPORTED，必须用 shell 复制。
+- **共享背景与加载**：HTML 内联 url('./launcher/...') 会被 Vite 改写为 /assets/launcher/... 而 404，改为运行时 new URL("launcher/beautiful-everyday.jpg", document.baseURI) 写 CSS 变量 --game-bg/--bg-image；.match-overlay:has(.match-card.draw)、.online-overlay 与 .game-loader 共用该背景（暗化 + 模糊 + 缓慢漂移）。新 src/ui/loader.ts 提供 showLoader(text)/hideLoader(delay)，进入联机对局、本地对局、回到标题时覆盖空棋盘；加载层背景同样取启动器图。
+- **本地返回主页**：GameHandlers 增加 onHome，标题页「载入进度」旁新增「返回主页」，跳 launcher.html；桌面端与网页端同路径。
+- **联机房间（protocol/session/lobby）**：OnlineRoom 增加 hasPassword（retained 快照只暴露布尔值，明文密码只存房主内存）、hostSide/guestSide/spectatorCount；创建表单可填密码（≤16 位），加入带 hasPassword 的房间先弹密码框，错误提示「房间密码不正确」；房主房间页可移除客人或观战者（kick 信封，被移除者回大厅并提示，房主房间快照刷新）。watch/watch-ok/watch-start 支持观战中途加入，OnlineStart.spectator 携带只读标记；beginStart 防重入（status=playing），start/watch-start 把 hostSide/guestSide 写回客人/观战者的房间对象（否则 pointer 过滤会因 room.hostSide 为空而丢弃对手红点）。
+- **观战与聊天**：src/main.ts 新增 onlineSpectator()、spectatorTag、chatHandle；观战进入后 match.locked=true、所有回合制/即时制 handlers 第一行拦截（tutorialActive || onlineSpectator() || !humanCanAct()），棋盘只读但保留侧栏与「观战中 · 只读」角标；聊天 src/online/chat.ts 悬浮可拖动、可收起，对局者与观战者都能发，房主转发并回显，去掉自己消息的重复回显（originId=clientId 跳过）。聊天、观战、密码、移除都在 src/online/online.css 的纸面主题内。
+- **对手红点**：3D 下格子 DOM 被画布盖住，pointerover 不可靠，改为 scene3d.updateHover 用射线与 y=0 平面求 cellAt，变化时回调 onHoverCell；view3d 转 parseKey 后交给 turnHandlers.onHoverCell，src/main.ts 用 120ms 节流发 pointer 信封；noteOnlinePointer 过滤自己一方（观战除外）并 2.6s 后清除，match.cursors 由 syncOnlineCursors 汇入渲染，view3d.syncCursor 按 screenOf 投影，视角外（NDC |x|/|y|>1）隐藏红点，只留音效。scene3d.screenOf 同时修了越界仍返回坐标导致红点贴边的问题。
+- **教学模式（src/main.ts）**：?tutorial=1 进入 10×16、无迷雾、人机固定脚本；TUTORIAL_STEPS 7 步：建步兵→结束回合（蓝方固定建步兵再还回合）→铺铁路→结束回合并由蓝方铺铁路→建炮兵并选横向朝向→选中炮兵查看火力区→完成；顶部 .tutorial-tip 显示第 n/N 步与说明，目标格 .tutorial-target 金色脉冲，非目标点击不推进，目标为 null 时显示「继续」；完成弹窗 .tutorial-done 可返回启动器。教学期间所有其它操作（建造/悔棋/导出/导入/联机）被屏蔽。
+- **可放置提示**：.cell.hint 不再用黄底，改为 inset 金色描边；新增 .hint-shade 绝对定位斜线阴影（135deg 金色）并高于铁路（z-index:1），只选中建造时显示，瞄准态 .cell.target 仍为红底。
+- **验证**：pnpm exec tsc --noEmit 0；pnpm test 154 passed / 2 skipped；pnpm build 双页成功；.tmp/r41-browser.mjs 验证启动器三按钮/开场文案/教学全 7 步/错误格不推进/教学完成返回；.tmp/r41-electron-online2.mjs 验证密码房、错误密码、客人加入、观战只读、双向落子三方同步、聊天无重复、悔棋同意、红点 count=1 visible=1、errors []；.tmp/r41-electron-lobby.mjs 验证移除观战者/客人、关闭大厅回 launcher.html；.tmp/r41-electron-instant.mjs 验证即时制双方时间推进与暂停同步。按用户要求本轮不跑 3D 验证。
+- **踩坑**：① 3D 功能测试不能用 screenOf 坐标点击（投影偏移/被 DOM 挡住），应 page.evaluate 直接 click .cell；② GameState.board 是 0 基而 Coord 是 1 基，断言必须 board[row-1][col-1]；③ 即时制每 100ms 重绘会让 Playwright locator 的 pause 按钮 detached，点击要走 evaluate；④ 观战者若只锁 humanCanAct() 仍能操作，必须在每个 handler 最前加 onlineSpectator()；⑤ 客人房间对象不写 hostSide 会导致红点被 pointer.side !== room.hostSide 全部丢弃；⑥ 启动器 HTML 内联背景 URL 会被 Vite 改写，必须运行时解析。
+- **涉及文件**：launcher.html、index.html、src/launcher/launcher.css、src/launcher/main.ts、src/audio/music.ts、src/version.ts、src/main.ts、src/style.css、src/ui/render.ts、src/ui/view3d.ts、src/ui/loader.ts、src/three3d/scene3d.ts、src/online/protocol.ts、src/online/session.ts、src/online/lobby.ts、src/online/chat.ts、src/online/online.css、desktop/main.cjs、public/launcher/、public/audio/music/、rules.md、agent.md。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -785,3 +812,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R38 | 3D 视觉修复：机器人红点禁用 3D 过渡、受损要塞去掉悬空垛口并贴地、棋子恢复 V2 锈迹材质、要塞序号 V2 字体放大居中填充（980px/1.96 平面）、要塞保护与炮兵/毒气范围加粗描边+斜纹；播放器按钮全部改内联 SVG、面板改黑玻璃深色主题；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
 | R39 | 补给线点击只重建覆盖层并保留流动相位；外围地面改 256 细节 + 1:1 低频焦土 macro、删除焦坑圆盘与远距烟团、铁丝网贴边并裁掉越界端点；3D HUD 增加可拖动把手（双击复位），首屏相机水平居中并放宽 1.26 倍露出背景；手机画布修回全屏；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
 | R40 | Windows 桌面端：Electron 主进程内置 127.0.0.1 静态服务 + 启动器（BOCCHI/v0.4/视差背景/毛玻璃按钮/GitHub 入口/点击音效）；多页构建 launcher.html；联机大厅（presence/房间/抽签定红蓝红先/残局指定先手/悔棋需同意/版本不一致跳 GitHub）；桌面端在主进程用 TCP 8883 跑 MQTT（WebSocket 8084 在本网络被封）、网页端 WSS 回退；即时制全量快照 4Hz 同步；便携版 zip 打包；154 单测 / 双页构建 / 双 Electron 实例端到端全过 |
+| R41 | 启动器改版：文字靠上/深蓝毛玻璃按钮靠下、三入口（联机/本地/教学）、开场制作人头像与 Jingle、BGM 0.7→0.3、v0.4 长曲优先、图标与 favicon、共享背景与加载层、本地返回主页、联机关闭回启动器；联机新增房间密码、房主移除玩家、观战只读、聊天浮窗、对手操作红点（视角外隐藏）；教学模式 7 步固定流程；可放置提示改斜线阴影；154 单测 / 双页构建 / 三 Electron 实例联机与观战全过 |

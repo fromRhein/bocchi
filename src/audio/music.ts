@@ -9,6 +9,7 @@ const TRACKS: Track[] = [
   { file: "v0.1-(schubert-sym.9-mvt.2).mp3" },
   { file: "v0.2-(shostakovich-sym.8-mvt.2).mp3" },
   { file: "v0.3-(prokofiev-sym.7-mvt.2).mp3" },
+  { file: "v0.4-(bruckner-sym.8-mvt.1).mp3" },
 ];
 
 /** 显示用曲名：去掉文件扩展名 */
@@ -85,8 +86,8 @@ function formatTime(seconds: number): string {
 class MusicPlayer {
   private tracks: Track[] = TRACKS.map((track) => ({ ...track }));
   /** 播放顺序（元素是 tracks 下标），可由用户拖动改变 */
-  // R34：初始播放顺序 v0.3 → v0.2 → v0.1（TRACKS 下标 2/1/0）
-  private order: number[] = [2, 1, 0];
+  // R41：v0.4 优先，之后依次 v0.3 → v0.2 → v0.1
+  private order: number[] = [3, 2, 1, 0];
   /** 当前曲目在 tracks 里的下标 */
   private index = 0;
   private volume = DEFAULT_VOLUME;
@@ -104,6 +105,7 @@ class MusicPlayer {
   private scrubbing = false;
   private dragFrom: number | null = null;
   private dragged = false;
+  private fadeTimer: number | null = null;
 
   /** 建元素、接引擎、搭面板；重复调用无副作用 */
   init(): void {
@@ -193,6 +195,30 @@ class MusicPlayer {
     audio.setMusicVolume(this.volume);
     if (this.volumeEl !== null) this.volumeEl.value = String(Math.round(this.volume * 100));
     if (this.volumeValueEl !== null) this.volumeValueEl.textContent = Math.round(this.volume * 100) + "%";
+  }
+
+  /** 在 ms 毫秒内把音量线性推到目标值；用于进入对局时 70% → 30% */
+  fadeTo(volume: number, ms = 600): void {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const target = Math.max(0, Math.min(1, volume));
+    const from = this.volume;
+    const startedAt = performance.now();
+    const duration = Math.max(0, ms);
+    if (duration === 0 || Math.abs(target - from) < 0.001) {
+      this.setVolume(target);
+      return;
+    }
+    this.fadeTimer = window.setInterval(() => {
+      const ratio = Math.min(1, (performance.now() - startedAt) / duration);
+      this.setVolume(from + (target - from) * ratio);
+      if (ratio >= 1) {
+        if (this.fadeTimer !== null) window.clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+    }, 30);
   }
 
   /** 把 order 里第 from 个位置移到第 to 个位置 */

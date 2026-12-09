@@ -97,6 +97,10 @@ export interface GameHandlers {
   onExport: () => void;
   /** 从文件恢复进度 */
   onImport: (file: File) => void;
+  /** 返回启动器主页 */
+  onHome: () => void;
+  /** 鼠标划过棋盘格子（3D 视图用来同步联机对手光标） */
+  onHoverCell?: (coord: Coord) => void;
 }
 
 /** 对局阶段：抽签 / 对弈中 / 已结束 */
@@ -127,6 +131,10 @@ export interface MatchView {
   instantTier: 0 | 1 | 2;
   /** 联机对局：对手是真人，不显示「机器人」字样 */
   online?: boolean;
+  /** 观战：同时显示双方最近一次操作的红点，但不能操作 */
+  spectator?: boolean;
+  /** 额外红点（观战时为双方各一个） */
+  cursors?: BotCursor[];
 }
 
 export type GameView = {
@@ -512,7 +520,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     // 毒气只用斜线阴影表达，不再铺绿色底（gas-filled 决定阴影深浅）
 
     if (!ghost && highlights.some((item) => sameCoord(item, coord))) {
-      node.classList.add(state.aiming ? "target" : "hint");
+      const isTarget = state.aiming;
+      node.classList.add(isTarget ? "target" : "hint");
+      // 可放置提示画在铁路之上、棋子之下，避免被铁轨挡住
+      if (!isTarget) node.append(element("div", "hint-shade"));
     }
     if (!ghost && state.demolish && state.demolish.cells.some((item) => sameCoord(item, coord))) {
       node.classList.add("picked");
@@ -839,7 +850,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
         if (file) handlers.onImport(file);
         fileInput.value = "";
       });
-      importRow.append(importButton, fileInput);
+      const homeButton = element("button", "action-button ghost", "返回主页");
+      homeButton.dataset.action = "home";
+      homeButton.addEventListener("click", () => handlers.onHome());
+      importRow.append(importButton, fileInput, homeButton);
       // 即时制是实时对局，旧进度与悔棋都不再生效
       if (!isInstant) left.append(importRow);
 
@@ -866,7 +880,11 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     } else {
       const humanWon = state.winner !== null && state.winner === match.humanSide;
       card.append(
-        element("div", "match-title", humanWon ? "你赢了！" : match.online ? "对手获胜" : "机器人获胜"),
+        element(
+          "div",
+          "match-title",
+          match.spectator ? "对局结束" : humanWon ? "你赢了！" : match.online ? "对手获胜" : "机器人获胜",
+        ),
         element("p", "match-text", (state.winner === "red" ? "红方" : "蓝方") + "获胜。"),
       );
       const restart = element("button", "action-button primary", "再来一局");
@@ -878,9 +896,10 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     return overlay;
   }
 
-  /** 把红点放到目标元素中心，表示机器人正在点这里 */
-  function placeCursor(cursor: BotCursor): HTMLElement {
+  /** 把红点放到目标元素中心，表示对手正在点这里 */
+  function placeCursor(cursor: BotCursor, index = 0): HTMLElement {
     const dot = element("div", "bot-cursor");
+    dot.dataset.cursorIndex = String(index);
     let target: Element | null = null;
     if (cursor.kind === "cell") {
       target = wrapper.querySelector(
@@ -934,7 +953,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
   });
 
   /** 回合按钮与胜负 */
-  function renderTurnBox(state: GameState, _ghost: boolean): HTMLElement {
+  function renderTurnBox(state: GameState, _ghost: boolean, match: MatchView): HTMLElement {
     const box = element("div", "panel turn-box");
     const row = element("div", "panel-row");
     const dot = element("span", "turn-dot " + state.currentPlayer);
@@ -954,6 +973,13 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     const restartButton = element("button", "action-button ghost", "退出");
     restartButton.dataset.action = "restart";
     restartButton.addEventListener("click", () => handlers.onRestart());
+    if (match.spectator) {
+      // 观战只读：不给操作入口，只保留查看规则/音乐/退出
+      endTurn.disabled = true;
+      undoButton.disabled = true;
+      exportButton.disabled = true;
+      row.append(element("span", "turn-spectator", "观战中"));
+    }
     row.append(endTurn, undoButton, exportButton, rulesButton, musicButton, restartButton);
     box.append(row);
     if (state.winner) {
@@ -1060,7 +1086,7 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
       const demolish = renderDemolish(state);
       if (demolish) side.append(demolish);
     }
-    side.append(renderTurnBox(state, ghost));
+    side.append(renderTurnBox(state, ghost, match));
     // 获胜时只留面板里的「X 方获胜！」，不再重复一行小字提示；
     // 阴影模式下连普通操作提示也隐藏，只保留棋盘上的建造错误浮层
     // R31：迷雾只该藏对手的信息，玩家自己的操作反馈（瞄准提示、命中、取消）必须可见
@@ -1077,10 +1103,14 @@ export function mountGame(root: HTMLElement, handlers: GameHandlers) {
     }
     matchOverlay = renderMatchOverlay(match, state);
     if (matchOverlay !== null) wrapper.append(matchOverlay);
-    const previousCursor = wrapper.querySelector(".bot-cursor");
-    if (previousCursor !== null) previousCursor.remove();
-    // 阴影模式下不暴露机器人的点击位置（红点与红框都不画）
-    if (match.cursor !== null && !fogActive) wrapper.append(placeCursor(match.cursor));
+    for (const dot of wrapper.querySelectorAll(".bot-cursor")) dot.remove();
+    // 阴影模式下不暴露对手的点击位置（红点与红框都不画）
+    if (!fogActive) {
+      const cursorList: BotCursor[] = [];
+      if (match.cursor !== null) cursorList.push(match.cursor);
+      if (match.cursors) cursorList.push(...match.cursors);
+      cursorList.forEach((cursor, index) => wrapper.append(placeCursor(cursor, index)));
+    }
   }
 
   return { render };
