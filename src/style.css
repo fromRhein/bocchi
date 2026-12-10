@@ -1264,22 +1264,6 @@ body {
     var(--game-bg) center / cover no-repeat;
 }
 
-.match-overlay:has(.match-card.draw)::before {
-  content: "";
-  position: absolute;
-  inset: -3%;
-  background: var(--game-bg) center / cover no-repeat;
-  filter: blur(14px) brightness(0.5) saturate(0.85);
-  transform: scale(1.04);
-  animation: draw-bg-drift 18s ease-in-out infinite alternate;
-  z-index: -1;
-}
-
-@keyframes draw-bg-drift {
-  from { transform: scale(1.04) translate3d(-0.5%, -0.4%, 0); }
-  to { transform: scale(1.08) translate3d(0.6%, 0.5%, 0); }
-}
-
 .match-card.draw {
   border: 1px solid rgba(218, 213, 192, 0.22);
   border-radius: 16px;
@@ -2032,16 +2016,24 @@ body {
 .confirm-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  width: min(360px, 100%);
-  padding: 20px 22px;
-  border: 2px solid #6d6250;
+  width: min(420px, 100%);
+  border: 1px solid #9c8f78;
   border-radius: 8px;
-  background: #fbf7eb;
-  box-shadow: 0 12px 36px rgba(45, 38, 28, 0.25);
+  background: #fffdf7;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+}
+
+.confirm-card::before {
+  content: "请确认";
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2dac7;
+  color: #4a4136;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .confirm-text {
+  padding: 16px 16px 4px;
   font-size: 14px;
   line-height: 1.65;
   color: #3a332b;
@@ -2051,6 +2043,7 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  padding: 14px 16px 16px;
 }
 
 /* ---------- 即时制：建造中的半透明棋子与暂停队列 ---------- */

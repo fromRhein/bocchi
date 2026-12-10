@@ -105,7 +105,44 @@ export async function mountScene3D(
   const pieceGroup = new THREE.Group();
   const overlayGroup = new THREE.Group();
   const arrowGroup = new THREE.Group();
-  scene.add(boardGroup, pieceGroup, overlayGroup, arrowGroup);
+  // 鼠标悬停格：单独一个组，移动位置即可，不参与每次覆盖层重建
+  const hoverGroup = new THREE.Group();
+  hoverGroup.visible = false;
+  const hoverFillGeometry = new THREE.PlaneGeometry(2.88, 2.88);
+  hoverFillGeometry.rotateX(-Math.PI / 2);
+  const hoverFill = new THREE.Mesh(
+    hoverFillGeometry,
+    new THREE.MeshBasicMaterial({
+      color: 0xffefc2,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  hoverFill.position.y = 0.2;
+  hoverFill.renderOrder = 4;
+  const hoverBorderGeometry = new THREE.BufferGeometry();
+  const hoverHalf = 1.42;
+  hoverBorderGeometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        -hoverHalf, 0, -hoverHalf, hoverHalf, 0, -hoverHalf,
+        hoverHalf, 0, -hoverHalf, hoverHalf, 0, hoverHalf,
+        hoverHalf, 0, hoverHalf, -hoverHalf, 0, hoverHalf,
+        -hoverHalf, 0, hoverHalf, -hoverHalf, 0, -hoverHalf,
+      ],
+      3,
+    ),
+  );
+  const hoverBorder = new THREE.LineSegments(
+    hoverBorderGeometry,
+    new THREE.LineBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.9, depthWrite: false }),
+  );
+  hoverBorder.position.y = 0.21;
+  hoverGroup.add(hoverFill, hoverBorder);
+  scene.add(boardGroup, pieceGroup, overlayGroup, arrowGroup, hoverGroup);
 
   const materials = createMaterials(THREE);
   const factory: PieceFactory = createPieceFactory(THREE, materials);
@@ -227,16 +264,6 @@ export async function mountScene3D(
     );
     line.renderOrder = 3;
     return line;
-  }
-
-  function dot(key: Key, radius: number, color: number, opacity: number, y: number): any {
-    const geometry = new THREE.CircleGeometry(radius, 32);
-    geometry.rotateX(-Math.PI / 2);
-    const pos = worldOf(model.rows, model.cols, key);
-    const item = new THREE.Mesh(geometry, flat(color, opacity));
-    item.position.set(pos.x, y, pos.z);
-    item.renderOrder = 3;
-    return item;
   }
 
   function ringAt(key: Key, radius: number, tube: number, color: number, opacity: number, y: number): any {
@@ -551,8 +578,33 @@ export async function mountScene3D(
       if (border !== null) overlayGroup.add(border);
     }
 
-    for (const key of next.hints) overlayGroup.add(dot(key, 0.28, 0xffd34a, 0.9, 0.075));
-    for (const key of next.targets) overlayGroup.add(dot(key, 0.4, 0xe4553c, 0.92, 0.078));
+    // 可放置提示：金色斜线阴影浮在铁路之上，不再用圆点
+    const hintKeys = next.hints.filter((key) => !fogged.has(key));
+    for (const key of hintKeys) {
+      const pos = worldOf(next.rows, next.cols, key);
+      const geometry = new THREE.PlaneGeometry(2.92, 2.92);
+      geometry.rotateX(-Math.PI / 2);
+      const item = new THREE.Mesh(geometry, stripeMaterial(0xf0c25c, Math.PI * 0.75, 0.44));
+      item.position.set(pos.x, 0.24, pos.z);
+      item.renderOrder = 4;
+      overlayGroup.add(item);
+    }
+    const hintBorder = zoneBorder(hintKeys, 0xf0c25c, 0.72, 0.25);
+    if (hintBorder !== null) overlayGroup.add(hintBorder);
+
+    // 瞄准候选：红色斜线阴影，同样高于铁路
+    const targetKeys = next.targets.filter((key) => !fogged.has(key));
+    for (const key of targetKeys) {
+      const pos = worldOf(next.rows, next.cols, key);
+      const geometry = new THREE.PlaneGeometry(2.92, 2.92);
+      geometry.rotateX(-Math.PI / 2);
+      const item = new THREE.Mesh(geometry, stripeMaterial(0xe4553c, -Math.PI * 0.25, 0.5));
+      item.position.set(pos.x, 0.245, pos.z);
+      item.renderOrder = 4;
+      overlayGroup.add(item);
+    }
+    const targetBorder = zoneBorder(targetKeys, 0xe4553c, 0.8, 0.255);
+    if (targetBorder !== null) overlayGroup.add(targetBorder);
 
     if (next.selected !== null) overlayGroup.add(ringAt(next.selected, 0.96, 0.05, 0xfff3c4, 0.9, 0.085));
     if (next.picked !== null) overlayGroup.add(ringAt(next.picked, 0.98, 0.06, 0xffffff, 0.95, 0.09));
@@ -945,6 +997,14 @@ export async function mountScene3D(
     if (hoveredKey !== hoveredCellKey) {
       hoveredCellKey = hoveredKey;
       callbacks.onHoverCell?.(hoveredKey);
+    }
+    // 悬停格高亮：跟着指针走，离开棋盘就隐藏
+    if (hoveredKey === null) {
+      hoverGroup.visible = false;
+    } else {
+      const pos = worldOf(model.rows, model.cols, hoveredKey);
+      hoverGroup.position.set(pos.x, 0, pos.z);
+      hoverGroup.visible = true;
     }
     const hits = raycaster.intersectObjects(pickables, false);
     const next = hits.length > 0 ? hits[0].object : null;

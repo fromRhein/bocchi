@@ -28,7 +28,8 @@ try {
 }
 const intro = root.querySelector<HTMLElement>(".intro");
 if (introSeen && intro !== null) intro.classList.add("is-skipped");
-window.setTimeout(() => intro?.remove(), 5000);
+// 开场动画约 5.2 秒；结束后从 DOM 摘掉，避免挡住按钮
+window.setTimeout(() => intro?.remove(), 5600);
 
 // 开场短曲：只播一次，随后交给背景音乐
 const jingle = new Audio(new URL("audio/music/bocchi.mp3", document.baseURI).href);
@@ -44,15 +45,17 @@ const startJingle = (): void => {
   });
 };
 
-// 启动器背景音乐：70%，进入对局前渐弱到游戏内的 30%
+// 背景音乐一打开游戏就播：首次进入 100%；从对局回来时先接住 30%，再渐回 100%
 music.init();
-music.setVolume(0.7);
+if (music.wasRestored()) music.fadeTo(1, 700);
+else music.setVolume(1);
 const startMusic = (): void => {
   audio.unlock();
   music.start();
 };
 startMusic();
-if (!introSeen) startJingle();
+// 短曲等到开场接近结束、主界面开始显现时再播；同一次会话只一次
+if (!introSeen) window.setTimeout(startJingle, 3800);
 
 // 指针位置归一化到 -1..1，CSS 变量负责背景与按钮的轻微视差
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -71,7 +74,6 @@ window.addEventListener(
 // 浏览器自动播放策略：第一次触摸/按键时解锁音频并补播
 const unlock = (): void => {
   startMusic();
-  startJingle();
   window.removeEventListener("pointerdown", unlock);
   window.removeEventListener("keydown", unlock);
 };
@@ -102,8 +104,9 @@ root.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((button) => {
     audio.unlock();
     audio.play("click");
     button.classList.add("is-leaving");
-    // 点击时把 70% 的背景音乐渐弱到游戏内 30%，再切页
-    music.fadeTo(0.3, 520);
+    // 点击时把启动器 100% 的背景音乐渐弱到对局内 30%，再切页
+    music.fadeTo(0.3, 420);
+    music.saveState();
     const target = targets[button.dataset.mode ?? "local"] ?? "index.html";
     window.setTimeout(() => {
       window.location.assign(new URL(target, window.location.href).href);

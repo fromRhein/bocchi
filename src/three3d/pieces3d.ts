@@ -258,9 +258,10 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
   function railway(spec: RailwaySpec): any {
     const group = new THREE.Group();
     const count = [spec.n, spec.e, spec.s, spec.w].filter(Boolean).length;
-    const sleeperGeometry = cached("rail-sleeper", () => new THREE.BoxGeometry(2.98, 0.08, 0.6));
-    const railGeometry = cached("rail-rail", () => new THREE.BoxGeometry(2.98, 0.07, 0.07));
-    const tieGeometry = cached("rail-tie", () => new THREE.BoxGeometry(0.18, 0.05, 0.56));
+    // R42：枕木与两条钢轨整体加宽，近看更像真正的铁轨
+    const sleeperGeometry = cached("rail-sleeper", () => new THREE.BoxGeometry(2.98, 0.08, 0.92));
+    const railGeometry = cached("rail-rail", () => new THREE.BoxGeometry(2.98, 0.09, 0.09));
+    const tieGeometry = cached("rail-tie", () => new THREE.BoxGeometry(0.18, 0.05, 0.9));
     const axes: Array<[number, boolean]> = [];
     if (spec.e || spec.w) axes.push([0, true]);
     if (spec.n || spec.s) axes.push([Math.PI / 2, true]);
@@ -278,8 +279,8 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
       for (let i = -3; i <= 3; i += 1) {
         additive(holder, mesh(tieGeometry, mats.wood, i * 0.4, 0.1, 0));
       }
-      for (const z of [-0.18, 0.18]) {
-        additive(holder, mesh(railGeometry, mats.steel, 0, 0.15, z));
+      for (const z of [-0.3, 0.3]) {
+        additive(holder, mesh(railGeometry, mats.steel, 0, 0.16, z));
       }
       group.add(holder);
     }

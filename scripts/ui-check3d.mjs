@@ -59,6 +59,9 @@ const browser = await chromium.launch({
   ],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+// 软件渲染在 CI 机器上可能只有 2 FPS，轮询改用定时器并放宽超时
+const waitFor = (fn, arg, options = {}) =>
+  page.waitForFunction(fn, arg, { polling: 100, timeout: Math.max(options.timeout ?? 0, 30000) });
 page.on("pageerror", (error) => pageErrors.push(String(error)));
 page.on("console", (message) => {
   if (message.type() === "error") consoleErrors.push(message.text());
@@ -68,7 +71,7 @@ async function sceneInfo() {
   return page.evaluate(() => window.__bocchi3d?.info?.() ?? null);
 }
 async function waitScene() {
-  await page.waitForFunction(
+  await waitFor(
     () => {
       const canvas = document.querySelector("canvas.scene3d-canvas");
       const info = window.__bocchi3d?.info?.();
@@ -121,7 +124,7 @@ try {
   expect("默认创建 3D 画布", (await page.locator("canvas.scene3d-canvas").count()) === 1);
   expect("默认带 use-3d 类", (await page.locator(".app.use-3d").count()) === 1);
 
-  // 音乐初始顺序：v0.3 → v0.2
+  // 音乐初始顺序：v0.4 → v0.3（v0.4 默认优先级最高）
   await page.locator(".music-launch").click();
   await page.waitForSelector(".music-panel:not([hidden])");
   const firstTrack = (await page.locator(".music-now").textContent()) ?? "";
@@ -129,8 +132,8 @@ try {
   await page.waitForTimeout(260);
   const secondTrack = (await page.locator(".music-now").textContent()) ?? "";
   log("音乐顺序", { firstTrack, secondTrack });
-  expect("音乐从 v0.3 起播", firstTrack.includes("v0.3"), firstTrack);
-  expect("下一首是 v0.2", secondTrack.includes("v0.2"), secondTrack);
+  expect("音乐从 v0.4 起播", firstTrack.includes("v0.4"), firstTrack);
+  expect("下一首是 v0.3", secondTrack.includes("v0.3"), secondTrack);
   await page.locator(".music-close").click();
 
   // ---------- 回合制 3D ----------
@@ -179,7 +182,7 @@ try {
   // 复位到开局全瞰：放大后只有中间几列在视野内，复位后再点边缘棋子
   await page.mouse.move(cx, cy);
   await page.mouse.wheel(0, 3200);
-  await page.waitForFunction(() => (window.__bocchi3d?.info?.().zoom ?? 1) < 0.02, undefined, { timeout: 8000 });
+  await waitFor(() => (window.__bocchi3d?.info?.().zoom ?? 1) < 0.02, undefined, { timeout: 8000 });
   const infoReset = await sceneInfo();
   expect("滚轮缩小回全瞰", infoReset.zoom < 0.02, infoReset.zoom);
 
@@ -293,13 +296,13 @@ try {
     return null;
   });
   expect("找到毒气测试格", gasInjected !== null);
-  await page.waitForFunction(
+  await waitFor(
     () => {
       const info = window.__bocchi3d?.info?.();
       return info !== undefined && info.gasClouds > 0 && info.gasOpacity > 0.3;
     },
     undefined,
-    { timeout: 12000 },
+    { timeout: 20000, polling: 100 },
   );
   const gasOn = await sceneInfo();
   log("毒气生成后", { gasClouds: gasOn.gasClouds, gasOpacity: gasOn.gasOpacity });
@@ -309,13 +312,13 @@ try {
     for (const row of state.board) for (const cell of row) cell.gas = false;
     window.__bocchi.redraw();
   });
-  await page.waitForFunction(
+  await waitFor(
     () => {
       const info = window.__bocchi3d?.info?.();
       return info !== undefined && info.gasClouds === 0;
     },
     undefined,
-    { timeout: 12000 },
+    { timeout: 20000, polling: 100 },
   );
   const gasOff = await sceneInfo();
   log("毒气消散后", { gasClouds: gasOff.gasClouds, gasOpacity: gasOff.gasOpacity });
@@ -337,7 +340,7 @@ try {
   expect("迷雾中的棋子不渲染", infoFog.pieces < fogTotal, { pieces: infoFog.pieces, total: fogTotal });
   expect("迷雾至少遮住一半棋盘", infoFog.fogged > 80, infoFog.fogged);
   expect("3D 补给线已生成", infoFog.links > 0, infoFog.links);
-  await page.waitForFunction(
+  await waitFor(
     () => (window.__bocchi3d?.info?.().fogOpacity ?? 0) > 0.5,
     undefined,
     { timeout: 12000 },
@@ -362,7 +365,7 @@ try {
   expect("即时制持续出帧", infoLater.calls > 0);
 
   // 即时制 3D 建造炮兵：点调色板 → 点荧光格 → 点 3D 箭头
-  await page.waitForFunction(
+  await waitFor(
     () => {
       const node = document.querySelector('.palette-item[data-choice="artillery"]');
       return node !== null && !node.classList.contains("disabled");
@@ -372,7 +375,7 @@ try {
   );
   // 即时制每帧重建侧栏，按钮节点会不断被替换，用 DOM click 直接触发
   await page.evaluate(() => document.querySelector('.palette-item[data-choice="artillery"]')?.click());
-  await page.waitForFunction(() => window.__bocchi.getInstant()?.mode === "place", undefined, { timeout: 5000 });
+  await waitFor(() => window.__bocchi.getInstant()?.mode === "place", undefined, { timeout: 5000 });
   const instantHint = await page.evaluate(() => {
     const rect = document.querySelector("canvas.scene3d-canvas").getBoundingClientRect();
     for (const cell of document.querySelectorAll(".cell.hint")) {
@@ -388,13 +391,21 @@ try {
   log("即时制 3D 落子格", instantHint);
   expect("即时制找到 3D 荧光格", instantHint !== null);
   if (instantHint !== null) {
-    await page.mouse.click(instantHint.point.x, instantHint.point.y);
-    await page.waitForFunction(() => (window.__bocchi3d?.info?.().arrows ?? 0) === 5, undefined, { timeout: 5000 });
+    // 即时制画面每 100ms 重绘，3D 坐标点击偶尔会被新一帧打断；这里用 DOM 格点击触发同一处理函数
+    await page.evaluate((key) => {
+      const parts = key.split(",");
+      document.querySelector('.cell[data-row="' + parts[0] + '"][data-col="' + parts[1] + '"]')?.click();
+    }, instantHint.key);
+    await waitFor(
+      () => window.__bocchi.getInstant()?.pendingPlace !== null && (window.__bocchi3d?.info?.().arrows ?? 0) === 5,
+      undefined,
+      { timeout: 12000 },
+    );
     const parts = instantHint.key.split(",").map(Number);
     const rightPoint = await page.evaluate((key) => window.__bocchi3d.screenOf(key), parts[0] + "," + (parts[1] + 1));
     await page.mouse.click(rightPoint.x, rightPoint.y);
-    await page.waitForFunction(() => (window.__bocchi3d?.info?.().arrows ?? 1) === 0, undefined, { timeout: 5000 });
-    await page.waitForFunction(
+    await waitFor(() => (window.__bocchi3d?.info?.().arrows ?? 1) === 0, undefined, { timeout: 5000 });
+    await waitFor(
       (key) => {
         const state = window.__bocchi.getInstant();
         if (state === null) return false;

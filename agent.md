@@ -21,7 +21,7 @@
 
 ## 二、当前轮次策略
 
-（暂无进行中的轮次。每轮策略先写在这里，完成后归档到第三节。）
+（暂无进行中的轮次。新任务先写入本节，完成后归档到第三节。）
 
 ## 三、项目综合算法实现说明
 
@@ -66,11 +66,12 @@ D:/bocchi
 │  ├─ make-music.mjs   配乐动态压缩 + 响度归一
 │  ├─ make-sfx.mjs     个别音效重制（换素材 + 增益）
 │  ├─ online-check.mjs 网页端双页联机冒烟
-│  ├─ package-portable.mjs 便携版打包（Electron 运行时 + dist → zip）
+│  ├─ package-portable.mjs 便携版打包（Electron 运行时 + dist → zip，写入 BOCCHI.exe 图标）
+│  ├─ make-ico.mjs     从 512 PNG 生成单条 PNG 压缩 ICO（BOCCHI.exe 图标）
 │  └─ legacy-instant-bot.ts 旧即时制机器人归档（R30 胜率对照用，不参与构建）
 ├─ docs/               构建产物（含 play.html 与 audio/，已 gitignore）
 ├─ public/audio/       生产音频：sfx/*.mp3、ambient/open_air.mp3、music/*.mp3（四首配乐，v0.4 优先）
-├─ public/launcher/    启动器素材：背景图、开场头像、图标源图与 icon.png
+├─ public/launcher/    启动器素材：背景图、开场头像、图标源图、icon.png 与 icon.ico
 ├─ audio/              素材库（Minecraft 解包结果，已 gitignore）
 ├─ src/
 │  ├─ main.ts          应用入口：取 #app，装配回合制 / 即时制状态与界面，并接入联机会话
@@ -89,7 +90,7 @@ D:/bocchi
 │  ├─ vite-env.d.ts    /// <reference types="vite/client" />
 │  ├─ audio/
 │  │  ├─ engine.ts     音频引擎：解锁、音效、环境音、音乐母线（attachMusic）
-│  │  └─ music.ts      音乐播放器：四首 mp3、拖动排序、按列表顺序播放、进度/音量、fadeTo 渐弱
+│  │  └─ music.ts      音乐播放器：四首 mp3、按列表顺序播放、进度/音量、fadeTo 渐弱、sessionStorage 跨页续播
 │  ├─ game/
 │  │  ├─ types.ts      Player / PieceType / Piece / Cell / Board / Coord
 │  │  ├─ board.ts      棋盘尺寸、坐标工具、初始大本营、铁路归属
@@ -127,6 +128,8 @@ D:/bocchi
 │  │  ├─ bot.test.ts   机制覆盖 / 点击等价 / 自战冒烟单测
 │  │  ├─ behavior.test.ts 根候选排序 / 毒气转向 / 开炮行为回归
 │  │  └─ search.test.ts 搜索合法性 / 时间预算 / 确定性单测
+│  ├─ tutorial/
+│  │  └─ lesson.ts    教学模式控制器：27 步提示、目标校验、箭头定位（不代替玩家操作）
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ confirm.ts    自定义确认框（重启对局等，返回 Promise<boolean>）
@@ -764,6 +767,19 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **踩坑**：① 3D 功能测试不能用 screenOf 坐标点击（投影偏移/被 DOM 挡住），应 page.evaluate 直接 click .cell；② GameState.board 是 0 基而 Coord 是 1 基，断言必须 board[row-1][col-1]；③ 即时制每 100ms 重绘会让 Playwright locator 的 pause 按钮 detached，点击要走 evaluate；④ 观战者若只锁 humanCanAct() 仍能操作，必须在每个 handler 最前加 onlineSpectator()；⑤ 客人房间对象不写 hostSide 会导致红点被 pointer.side !== room.hostSide 全部丢弃；⑥ 启动器 HTML 内联背景 URL 会被 Vite 改写，必须运行时解析。
 - **涉及文件**：launcher.html、index.html、src/launcher/launcher.css、src/launcher/main.ts、src/audio/music.ts、src/version.ts、src/main.ts、src/style.css、src/ui/render.ts、src/ui/view3d.ts、src/ui/loader.ts、src/three3d/scene3d.ts、src/online/protocol.ts、src/online/session.ts、src/online/lobby.ts、src/online/chat.ts、src/online/online.css、desktop/main.cjs、public/launcher/、public/audio/music/、rules.md、agent.md。
 
+### 3.36 R42：跨页音频、3D 棋盘提示、即时制侧栏、教学细化与桌面观感
+
+- **目标（m02719）**：16 项：Jingle 到启动页再播、BGM 进页即播 100% / 对局 30%、棋盘悬停高亮、铁路上金色斜线提示、铁路加宽、即时制候选按钮闪烁、规则书删开头声明、本地即时制返回主页、开场文字放大与头像右置并渐显、README、教学模式细化到全部单位与战斗操作、3D 验证、载入页「下载模型」按平台区分、exe 图标、退出/规则弹窗统一。
+- **跨页音频**：`src/audio/music.ts` 增加 `MUSIC_STATE_KEY="bocchi.musicState"`、`MUSIC_STATE_MAX_AGE=30_000` 与 `pendingSeek/restorePending/startWhenReady/restoredFromState/stateTimer`；`init()` 读取 sessionStorage，`loadedmetadata` 后 seek 回原曲位置，`pagehide/visibilitychange` 与每 3s 落盘，新增 `saveState()` / `wasRestored()`；`start()/play()` 在等待元数据时只记 `startWhenReady`。启动器 `src/launcher/main.ts` 立即 `music.init()` 并尝试起播（Electron `autoplayPolicy:"no-user-gesture-required"`，浏览器首次手势补播），恢复会话时 `fadeTo(1,700)`，否则音量为 1；`bocchi.mp3` 延迟 3800ms、只在未看过开场时播一次；点模式按钮 `fadeTo(0.3,420)+saveState()` 后 620ms 跳转；对局页 `startApp` 设 0.3 并 `start()`，`onHome` 先 `saveState()`。修复 `src/audio/engine.ts`：`createContext()` 里 `musicGain.gain.value` 原来写死常量 0.3，改为 `this.musicVolume`，否则启动器 100% 只到 30%。
+- **开场与图标**：`launcher.css` 的 `.intro` 5.2s；`.intro-inner` 改横向 flex，文字在左（clamp(19px,2.2vw,32px)、字距 .2em）、圆形头像在右（clamp(88px,12vh,138px)），分别用 `intro-text-in 1.5s .3s` 与 `intro-avatar-in 1.1s .55s` 渐显，`intro-hold` 保持后 `intro-out` 淡出；DOM 在 5600ms 移除。`scripts/make-ico.mjs` 从 512×512 PNG 生成单条 PNG 压缩 `public/launcher/icon.ico`；`scripts/package-portable.mjs` 用 resedit（`NtExecutable`/`NtExecutableResource`/`Data.IconFile`/`Resource.IconGroupEntry.replaceIconsForResource`）把图标写进 `BOCCHI.exe`；桌面窗口 icon 与两个页面 favicon 同步。
+- **3D 棋盘**：`scene3d.ts` 增加 `hoverGroup`（2.88 平面 + 方框，暖白，最终 opacity 0.26、边框 `0xffd58a`/0.9），`updateHover` 按 `hoveredKey` 移动/显隐；`buildStatic` 删除建造提示圆点，改为每格金色斜纹平面 `stripeMaterial(0xf0c25c, Math.PI*0.75, 0.44)`（y=0.24、renderOrder 4、金色 zoneBorder），目标格红色斜纹（`0xe4553c`, -π/4, 0.5, y=0.245），因此提示浮在铁路之上。`pieces3d.ts` 铁路改成 sleeper 2.98×0.08×0.92、rail 2.98×0.09×0.09、tie 0.18×0.05×0.9，钢轨 z=±0.3、y=0.16。
+- **即时制**：`src/instant/ui.ts` 用 `sideSignature` 缓存四个面板，只有状态摘要变化才重建；AP 数值/进度条、暂停文案、速度文字、加减速禁用、选中说明与候选按钮的 disabled/active 都原地更新，信息行用 `infoEl` 原地改 `textContent`，10Hz 刷新下按钮不再闪烁。`InstantHandlers` 新增 `onHome`，本地即时制侧栏「退出」前增加「返回主页」，`main.ts` 保存音乐后回启动器（联机中则先离开对局）。
+- **教学大改（src/tutorial/lesson.ts + src/main.ts）**：改为独立 `Tutorial` 控制器，27 步，`TutorialTarget` 支持 cell/palette/action/orientation；提示、箭头定位、目标校验归它，真实操作仍走正常对局函数，**不代替玩家点选**。流程：欢迎→建步兵→铺铁路→建炮兵→选横向→选中炮兵→开炮→预置要塞→选中要塞→展开→建毒气→选方向→选中毒气→毒气转向→选步兵→升级工兵→选中工兵→爆破→预置铁路与炮兵→移动→完成；覆盖建造条件、补给、铁路、开炮、展开、毒气、升级/爆破、单位移动与朝向。错误格/错误按钮抖动提示且不推进；目标元素 `.tutorial-target` 金色脉冲，`div.tutorial-arrow` 指向元素（高于视口顶部时翻到下方），空目标显示「继续」；完成弹窗回启动器。工兵演示从 (2,2) 移到铁路 (2,3)、蓝步兵 (2,4)，避免 3×3 爆炸摧毁大本营补给源导致 `winner="blue"` 后菜单为空；移动演示保留 (2,3)(2,4) 两格铁路，因为爆破会毁掉 (2,3) 原铁路。
+- **文案、弹窗与文档**：`index.html` 的 `#boot-note` 改「首次进入需要加载 3D 引擎与音效」、`#boot-rate` 标签改「加载速度」；`src/boot/boot.ts` 用 `window.bocchiDesktop?.isDesktop` 判断桌面版，文案改「正在加载本地资源…」「正在加载 3D 模型」并隐藏加载速度，网页版仍显示下载进度。`.confirm-card` 改成与 `.rules-card` 同款纸面卡片（#fffdf7、1px #9c8f78、radius 8、`::before` 标题「请确认」），退出对局与查看规则风格统一。`rules.md` 删掉开头两行 blockquote 声明；`README.md` 网页试玩改 v0.4 并加 Windows 便携包 Releases 链接（README 仍由用户维护，不扩写）。顺手删掉 `.match-overlay:has(.match-card.draw)::before` 的全屏 `filter: blur(14px)` 漂移动画，它会让软件渲染下点击「开始对局」卡 28s。
+- **验证**：`pnpm exec tsc --noEmit` 0；`pnpm test` 154 passed / 2 skipped；`pnpm build` 双页成功（main 294.59 kB、css 46.06 kB）。`.tmp/r42-tutorial.mjs` 27 步标题逐条正确、错误格不推进、完成后弹窗正常、pageerror 空；`.tmp/r42-audio.mjs` 验证启动器母线 1.0、对局元素 0.3、v0.4 跨页 currentTime 续播且只 play 一次、jingle 在 t≈8.5s 播一次、intro 约 5.6s 移除；`.tmp/r42-hover-instant.mjs` 确认侧栏结构替换 0 次、信息行原地更新；`.tmp/r42-visual.mjs` 截图确认悬停高亮、斜线提示、铁路宽度、即时制返回主页、弹窗风格；`scripts/ui-check3d.mjs` 全绿（失败 []、pageerror []、console.error []，含毒气淡出、456 个迷雾云、即时制 3D 建造）。
+- **踩坑**：① `engine.ts` 音乐母线初值写死常量，导致启动器音量设置只改了元素音量；② 截图太晚会只拍到主界面，开场验证要按时间点采样；③ 在 3D 画布上注入 DOM 铁路再 redraw 只重建 DOM，不能证明斜线浮在 3D 铁路上，层级要看 y/renderOrder；④ MutationObserver 统计 `.ap-value` 会把文本节点替换也算成重建，测结构闪烁要只算子元素；⑤ 软件 WebGL 只有约 2 FPS，Playwright `waitForFunction` 默认 rAF 轮询易在长流程超时，测试统一 `polling:100, timeout>=30000`，且 ui-check3d 必须串行跑（并发抢 CPU 会让点击超时）；⑥ 教学爆炸位置必须避开大本营补给源，爆破会摧毁铁路，后续移动演示要重铺。
+- **涉及文件**：`README.md`、`agent.md`、`rules.md`、`index.html`、`desktop/main.cjs`、`package.json`/`pnpm-lock.yaml`（resedit）、`scripts/make-ico.mjs`、`scripts/package-portable.mjs`、`scripts/ui-check3d.mjs`、`public/launcher/icon.ico`、`src/audio/engine.ts`、`src/audio/music.ts`、`src/boot/boot.ts`、`src/instant/ui.ts`、`src/launcher/launcher.css`、`src/launcher/main.ts`、`src/main.ts`、`src/online/online.css`、`src/style.css`、`src/three3d/pieces3d.ts`、`src/three3d/scene3d.ts`、`src/tutorial/lesson.ts`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -813,3 +829,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R39 | 补给线点击只重建覆盖层并保留流动相位；外围地面改 256 细节 + 1:1 低频焦土 macro、删除焦坑圆盘与远距烟团、铁丝网贴边并裁掉越界端点；3D HUD 增加可拖动把手（双击复位），首屏相机水平居中并放宽 1.26 倍露出背景；手机画布修回全屏；154 单测 / 构建 / 3D 探针 / 桌面与手机截图全过 |
 | R40 | Windows 桌面端：Electron 主进程内置 127.0.0.1 静态服务 + 启动器（BOCCHI/v0.4/视差背景/毛玻璃按钮/GitHub 入口/点击音效）；多页构建 launcher.html；联机大厅（presence/房间/抽签定红蓝红先/残局指定先手/悔棋需同意/版本不一致跳 GitHub）；桌面端在主进程用 TCP 8883 跑 MQTT（WebSocket 8084 在本网络被封）、网页端 WSS 回退；即时制全量快照 4Hz 同步；便携版 zip 打包；154 单测 / 双页构建 / 双 Electron 实例端到端全过 |
 | R41 | 启动器改版：文字靠上/深蓝毛玻璃按钮靠下、三入口（联机/本地/教学）、开场制作人头像与 Jingle、BGM 0.7→0.3、v0.4 长曲优先、图标与 favicon、共享背景与加载层、本地返回主页、联机关闭回启动器；联机新增房间密码、房主移除玩家、观战只读、聊天浮窗、对手操作红点（视角外隐藏）；教学模式 7 步固定流程；可放置提示改斜线阴影；154 单测 / 双页构建 / 三 Electron 实例联机与观战全过 |
+| R42 | 跨页音频（启动器 100%→对局 30%、jingle 延迟、sessionStorage 续播、音乐母线修复）；开场文字放大/头像右置/渐显；icon.ico 写入 BOCCHI.exe；3D 悬停高亮、铁路上金色斜线提示、铁路加宽；即时制侧栏结构缓存与信息行原地更新（不闪）；本地即时制返回主页；教学 27 步箭头引导覆盖全部单位与战斗操作；载入页「加载模型」按桌面/网页区分、确认与规则弹窗统一、rules 去声明、README v0.4；tsc/test/build/3D 验收通过 |

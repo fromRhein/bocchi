@@ -56,6 +56,8 @@ export interface InstantHandlers {
   /** R31：时间流逝控制器，-1 减速 / +1 加速 */
   onSpeed: (delta: -1 | 1) => void;
   onRestart: () => void;
+  /** R42：返回启动器主页 */
+  onHome: () => void;
 }
 
 export interface InstantView {
@@ -165,6 +167,16 @@ export function mountInstant(
   const viewport = el("div", "board-viewport");
   const boardEl = el("div", "board instant-board");
   const side = el("aside", "side instant-side");
+  // R42：侧栏每 100ms 重绘会让鼠标下的按钮闪烁，这里缓存结构签名，只原地更新数字
+  let sideSignature = "";
+  let selectionNoteEl: HTMLElement | null = null;
+  let apValueEl: HTMLElement | null = null;
+  let apFillEl: HTMLElement | null = null;
+  let pauseEl: HTMLButtonElement | null = null;
+  let speedEl: HTMLElement | null = null;
+  let slowerEl: HTMLButtonElement | null = null;
+  let fasterEl: HTMLButtonElement | null = null;
+  let infoEl: HTMLElement | null = null;
   viewport.append(boardEl);
   layout.append(viewport, side);
   wrapper.append(layout);
@@ -538,14 +550,19 @@ export function mountInstant(
     title.append(el("span", "instant-mode", "即时制"), el("span", "instant-side-name", " · " + sideName(state.humanSide)));
     box.append(title);
     const apRow = el("div", "ap-row");
+    const apValue = el("span", "ap-value", state.ap.toFixed(1));
+    apValue.dataset.role = "ap-value";
+    apValueEl = apValue;
     apRow.append(
-      el("span", "ap-value", state.ap.toFixed(1)),
+      apValue,
       el("span", "ap-unit", "行动点"),
       el("span", "ap-rate", "+" + AP_RATE[state.tier].toFixed(1) + " / 秒"),
     );
     box.append(apRow);
     const track = el("div", "ap-track");
     const fill = el("div", "ap-fill");
+    fill.dataset.role = "ap-fill";
+    apFillEl = fill;
     // 行动点没有上限，进度条只按 4 点做视觉参考；数值以左侧为准
     fill.style.width = (clamp(state.ap / 4, 0, 1) * 100).toFixed(0) + "%";
     track.append(fill);
@@ -554,29 +571,32 @@ export function mountInstant(
     const flow = el("div", "flow-control");
     const slower = button("<", "action-button flow-button", () => handlers.onSpeed(-1), "slower");
     slower.disabled = state.tier <= 0;
+    slower.dataset.role = "slower";
+    slowerEl = slower;
     const faster = button(">", "action-button flow-button", () => handlers.onSpeed(1), "faster");
     faster.disabled = state.tier >= 2;
-    flow.append(
-      slower,
-      button(state.paused ? "继续" : "暂停", "action-button primary", () => handlers.onPause(), "pause"),
-      faster,
-      el("span", "flow-speed", AP_RATE[state.tier].toFixed(1) + " 点/秒"),
-    );
+    faster.dataset.role = "faster";
+    fasterEl = faster;
+    const pause = button(state.paused ? "继续" : "暂停", "action-button primary", () => handlers.onPause(), "pause");
+    pause.dataset.role = "pause";
+    pauseEl = pause;
+    const speed = el("span", "flow-speed", AP_RATE[state.tier].toFixed(1) + " 点/秒");
+    speed.dataset.role = "flow-speed";
+    speedEl = speed;
+    flow.append(slower, pause, faster, speed);
     box.append(flow);
     const row = el("div", "panel-row");
     row.append(
+      button("返回主页", "action-button ghost", () => handlers.onHome(), "home"),
       button("退出", "action-button ghost", () => handlers.onRestart(), "restart"),
       button("查看规则", "action-button ghost", () => openRules(), "rules"),
       music.button(),
     );
     box.append(row);
-    const canSeeMessage =
-      state.message !== "" && (state.messageOwner === null || state.messageOwner === state.humanSide);
-    if (canSeeMessage) {
-      box.append(el("div", "message", state.message));
-    } else {
-      box.append(el("div", "instant-hint", state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续，< / > 调整速度"));
-    }
+    const info = el("div", "instant-hint", "");
+    info.dataset.role = "instant-info";
+    infoEl = info;
+    box.append(info);
     if (state.paused) {
       const pending = state.queue.filter((command) => command.player === state.humanSide);
       if (pending.length > 0) {
@@ -671,19 +691,46 @@ export function mountInstant(
     return layer;
   }
 
+  /** 选中单位面板里的说明文字；会随冷却时间原地刷新 */
+  function selectionNote(text: string): HTMLElement {
+    const node = el("div", "panel-note", text);
+    node.dataset.role = "selection-note";
+    selectionNoteEl = node;
+    return node;
+  }
+
+  function selectionNoteText(state: InstantState): string | null {
+    const coord = state.selected;
+    const piece = coord === null ? null : pieceAt(state, coord);
+    if (piece === null || coord === null) return null;
+    const cooldown = cooldownOf(state, coord, piece);
+    const suffix = cooldown === null ? "" : "（剩余 " + cooldown.label + "）";
+    if (piece.type === "artillery") {
+      return artilleryReady(state, coord) ? "已就绪，可开炮" : "装填 / 冷却中" + suffix;
+    }
+    if (piece.type === "poison") {
+      return gasTurnReady(state, coord)
+        ? "毒气已停住，可转向"
+        : piece.gasBlocked
+          ? "毒气停住，等待转向冷却" + suffix
+          : "持续蔓延中" + suffix;
+    }
+    return null;
+  }
+
   /** 选中单位 / 建造模式的操作面板 */
   function renderSelection(state: InstantState): HTMLElement {
     const box = el("div", "panel instant-selection");
     if (state.mode === "place" && state.placeChoice !== null) {
       box.append(el("div", "panel-title", "放置" + PALETTE.find((item) => item.choice === state.placeChoice)!.label));
-      box.append(el("div", "panel-note", "消耗 " + BUILD_COST[state.placeChoice] + " 点 · 建造 " + BUILD_TIME[state.placeChoice] / 1000 + " 秒"));
+      box.append(selectionNote("消耗 " + BUILD_COST[state.placeChoice] + " 点 · 建造 " + BUILD_TIME[state.placeChoice] / 1000 + " 秒"));
       return box;
     }
 
     const selected = state.selected === null ? null : pieceAt(state, state.selected);
     if (selected === null) {
       box.append(el("div", "panel-title", "操作"));
-      box.append(el("div", "panel-note", state.mode === "fire" ? "点红色高亮格开炮" : state.mode === "move" ? "点高亮格沿铁路移动" : state.mode === "demolish" ? "点高亮格拆除" : "点自己的棋子，或从上方选择建造"));
+      box.append(selectionNote(state.mode === "fire" ? "点红色高亮格开炮" : state.mode === "move" ? "点高亮格沿铁路移动" : state.mode === "demolish" ? "点高亮格拆除" : "点自己的棋子，或从上方选择建造"));
       return box;
     }
 
@@ -702,13 +749,13 @@ export function mountInstant(
     const cooldown = cooldownOf(state, coord, piece);
     const cooldownSuffix = cooldown === null ? "" : "（剩余 " + cooldown.label + "）";
     if (piece.type === "artillery") {
-      box.append(el("div", "panel-note", artilleryReady(state, coord) ? "已就绪，可开炮" : "装填 / 冷却中" + cooldownSuffix));
+      box.append(selectionNote(artilleryReady(state, coord) ? "已就绪，可开炮" : "装填 / 冷却中" + cooldownSuffix));
     } else if (piece.type === "poison") {
-      box.append(el("div", "panel-note", gasTurnReady(state, coord) ? "毒气已停住，可转向" : piece.gasBlocked ? "毒气停住，等待转向冷却" + cooldownSuffix : "持续蔓延中" + cooldownSuffix));
+      box.append(selectionNote(gasTurnReady(state, coord) ? "毒气已停住，可转向" : piece.gasBlocked ? "毒气停住，等待转向冷却" + cooldownSuffix : "持续蔓延中" + cooldownSuffix));
     } else if (piece.type === "sapper") {
-      box.append(el("div", "panel-note", "永久不能移动 · 拆除一格需要 3 秒" + (cooldown === null ? "" : " · 爆炸冷却 " + cooldown.label)));
+      box.append(selectionNote("永久不能移动 · 拆除一格需要 3 秒" + (cooldown === null ? "" : " · 爆炸冷却 " + cooldown.label)));
     } else if (piece.type === "fortress") {
-      box.append(el("div", "panel-note", piece.expanded ? "已经展开过" : clockOf(state, piece).builtAt + FORTRESS_READY_DELAY <= state.time ? "可以展开" : "建成 10 秒后才能展开" + cooldownSuffix));
+      box.append(selectionNote(piece.expanded ? "已经展开过" : clockOf(state, piece).builtAt + FORTRESS_READY_DELAY <= state.time ? "可以展开" : "建成 10 秒后才能展开" + cooldownSuffix));
     }
     if (cell.gas && piece.type !== "barrier") box.append(el("div", "panel-note warn", "被毒气覆盖，暂时无法行动"));
 
@@ -829,13 +876,74 @@ export function mountInstant(
     if (orientLayer !== null) boardEl.append(orientLayer);
 
     wrapper.classList.toggle("paused", state.paused);
-    side.innerHTML = "";
-    side.append(
-      renderStatus(state),
-      renderPalette(state),
-      renderCounts(state),
-      renderSelection(state),
-    );
+    // 只有结构变化才重建侧栏，行动点等数值原地更新，避免鼠标下的按钮每 100ms 被替换
+    const selectedPiece = state.selected === null ? null : pieceAt(state, state.selected);
+    const shadeCoord = state.selected;
+    const cooldown = selectedPiece === null || shadeCoord === null ? null : cooldownOf(state, shadeCoord, selectedPiece);
+    const signature = JSON.stringify({
+      mode: state.mode,
+      placeChoice: state.placeChoice,
+      pendingPlace: state.pendingPlace,
+      selected: state.selected,
+      paused: state.paused,
+      tier: state.tier,
+      winner: state.winner,
+      message: "",
+      messageOwner: null,
+      queue: state.queue.map((command) => command.label),
+      counts: [state.humanSide, state.botSide].map((player) => {
+        const pieces = state.board.flat().filter((cell) => cell.piece !== null && cell.piece.owner === player);
+        return [
+          pieces.filter((cell) => cell.piece!.type === "artillery").length,
+          pieces.filter((cell) => cell.piece!.type === "poison").length,
+        ];
+      }),
+      selectedShape:
+        selectedPiece === null || shadeCoord === null
+          ? null
+          : {
+              type: selectedPiece.type,
+              owner: selectedPiece.owner,
+              expanded: selectedPiece.expanded === true,
+              gasBlocked: selectedPiece.gasBlocked === true,
+              gasTurnReady: gasTurnReady(state, shadeCoord),
+              artilleryReady: artilleryReady(state, shadeCoord),
+              cooldown: cooldown === null ? null : cooldown.label,
+              moves: moveTargets(state, shadeCoord).length,
+              demolish: demolishTargets(state, shadeCoord).length,
+              expandReady:
+                selectedPiece.type === "fortress" &&
+                clockOf(state, selectedPiece).builtAt + FORTRESS_READY_DELAY <= state.time,
+              canUpgrade: state.ap + 1e-9 >= 4,
+            },
+    });
+    if (signature !== sideSignature || side.childElementCount === 0) {
+      sideSignature = signature;
+      side.innerHTML = "";
+      side.append(
+        renderStatus(state),
+        renderPalette(state),
+        renderCounts(state),
+        renderSelection(state),
+      );
+    }
+    // 原地刷新高频变化的数字与禁用态
+    if (apValueEl !== null) apValueEl.textContent = state.ap.toFixed(1);
+    if (apFillEl !== null) apFillEl.style.width = (clamp(state.ap / 4, 0, 1) * 100).toFixed(0) + "%";
+    if (pauseEl !== null) pauseEl.textContent = state.paused ? "继续" : "暂停";
+    if (speedEl !== null) speedEl.textContent = AP_RATE[state.tier].toFixed(1) + " 点/秒";
+    if (slowerEl !== null) slowerEl.disabled = state.tier <= 0;
+    if (fasterEl !== null) fasterEl.disabled = state.tier >= 2;
+    const noteText = selectionNoteText(state);
+    if (selectionNoteEl !== null && noteText !== null) selectionNoteEl.textContent = noteText;
+    if (infoEl !== null) { const canSee = state.message !== "" && (state.messageOwner === null || state.messageOwner === state.humanSide); infoEl.textContent = canSee ? state.message : (state.paused ? "已暂停 · 可继续下指令，恢复后执行" : "空格暂停 / 继续，< / > 调整速度"); infoEl.className = canSee ? "message" : "instant-hint"; }
+    for (const node of side.querySelectorAll<HTMLButtonElement>(".palette-item[data-choice]")) {
+      const choice = node.dataset.choice as BuildChoice;
+      if (choice === undefined) continue;
+      const blocked = state.ap + 1e-9 < BUILD_COST[choice] || unitLimitReached(state, state.humanSide, choice, true);
+      node.classList.toggle("disabled", blocked);
+      node.classList.toggle("active", state.mode === "place" && state.placeChoice === choice);
+    }
     renderWinner(state);
   }
 

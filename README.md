@@ -52,7 +52,9 @@
 
 这个是agent的[工作流程](https://github.com/fromRhein/bocchi/blob/main/agent.md)汇总
 
-网页版试玩（v0.3）直接看[Pages](https://fromrhein.github.io/bocchi/)
+网页版试玩（v0.4）直接看[Pages](https://fromrhein.github.io/bocchi/)
+
+桌面版（Windows 便携包）在 [Releases](https://github.com/fromRhein/bocchi/releases/latest) 下载。
 
 
 # 更新日志

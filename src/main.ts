@@ -59,6 +59,7 @@ import type { InstantSnapshot } from "./online/snapshot";
 import { mountChat } from "./online/chat";
 import type { ChatHandle } from "./online/chat";
 import { hideLoader, showLoader } from "./ui/loader";
+import { Tutorial } from "./tutorial/lesson";
 import { RELEASES_URL } from "./version";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -1046,9 +1047,31 @@ async function importProgress(file: File): Promise<void> {
   }
 }
 
+/** 本地回合制的一次点击：先判断炮兵开火，再交给对局函数 */
+function localTurnCellClick(coord: { row: number; col: number }): void {
+  // R34：选中己方炮兵后，直接点它火力区内的格子即开炮
+  if (state.menu !== null && state.menu.options.includes("fire")) {
+    const piece = getCell(state.board, state.menu.coord.row, state.menu.coord.col).piece;
+    if (piece !== null && piece.type === "artillery" && piece.owner === state.currentPlayer) {
+      const targets = artilleryTargets(state.board, state.menu.coord, piece.orientation, undefined, piece.owner);
+      if (targets.some((cell) => cell.row === coord.row && cell.col === coord.col)) {
+        chooseAction(state, "fire");
+      }
+    }
+  }
+  handleCellClick(state, coord);
+  flushSounds();
+  finishIfWon();
+  redraw();
+  publishTurnIfHost();
+  schedulePrefetch();
+}
+
 const turnHandlers: GameHandlers = {
   onSelectPalette(choice) {
-    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
+    if (tutorialActive) {
+      if (!tutorial?.acceptPalette(choice)) return;
+    } else if (onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "select", choice });
@@ -1058,13 +1081,16 @@ const turnHandlers: GameHandlers = {
     flushSounds();
     redraw();
     publishTurnIfHost();
+    if (tutorialActive) tutorial?.completeStep();
   },
   onHoverCell(coord) {
     if (onlineSession !== null && !onlineSpectator()) sendOnlinePointer(coord);
   },
   onCellClick(coord) {
     if (tutorialActive) {
-      tutorialCellClick(coord);
+      if (!tutorial?.acceptCell(coord)) return;
+      localTurnCellClick(coord);
+      tutorial?.completeStep();
       return;
     }
     if (onlineSpectator() || !humanCanAct()) return;
@@ -1084,22 +1110,7 @@ const turnHandlers: GameHandlers = {
       onlineSession?.sendTurnCommand(command);
       return;
     }
-    // R34：选中己方炮兵后，直接点它火力区内的格子即开炮
-    if (state.menu !== null && state.menu.options.includes("fire")) {
-      const piece = getCell(state.board, state.menu.coord.row, state.menu.coord.col).piece;
-      if (piece !== null && piece.type === "artillery" && piece.owner === state.currentPlayer) {
-        const targets = artilleryTargets(state.board, state.menu.coord, piece.orientation, undefined, piece.owner);
-        if (targets.some((cell) => cell.row === coord.row && cell.col === coord.col)) {
-          chooseAction(state, "fire");
-        }
-      }
-    }
-    handleCellClick(state, coord);
-    flushSounds();
-    finishIfWon();
-    redraw();
-    publishTurnIfHost();
-    schedulePrefetch();
+    localTurnCellClick(coord);
   },
   onEndTurn() {
     if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
@@ -1132,7 +1143,9 @@ const turnHandlers: GameHandlers = {
     }
   },
   onAction(kind) {
-    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
+    if (tutorialActive) {
+      if (!tutorial?.acceptAction(kind)) return;
+    } else if (onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "action", action: kind });
@@ -1144,9 +1157,12 @@ const turnHandlers: GameHandlers = {
     redraw();
     publishTurnIfHost();
     schedulePrefetch();
+    if (tutorialActive) tutorial?.completeStep();
   },
   onOrientation(value) {
-    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
+    if (tutorialActive) {
+      if (!tutorial?.acceptOrientation(value)) return;
+    } else if (onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "orientation", value });
@@ -1158,6 +1174,7 @@ const turnHandlers: GameHandlers = {
     redraw();
     publishTurnIfHost();
     schedulePrefetch();
+    if (tutorialActive) tutorial?.completeStep();
   },
   onDemolishConfirm() {
     if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
@@ -1191,13 +1208,15 @@ const turnHandlers: GameHandlers = {
     hideLoader(650);
   },
   onHome() {
+    music.saveState();
     window.location.assign(new URL("launcher.html", window.location.href).href);
   },
   async onRestart() {
     audio.playNote();
     if (tutorialActive) {
+      tutorial?.stop();
+      tutorial = null;
       tutorialActive = false;
-      clearTutorialTip();
       backToDraw();
       redraw();
       return;
@@ -1301,6 +1320,11 @@ function finishInstantAction(result: ActionResult | null): void {
 }
 
 const instantHandlers: InstantHandlers = {
+  onHome() {
+    music.saveState();
+    if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
+    window.location.assign(new URL("launcher.html", window.location.href).href);
+  },
   onPalette(choice) {
     if (onlineSpectator()) return;
     const current = instant;
@@ -1583,8 +1607,9 @@ const instantHandlers: InstantHandlers = {
   async onRestart() {
     audio.playNote();
     if (tutorialActive) {
+      tutorial?.stop();
+      tutorial = null;
       tutorialActive = false;
-      clearTutorialTip();
       backToDraw();
       redraw();
       return;
@@ -1678,216 +1703,16 @@ window.addEventListener("keydown", (event) => {
 });
 
 /**
- * 教学模式：10×16、无迷雾、玩家执红。每一步只开放一个高亮格，
- * 对手（蓝方）的应手也写成固定脚本，保证新手看到的局面永远一致。
+ * 教学模式：提示与校验交给 Tutorial 控制器，真正的操作仍然走正常对局函数，
+ * 这样教学里练到的点击、朝向社会和对局完全一致。
  */
-interface TutorialStep {
-  title: string;
-  text: string;
-  /** 需要玩家点的格子；为 null 时用「继续」按钮推进 */
-  target: { row: number; col: number } | null;
-  /** 点击后要执行的固定棋步 */
-  run?: () => void;
-}
-
 let tutorialActive = false;
-let tutorialIndex = 0;
-let tutorialTip: HTMLElement | null = null;
-let tutorialBusy = false;
+let tutorial: Tutorial | null = null;
 
-const TUTORIAL_STEPS: TutorialStep[] = [
-  {
-    title: "建造第一个步兵",
-    text: "棋盘左边的大本营是你的家。步兵周围的浅色格子处于补给范围，可以在这里建造。点击高亮格。",
-    target: { row: 2, col: 2 },
-    run: () => {
-      selectPiece(state, "infantry");
-      handleCellClick(state, { row: 2, col: 2 });
-    },
-  },
-  {
-    title: "一个回合一个动作",
-    text: "刚才的建造已经用掉了这一回合。点「继续」结束回合，让对手也走一步。",
-    target: null,
-    run: () => {
-      endTurn(state);
-      window.setTimeout(() => {
-        // 蓝方的固定应手：在自家大本营旁建一个步兵
-        selectPiece(state, "infantry");
-        handleCellClick(state, { row: 8, col: 15 });
-        flushSounds();
-        redraw();
-        window.setTimeout(() => {
-          endTurn(state);
-          flushSounds();
-          redraw();
-          advanceTutorial();
-        }, 900);
-      }, 700);
-    },
-  },
-  {
-    title: "铺一段铁路",
-    text: "铁路能从己方步兵或已有铁路延伸出去，补给也会沿着铁路走。点击高亮格铺一段铁路。",
-    target: { row: 2, col: 3 },
-    run: () => {
-      selectPiece(state, "railway");
-      handleCellClick(state, { row: 2, col: 3 });
-    },
-  },
-  {
-    title: "铁路让补给延伸",
-    text: "铁路铺好后，补给线会沿着铁路向前推进。点「继续」结束回合。",
-    target: null,
-    run: () => {
-      endTurn(state);
-      window.setTimeout(() => {
-        selectPiece(state, "railway");
-        handleCellClick(state, { row: 8, col: 14 });
-        flushSounds();
-        redraw();
-        window.setTimeout(() => {
-          endTurn(state);
-          flushSounds();
-          redraw();
-          advanceTutorial();
-        }, 900);
-      }, 700);
-    },
-  },
-  {
-    title: "建造一门炮兵",
-    text: "炮兵能隔着障碍打三格宽的火力区，是破防的主力。点击高亮格建造炮兵。",
-    target: { row: 3, col: 2 },
-    run: () => {
-      selectPiece(state, "artillery");
-      handleCellClick(state, { row: 3, col: 2 });
-      // 炮兵落位要先定炮口；教学固定朝右，免得卡在朝向步骤
-      chooseOrientation(state, "horizontal");
-    },
-  },
-  {
-    title: "查看火力区",
-    text: "选中炮兵后，红色斜线就是它的火力区。开炮不占本回合行动，所以可以先开炮再落子。",
-    target: { row: 3, col: 2 },
-    run: () => {
-      // 这里不是建造，而是点选已经落位的炮兵
-      selectPiece(state, null);
-      handleCellClick(state, { row: 3, col: 2 });
-    },
-  },
-  {
-    title: "教学完成",
-    text: "你已经学会建造、回合、铁路、补给与炮兵。剩下的兵种和胜负条件可以在对局里慢慢摸索。",
-    target: null,
-  },
-];
-
-function clearTutorialTip(): void {
-  tutorialTip?.remove();
-  tutorialTip = null;
-}
-
-function paintTutorialTarget(step: TutorialStep): void {
-  if (step.target === null) return;
-  const cell = app!.querySelector<HTMLElement>(
-    '.cell[data-row="' + step.target.row + '"][data-col="' + step.target.col + '"]',
-  );
-  cell?.classList.add("tutorial-target");
-}
-
-function renderTutorialStep(): void {
-  clearTutorialTip();
-  const step = TUTORIAL_STEPS[tutorialIndex];
-  if (step === undefined) {
-    finishTutorial();
-    return;
-  }
-  const box = document.createElement("section");
-  box.className = "tutorial-tip";
-  const head = document.createElement("div");
-  head.className = "tutorial-tip-head";
-  const stepLabel = document.createElement("span");
-  stepLabel.className = "tutorial-tip-step";
-  stepLabel.textContent = "教学模式 · " + (tutorialIndex + 1) + " / " + TUTORIAL_STEPS.length;
-  const title = document.createElement("h3");
-  title.className = "tutorial-tip-title";
-  title.textContent = step.title;
-  head.append(stepLabel, title);
-  const text = document.createElement("p");
-  text.className = "tutorial-tip-text";
-  text.textContent = step.text;
-  box.append(head, text);
-  if (step.target === null) {
-    const next = document.createElement("button");
-    next.className = "action-button primary tutorial-next";
-    next.textContent = "继续";
-    next.dataset.action = "tutorial-next";
-    next.addEventListener("click", () => runTutorialStep());
-    box.append(next);
-  } else {
-    const hint = document.createElement("p");
-    hint.className = "tutorial-tip-hint";
-    hint.textContent = "点击棋盘上闪动的格子";
-    box.append(hint);
-  }
-  document.body.append(box);
-  tutorialTip = box;
-  paintTutorialTarget(step);
-}
-
-function runTutorialStep(): void {
-  if (!tutorialActive || tutorialBusy) return;
-  const step = TUTORIAL_STEPS[tutorialIndex];
-  if (step === undefined || step.target !== null) return;
-  if (tutorialIndex === TUTORIAL_STEPS.length - 1) {
-    finishTutorial();
-    return;
-  }
-  tutorialBusy = true;
-  clearTutorialTip();
-  step.run?.();
-  flushSounds();
-  redraw();
-  if (step.run === undefined) {
-    tutorialBusy = false;
-    advanceTutorial();
-    return;
-  }
-  // run 里的对手应手结束后会自己调用 advanceTutorial 解锁
-  window.setTimeout(() => {
-    tutorialBusy = false;
-  }, 2400);
-}
-
-function advanceTutorial(): void {
-  tutorialBusy = false;
-  tutorialIndex += 1;
-  renderTutorialStep();
-}
-
-/** 教学模式下点棋盘：只认当前高亮格，其余点击一律忽略 */
-function tutorialCellClick(coord: { row: number; col: number }): void {
-  if (!tutorialActive || tutorialBusy) return;
-  const step = TUTORIAL_STEPS[tutorialIndex];
-  if (step === undefined || step.target === null) return;
-  if (coord.row !== step.target.row || coord.col !== step.target.col) return;
-  tutorialBusy = true;
-  clearTutorialTip();
-  step.run?.();
-  flushSounds();
-  finishIfWon();
-  redraw();
-  window.setTimeout(() => {
-    tutorialBusy = false;
-    advanceTutorial();
-  }, 650);
-}
-
+/** 教学完成后的收尾弹窗 */
 function finishTutorial(): void {
   tutorialActive = false;
-  tutorialBusy = false;
-  clearTutorialTip();
+  tutorial = null;
   const overlay = document.createElement("div");
   overlay.className = "tutorial-done";
   const card = document.createElement("div");
@@ -1897,10 +1722,9 @@ function finishTutorial(): void {
   const text = document.createElement("p");
   text.textContent = "去联机大厅找一位对手，或者在本地模式里继续练习吧。";
   const button = document.createElement("button");
-  button.className = "action-button primary";
   button.textContent = "返回启动器";
   button.addEventListener("click", () => {
-    window.location.assign(new URL("launcher.html", window.location.href).href);
+    location.assign(new URL("launcher.html", location.href));
   });
   card.append(title, text, button);
   overlay.append(card);
@@ -1928,11 +1752,13 @@ function startTutorial(): void {
     instantTier: 1,
   };
   tutorialActive = true;
-  tutorialIndex = 0;
-  tutorialBusy = false;
   mountTurnView();
-  redraw();
-  renderTutorialStep();
+  tutorial = new Tutorial({
+    getState: () => state,
+    redraw,
+    onFinished: finishTutorial,
+  });
+  tutorial.start();
 }
 
 /** 预载结束后才挂标题页，避免 2D 棋盘先闪出来 */
@@ -1943,6 +1769,9 @@ function startApp(): void {
     'url("' + new URL("launcher/beautiful-everyday.jpg", document.baseURI).href + '")',
   );
   music.init();
+  // 对局内统一 30%；若从启动器续播，播放位置已在 init 里接上
+  music.setVolume(0.3);
+  music.start();
   mountTurnView();
   redraw();
   // 鼠标划过棋盘格时把落点发给对方；观战者与本地对局不发送

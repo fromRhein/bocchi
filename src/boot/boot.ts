@@ -45,6 +45,9 @@ interface BootUi {
   fallback: HTMLButtonElement;
 }
 
+/** 桌面版从本机目录加载引擎与音效，不需要下载，文案也要跟着区分 */
+const IS_DESKTOP = window.bocchiDesktop?.isDesktop === true;
+
 function readUi(): BootUi | null {
   const root = document.querySelector<HTMLElement>("#boot");
   if (root === null) return null;
@@ -59,6 +62,13 @@ function readUi(): BootUi | null {
   if (!status || !fill || !bytes || !speed || !error || !errorText || !retry || !fallback) {
     root.remove();
     return null;
+  }
+  if (IS_DESKTOP) {
+    const note = document.querySelector<HTMLElement>("#boot-note");
+    if (note !== null) note.textContent = "桌面版直接加载内置的 3D 引擎与音效，无需下载。";
+    const rate = document.querySelector<HTMLElement>("#boot-rate");
+    if (rate !== null) rate.hidden = true;
+    status.textContent = "正在加载引擎…";
   }
   return { root, status, fill, bytes, speed, error, errorText, retry, fallback };
 }
@@ -118,11 +128,11 @@ async function preload(ui: BootUi): Promise<void> {
     ui.speed.textContent = formatRate(speedNow(now));
   };
 
-  paint("正在连接资源服务器…", true);
+  paint(IS_DESKTOP ? "正在加载本地资源…" : "正在连接资源服务器…", true);
   await preloadThree((loaded) => {
     engineLoaded = loaded;
     transferred = Math.max(transferred, loaded);
-    paint("正在加载 3D 引擎");
+    paint(IS_DESKTOP ? "正在加载 3D 模型" : "正在加载 3D 引擎");
   });
   engineDone = true;
   engineLoaded = THREE_BYTES;

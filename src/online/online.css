@@ -831,3 +831,57 @@
   100% { outline-color: rgba(240, 194, 92, 0.45); }
   50% { outline-color: rgba(255, 226, 150, 1); }
 }
+
+/* R42 教学模式：箭头、可点目标与错误提示 */
+.palette-item.tutorial-target,
+.action-button.tutorial-target,
+.orient-arrow.tutorial-target {
+  outline: 3px solid #f0c25c;
+  outline-offset: 2px;
+  animation: tutorial-pulse 1.15s ease-in-out infinite;
+}
+
+.tutorial-arrow {
+  position: fixed;
+  z-index: 67;
+  display: none;
+  width: 0;
+  height: 0;
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-top: 18px solid #f0c25c;
+  transform: translate(-50%, -100%);
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+  animation: tutorial-arrow-bob 0.9s ease-in-out infinite;
+}
+
+.tutorial-arrow.below {
+  border-top: none;
+  border-bottom: 18px solid #f0c25c;
+  transform: translate(-50%, 0);
+  animation: tutorial-arrow-bob-down 0.9s ease-in-out infinite;
+}
+
+@keyframes tutorial-arrow-bob {
+  0%,
+  100% { margin-top: 0; }
+  50% { margin-top: 6px; }
+}
+
+@keyframes tutorial-arrow-bob-down {
+  0%,
+  100% { margin-top: 0; }
+  50% { margin-top: -6px; }
+}
+
+.tutorial-tip-shake {
+  animation: tutorial-tip-shake 0.34s ease-in-out;
+}
+
+@keyframes tutorial-tip-shake {
+  0%,
+  100% { transform: translateX(0); }
+  25% { transform: translateX(-7px); }
+  75% { transform: translateX(7px); }
+}

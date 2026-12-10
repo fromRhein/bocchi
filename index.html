@@ -207,14 +207,14 @@
         <p class="boot-kicker">BOCCHI · FIELD ASSEMBLY</p>
         <h1 class="boot-title">正在部署战场</h1>
         <p class="boot-sub">3D 引擎、战场材质与音效正在装入本机</p>
-        <p class="boot-note">首次进入需要下载 3D 引擎与音效；之后浏览器会使用本地缓存。</p>
+        <p class="boot-note" id="boot-note">首次进入需要加载 3D 引擎与音效；之后浏览器会使用本地缓存。</p>
         <div class="boot-track"><div id="boot-fill" class="boot-fill"></div></div>
         <div class="boot-meta">
           <span id="boot-status">正在连接资源服务器…</span>
           <span id="boot-bytes">等待传输</span>
         </div>
-        <div class="boot-rate">
-          <span>下载速度</span>
+        <div class="boot-rate" id="boot-rate">
+          <span>加载速度</span>
           <span id="boot-speed" class="boot-speed">—</span>
         </div>
         <div id="boot-error" class="boot-error" hidden>

@@ -64,8 +64,11 @@ function musicIcon(name: MusicIcon): SVGSVGElement {
   return svg;
 }
 
-/** 默认音量；不持久化，每次启动都是 0.3 */
+/** 默认音量；每次启动先按 0.3，页面会按场景覆盖 */
 const DEFAULT_VOLUME = 0.3;
+/** 跨页续播的会话存储键与有效时长（毫秒） */
+const MUSIC_STATE_KEY = "bocchi.musicState";
+const MUSIC_STATE_MAX_AGE = 30_000;
 
 /** 格式化成 m:ss */
 function formatTime(seconds: number): string {
@@ -106,10 +109,25 @@ class MusicPlayer {
   private dragFrom: number | null = null;
   private dragged = false;
   private fadeTimer: number | null = null;
+  /** 从上一页恢复的播放位置；元素元数据就绪后再 seek */
+  private pendingSeek: number | null = null;
+  private restorePending = false;
+  private startWhenReady = false;
+  private restoredFromState = false;
+  private stateTimer: number | null = null;
 
   /** 建元素、接引擎、搭面板；重复调用无副作用 */
   init(): void {
     if (this.element !== null) return;
+
+    // 先读上一页留下的状态：同一首、同一位置继续播，避免换页后从头重载
+    const saved = this.readState();
+    if (saved !== null) {
+      this.index = saved.index;
+      this.volume = Math.max(0, Math.min(1, saved.volume));
+    } else {
+      this.index = this.order[0] ?? 0;
+    }
 
     const element = new Audio();
     element.preload = "metadata";
@@ -122,16 +140,92 @@ class MusicPlayer {
 
     element.addEventListener("ended", () => this.autoNext());
     element.addEventListener("play", () => this.render());
-    element.addEventListener("pause", () => this.render());
+    element.addEventListener("pause", () => {
+      this.render();
+      this.saveState();
+    });
     element.addEventListener("timeupdate", () => this.updateProgress());
-    element.addEventListener("loadedmetadata", () => this.updateProgress());
+    element.addEventListener("loadedmetadata", () => {
+      this.applyPendingSeek();
+      this.updateProgress();
+    });
     element.addEventListener("durationchange", () => this.updateProgress());
 
-    // 初始播放顺序由 order 决定，从 order 的第一首开始
-    this.index = this.order[0] ?? 0;
     this.buildPanel();
     this.loadTrack(this.index, false);
+    if (saved !== null) {
+      this.pendingSeek = saved.time;
+      this.restorePending = true;
+      this.restoredFromState = true;
+    }
     this.render();
+
+    // 关页/切后台时保存进度；运行中每 3 秒落一次，防止进程被直接结束
+    window.addEventListener("pagehide", () => this.saveState());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") this.saveState();
+    });
+    if (this.stateTimer === null) {
+      this.stateTimer = window.setInterval(() => this.saveState(), 3000);
+    }
+  }
+
+  /** 是否从上一页的状态恢复过（启动器据此把音量从对局的 30% 渐回 100%） */
+  wasRestored(): boolean {
+    return this.restoredFromState;
+  }
+
+  /** 把当前位置写进 sessionStorage，下一页加载时接着播 */
+  saveState(): void {
+    const element = this.element;
+    if (element === null) return;
+    try {
+      window.sessionStorage.setItem(
+        MUSIC_STATE_KEY,
+        JSON.stringify({
+          index: this.index,
+          time: Number.isFinite(element.currentTime) ? element.currentTime : 0,
+          volume: this.volume,
+          ts: Date.now(),
+        }),
+      );
+    } catch {
+      // 隐私模式或存储写满时忽略，不影响播放
+    }
+  }
+
+  private readState(): { index: number; time: number; volume: number } | null {
+    try {
+      const raw = window.sessionStorage.getItem(MUSIC_STATE_KEY);
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw) as { index?: unknown; time?: unknown; volume?: unknown; ts?: unknown };
+      if (typeof parsed.ts !== "number" || Date.now() - parsed.ts > MUSIC_STATE_MAX_AGE) return null;
+      if (typeof parsed.index !== "number" || !Number.isInteger(parsed.index)) return null;
+      if (parsed.index < 0 || parsed.index >= this.tracks.length) return null;
+      return {
+        index: parsed.index,
+        time: typeof parsed.time === "number" && Number.isFinite(parsed.time) ? Math.max(0, parsed.time) : 0,
+        volume: typeof parsed.volume === "number" && Number.isFinite(parsed.volume) ? parsed.volume : this.volume,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 元数据就绪后跳到上一页的位置；若此时才收到播放请求，一并起播 */
+  private applyPendingSeek(): void {
+    const element = this.element;
+    if (element === null || this.pendingSeek === null) return;
+    const target = this.pendingSeek;
+    this.pendingSeek = null;
+    this.restorePending = false;
+    const duration = Number.isFinite(element.duration) ? element.duration : target + 1;
+    element.currentTime = Math.max(0, Math.min(Math.max(0, duration - 0.25), target));
+    if (this.startWhenReady) {
+      this.startWhenReady = false;
+      void element.play().catch(() => {});
+    }
+    this.updateProgress();
   }
 
   /** 首次用户手势后调用；手动暂停过就不再自动播放 */
@@ -140,6 +234,11 @@ class MusicPlayer {
     if (this.userPaused) return;
     const element = this.element;
     if (element === null) return;
+    // 还在等上一页的位置：先记下播放意图，seek 完成后再真正起播
+    if (this.restorePending) {
+      this.startWhenReady = true;
+      return;
+    }
     if (element.src === "") {
       this.loadTrack(this.index, true);
       return;
@@ -150,6 +249,10 @@ class MusicPlayer {
   play(): void {
     if (this.element === null) this.init();
     this.userPaused = false;
+    if (this.restorePending) {
+      this.startWhenReady = true;
+      return;
+    }
     const element = this.element;
     if (element === null) return;
     if (element.src === "") {
@@ -279,6 +382,10 @@ class MusicPlayer {
     const track = this.tracks[index];
     if (element === null || track === undefined) return;
     this.index = index;
+    // 主动换歌就不再沿用上一页的播放位置
+    this.pendingSeek = null;
+    this.restorePending = false;
+    this.startWhenReady = false;
     element.src = new URL("audio/music/" + track.file, document.baseURI).href;
     element.load();
     this.render();

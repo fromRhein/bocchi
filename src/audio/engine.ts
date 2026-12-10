@@ -285,7 +285,7 @@ class SoundEngine {
     this.sfxGain.connect(this.masterGain);
 
     this.musicGain = ctx.createGain();
-    this.musicGain.gain.value = MUSIC_VOLUME;
+    this.musicGain.gain.value = this.musicVolume;
     this.musicGain.connect(this.masterGain);
 
     this.ambientGain = ctx.createGain();
