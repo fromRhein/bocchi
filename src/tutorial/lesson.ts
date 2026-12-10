@@ -71,7 +71,7 @@ function putRail(state: GameState, row: number, col: number): void {
 const STEPS: TutorialStep[] = [
   {
     title: "欢迎来到 BOCCHI",
-    text: "这是一局固定流程的教学。你会亲手建造每种单位、开炮、展开要塞、放毒气、升级工兵、爆破和沿铁路移动炮兵。棋盘上闪动的格子和金色的箭头就是现在要操作的位置。",
+    text: "这是一局固定流程的教学。你会亲手建造步兵、屏障、炮兵、要塞与毒气发生器，铺铁路、开炮、展开要塞、转向炮兵与毒气、升级工兵、爆破，并沿铁路移动炮兵。棋盘上闪动的格子和金色的箭头就是现在要操作的位置。",
     target: null,
   },
   {
@@ -81,8 +81,19 @@ const STEPS: TutorialStep[] = [
   },
   {
     title: "放下步兵",
-    text: "大本营的步兵会向周围 8 格放出补给。点这个闪动的格子，把新步兵放在补给范围内。",
+    text: "大本营的步兵会向周围 8 格放出补给。所有棋子都必须建在己方补给范围内；步兵还要紧挨己方已补给的步兵或己方铁路。点这个闪动的格子。",
     target: { kind: "cell", row: 2, col: 2 },
+  },
+  {
+    title: "选择屏障",
+    text: "屏障不属于任何一方，不传导补给、也不能移动；它能挡住炮火。先选「屏障」。",
+    target: { kind: "palette", choice: "barrier" },
+    setup: (state) => freshTurn(state),
+  },
+  {
+    title: "放下屏障",
+    text: "屏障要放在己方补给范围内、紧挨己方步兵的格子。点这个格子，让它在单位前方挡住炮击。",
+    target: { kind: "cell", row: 1, col: 2 },
   },
   {
     title: "选择铁路",
@@ -97,7 +108,7 @@ const STEPS: TutorialStep[] = [
   },
   {
     title: "选择炮兵",
-    text: "炮兵每回合可以开炮一次，开炮不占行动；装填和转向后当回合不能再开炮。建造它还要求目标格被补给，并且紧挨着己方已补给的步兵。",
+    text: "炮兵每回合可以开炮一次，开炮不占行动；装填和转向后当回合不能再开炮。建造它要求目标格被补给，并且紧挨己方已补给的步兵（也可以建在己方铁路上）；每方最多 3 门。",
     target: { kind: "palette", choice: "artillery" },
     setup: (state) => freshTurn(state),
   },
@@ -129,18 +140,37 @@ const STEPS: TutorialStep[] = [
     target: { kind: "cell", row: 3, col: 4 },
   },
   {
-    title: "演习区预置",
-    text: "接下来演示要塞和毒气。教学在右侧预置了一枚要塞，它负责把补给接过去。点「继续」。",
-    target: null,
-    setup: (state) => {
-      freshTurn(state);
-      putPiece(state, "fortress", "red", 4, 2, { expanded: false });
-    },
+    title: "再次选中炮兵",
+    text: "炮兵除了开炮，还能转向。教学重置了本回合的射击标记；点一下这门炮兵。",
+    target: { kind: "cell", row: 3, col: 2 },
+    setup: (state) => freshTurn(state),
+  },
+  {
+    title: "转向炮兵",
+    text: "转向会把炮口换到另一个方向，并消耗本回合行动。点「转向」。",
+    target: { kind: "action", action: "turn" },
+  },
+  {
+    title: "选择新炮口",
+    text: "选「纵向」，把火力区改到上下方向。",
+    target: { kind: "orientation", value: "vertical" },
+  },
+  {
+    title: "选择要塞",
+    text: "要塞提供接壤建造范围，并保护周围 8 格内的己方单位不被炮击。先选「要塞」。",
+    target: { kind: "palette", choice: "fortress" },
+    setup: (state) => freshTurn(state),
+  },
+  {
+    title: "建造要塞",
+    text: "要塞同样要建在补给范围内、紧挨己方步兵。放在闪动格后，它被补给时才能保护单位；展开后变成 2×2，但会失去保护能力。",
+    target: { kind: "cell", row: 4, col: 2 },
   },
   {
     title: "选中要塞",
     text: "要塞被补给时会保护周围 8 格里的己方单位。点一下要塞。",
     target: { kind: "cell", row: 4, col: 2 },
+    setup: (state) => freshTurn(state),
   },
   {
     title: "展开要塞",
@@ -149,7 +179,7 @@ const STEPS: TutorialStep[] = [
   },
   {
     title: "选择毒气发生器",
-    text: "毒气发生器不能放在铁路上，也要紧挨己方被补给的步兵。把它放在你步兵右下方的闪动格即可。它建成当回合不会蔓延。",
+    text: "毒气发生器不能放在铁路上，也要紧挨己方被补给的步兵，每方最多 3 个。把它放在闪动格即可；它建成当回合不会蔓延。",
     target: { kind: "palette", choice: "poison" },
     setup: (state) => {
       freshTurn(state);
@@ -254,7 +284,7 @@ const STEPS: TutorialStep[] = [
   },
   {
     title: "教学完成",
-    text: "你已经见过补给、铁路、建造、开炮、要塞展开、毒气、工兵升级/爆破与炮兵移动。胜负规则：先摧毁对方大本营，或让对方无子可动即获胜。去实战里试试吧。",
+    text: "你已经亲手建过步兵、屏障、铁路、炮兵、要塞与毒气发生器，也开过炮、展开要塞、转向炮兵和毒气、升级并爆破工兵、沿铁路移动炮兵。胜负规则：先摧毁对方大本营，或让对方无子可动即获胜。去实战里试试吧。",
     target: null,
   },
 ];
