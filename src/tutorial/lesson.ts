@@ -13,6 +13,8 @@ export interface TutorialHost {
   onQuit: () => void;
   /** 2D 棋盘格高亮由 DOM 完成；3D 棋盘和朝向箭头交给视图 */
   setBoardTarget: (cell: { row: number; col: number } | null, arrow: string | null) => void;
+  /** 蓝方脚本执行后立刻播放它的关键音效，避免拖到玩家下一次点击 */
+  flushScriptedSounds: () => void;
 }
 
 export class Tutorial {
@@ -84,6 +86,8 @@ export class Tutorial {
       this.busy = false;
       if (step !== undefined) {
         this.blueTurn = finishCampaignStep(this.host.getState(), step, this.blueTurn);
+        // 蓝方脚本的音效在脚本执行完立即播放，不能留到玩家下一次点击
+        this.host.flushScriptedSounds();
       }
       this.index += 1;
       const state = this.host.getState();

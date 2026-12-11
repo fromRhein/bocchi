@@ -573,6 +573,19 @@ async function handleOnlineEvent(event: OnlineEvent): Promise<void> {
 // R31：落子与按钮仍用音符盒；毒气/炮兵/要塞恢复各自音效，避免「步兵听起来像毒气」
 import { setInstantTier } from "./instant/engine";
 const NOTE_EVENTS: ReadonlySet<SoundId> = new Set(["click", "place"]);
+/** 教学蓝方脚本只保留有辨识度的动作声，点击与换手声不补播 */
+const SCRIPTED_SOUNDS: ReadonlySet<SoundId> = new Set([
+  "fortress",
+  "artillery",
+  "poison",
+  "rail",
+  "bomb",
+  "expand",
+  "fire",
+  "turn",
+  "move",
+  "gas",
+]);
 
 /** 把队列里的音效事件播放掉 */
 function flushSounds(): void {
@@ -583,6 +596,14 @@ function flushSounds(): void {
       continue;
     }
     audio.play(event);
+  }
+}
+
+/** 教学蓝方脚本刚跑完：排空事件，只补播脚本动作本身的关键音效 */
+function flushScriptedSounds(): void {
+  const events = state.events.splice(0, state.events.length);
+  for (const event of events) {
+    if (SCRIPTED_SOUNDS.has(event)) audio.play(event);
   }
 }
 
@@ -1761,6 +1782,7 @@ function startTutorial(): void {
     onFinished: finishTutorial,
     onQuit: quitTutorial,
     setBoardTarget: (cell, arrow) => view.setTutorialTarget?.(cell, arrow),
+    flushScriptedSounds,
   });
   tutorial.start();
 }

@@ -31,23 +31,60 @@ function applyStep(state: GameState, step: (typeof CAMPAIGN)[number]): string {
   return state.message;
 }
 
-describe("R43 教学战役", () => {
-  it("全部步骤都能用真实对局函数完成，并靠实战获胜", () => {
+describe("R44 教学战役", () => {
+  it("全部步骤都能用真实对局函数完成，并按顺序演示转向、毒气与实战胜利", () => {
     let state = createGame(10);
     let blueTurn = 0;
     const failures: string[] = [];
+    let sawBlueCannon = false;
+    let sawFortressHit = false;
+    let sawVerticalTurn = false;
+    let sawGasOnRail = false;
+
     for (let i = 0; i < CAMPAIGN.length; i += 1) {
       const step = CAMPAIGN[i];
       if (step === undefined) break;
       const message = applyStep(state, step);
       if (state.winner === null) blueTurn = finishCampaignStep(state, step, blueTurn);
-      // 允许“红方先行”“已取消选择”这类中性提示，但不能出现行动被拒绝
-      if (/不能|无法|非法|取消炮击|已经行动过|未选择/.test(message) && !/脱离补给/.test(message)) {
+
+      // 第 20 步换手后蓝方架炮；第 21 步换手后蓝方开火，要塞从 2 血变 1 血
+      if (i === 19) {
+        expect(getCell(state.board, 2, 11).piece?.type).toBe("artillery");
+        sawBlueCannon = true;
+      }
+      if (i === 20) {
+        expect(getCell(state.board, 3, 9).piece?.hp).toBe(1);
+        sawFortressHit = true;
+      }
+      // 第 32 步把炮口转成纵向，下一回合才恢复开火
+      if (i === 31) {
+        expect(getCell(state.board, 2, 8).piece?.orientation).toBe("vertical");
+        sawVerticalTurn = true;
+      }
+      // 第 53 步：毒气已沿蓝方铁路前进一格，铁路本身仍在、补给不被切断
+      if (i === 52) {
+        const railCell = getCell(state.board, 2, 11);
+        expect(railCell.railway).toBe(true);
+        expect(railCell.gas).toBe("red");
+        sawGasOnRail = true;
+      }
+
+      // 允许“红方先行”“已取消选择”“炮口已转向”这类中性提示，但不能出现行动被拒绝
+      if (
+        /不能|无法|非法|取消炮击|已经行动过|未选择/.test(message) &&
+        !/脱离补给|炮口已转向/.test(message)
+      ) {
         failures.push(String(i + 1) + " " + step.title + " → " + message);
       }
       if (state.winner !== null) break;
     }
+
+    expect(CAMPAIGN.length).toBe(85);
     expect(failures).toEqual([]);
+    expect(sawBlueCannon).toBe(true);
+    expect(sawFortressHit).toBe(true);
+    expect(sawVerticalTurn).toBe(true);
+    expect(sawGasOnRail).toBe(true);
     expect(state.winner).toBe("red");
     expect(getCell(state.board, 9, 16).piece).toBeNull();
     expect(getCell(state.board, 8, 16).piece).toBeNull();

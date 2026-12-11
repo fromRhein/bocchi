@@ -667,7 +667,8 @@ body {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(30, 26, 20, 0.45);
+  background: rgba(6, 8, 6, 0.64);
+  backdrop-filter: blur(4px);
 }
 
 .rules-card {
@@ -675,24 +676,26 @@ body {
   max-height: 82dvh;
   display: flex;
   flex-direction: column;
-  border: 1px solid #9c8f78;
-  border-radius: 8px;
-  background: #fffdf7;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(201, 164, 94, 0.38);
+  border-radius: 12px;
+  background: linear-gradient(160deg, #26221b, #15130f);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.68);
+  color: #cfc3ab;
 }
 
 .rules-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid #e2dac7;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(201, 164, 94, 0.22);
 }
 
 .rules-title {
   font-size: 15px;
   font-weight: 700;
-  color: #4a4136;
+  letter-spacing: 0.04em;
+  color: #f0dfb8;
 }
 
 .rules-close {
@@ -700,33 +703,44 @@ body {
   background: transparent;
   font-size: 20px;
   line-height: 1;
-  color: #6a6155;
+  color: #b9ad94;
   cursor: pointer;
+}
+
+.rules-close:hover {
+  color: #f0dfb8;
 }
 
 .rules-body {
   overflow: auto;
-  padding: 12px 16px 18px;
+  padding: 12px 18px 20px;
   font-size: 13px;
-  line-height: 1.65;
-  color: #3a332b;
+  line-height: 1.7;
+  color: #cfc3ab;
 }
 
 .rules-body h1 {
   font-size: 17px;
   margin: 4px 0 10px;
+  color: #f0dfb8;
 }
 
 .rules-body h2 {
   font-size: 15px;
   margin: 16px 0 6px;
   padding-bottom: 3px;
-  border-bottom: 1px solid #ece4d2;
+  border-bottom: 1px solid rgba(201, 164, 94, 0.22);
+  color: #f0dfb8;
 }
 
 .rules-body h3 {
   font-size: 14px;
   margin: 12px 0 4px;
+  color: #e8d6a8;
+}
+
+.rules-body strong {
+  color: #f0dfb8;
 }
 
 .rules-body ul,
@@ -744,16 +758,26 @@ body {
 }
 
 .rules-quote {
-  color: #6a6155;
-  border-left: 3px solid #d8d1c0;
+  color: #a99d86;
+  border-left: 3px solid rgba(201, 164, 94, 0.32);
   padding-left: 8px;
 }
 
 .rules-body code {
-  background: #f1ece0;
+  background: rgba(255, 255, 255, 0.08);
   border-radius: 3px;
-  padding: 0 3px;
+  padding: 1px 4px;
   font-size: 12px;
+  color: #e8d6a8;
+}
+
+.rules-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.rules-body::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(201, 164, 94, 0.28);
 }
 
 /* ===== R14 人机对决 ===== */
@@ -2018,33 +2042,36 @@ body {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(30, 26, 20, 0.45);
+  background: rgba(6, 8, 6, 0.64);
+  backdrop-filter: blur(4px);
 }
 
 .confirm-card {
   display: flex;
   flex-direction: column;
   width: min(420px, 100%);
-  border: 1px solid #9c8f78;
-  border-radius: 8px;
-  background: #fffdf7;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(201, 164, 94, 0.38);
+  border-radius: 12px;
+  background: linear-gradient(160deg, #26221b, #15130f);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.68);
+  color: #cfc3ab;
 }
 
 .confirm-card::before {
   content: "请确认";
-  padding: 10px 14px;
-  border-bottom: 1px solid #e2dac7;
-  color: #4a4136;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(201, 164, 94, 0.22);
+  color: #f0dfb8;
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 .confirm-text {
   padding: 16px 16px 4px;
   font-size: 14px;
-  line-height: 1.65;
-  color: #3a332b;
+  line-height: 1.7;
+  color: #cfc3ab;
 }
 
 .confirm-actions {
@@ -2052,6 +2079,31 @@ body {
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 16px 16px;
+}
+
+.confirm-actions .action-button {
+  border-color: rgba(201, 164, 94, 0.42);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8ddc6;
+}
+
+.confirm-actions .action-button:hover {
+  background: rgba(240, 223, 184, 0.16);
+}
+
+.confirm-actions .action-button.ghost {
+  color: #cfc3ab;
+}
+
+.confirm-actions .action-button.primary {
+  border-color: rgba(201, 164, 94, 0.72);
+  background: linear-gradient(#e6c77f, #c9a45e);
+  color: #241d12;
+  font-weight: 700;
+}
+
+.confirm-actions .action-button.primary:hover {
+  background: linear-gradient(#f0d79a, #d8b46d);
 }
 
 /* ---------- 即时制：建造中的半透明棋子与暂停队列 ---------- */
