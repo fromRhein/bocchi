@@ -1177,7 +1177,9 @@ const turnHandlers: GameHandlers = {
     if (tutorialActive) tutorial?.completeStep();
   },
   onDemolishConfirm() {
-    if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
+    if (tutorialActive) {
+      if (!tutorial?.acceptAction("demolishConfirm")) return;
+    } else if (onlineSpectator() || !humanCanAct()) return;
     if (onlineGuest()) {
       onlineAwaiting = true;
       onlineSession?.sendTurnCommand({ type: "demolish" });
@@ -1189,6 +1191,7 @@ const turnHandlers: GameHandlers = {
     redraw();
     publishTurnIfHost();
     schedulePrefetch();
+    if (tutorialActive) tutorial?.completeStep();
   },
   onCancel() {
     if (tutorialActive || onlineSpectator() || !humanCanAct()) return;
@@ -1214,11 +1217,7 @@ const turnHandlers: GameHandlers = {
   async onRestart() {
     audio.playNote();
     if (tutorialActive) {
-      tutorial?.stop();
-      tutorial = null;
-      tutorialActive = false;
-      backToDraw();
-      redraw();
+      quitTutorial();
       return;
     }
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
@@ -1607,11 +1606,7 @@ const instantHandlers: InstantHandlers = {
   async onRestart() {
     audio.playNote();
     if (tutorialActive) {
-      tutorial?.stop();
-      tutorial = null;
-      tutorialActive = false;
-      backToDraw();
-      redraw();
+      quitTutorial();
       return;
     }
     const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
@@ -1709,6 +1704,15 @@ window.addEventListener("keydown", (event) => {
 let tutorialActive = false;
 let tutorial: Tutorial | null = null;
 
+/** 退出教学：回启动器，不走本地抽签弹窗 */
+function quitTutorial(): void {
+  tutorial?.stop();
+  tutorial = null;
+  tutorialActive = false;
+  music.saveState();
+  window.location.assign(new URL("launcher.html", window.location.href).href);
+}
+
 /** 教学完成后的收尾弹窗 */
 function finishTutorial(): void {
   tutorialActive = false;
@@ -1723,9 +1727,7 @@ function finishTutorial(): void {
   text.textContent = "去联机大厅找一位对手，或者在本地模式里继续练习吧。";
   const button = document.createElement("button");
   button.textContent = "返回启动器";
-  button.addEventListener("click", () => {
-    location.assign(new URL("launcher.html", location.href));
-  });
+  button.addEventListener("click", () => quitTutorial());
   card.append(title, text, button);
   overlay.append(card);
   document.body.append(overlay);
@@ -1757,6 +1759,8 @@ function startTutorial(): void {
     getState: () => state,
     redraw,
     onFinished: finishTutorial,
+    onQuit: quitTutorial,
+    setBoardTarget: (cell, arrow) => view.setTutorialTarget?.(cell, arrow),
   });
   tutorial.start();
 }
@@ -1768,10 +1772,6 @@ function startApp(): void {
     "--game-bg",
     'url("' + new URL("launcher/beautiful-everyday.jpg", document.baseURI).href + '")',
   );
-  music.init();
-  // 对局内统一 30%；若从启动器续播，播放位置已在 init 里接上
-  music.setVolume(0.3);
-  music.start();
   mountTurnView();
   redraw();
   // 鼠标划过棋盘格时把落点发给对方；观战者与本地对局不发送
@@ -1791,6 +1791,11 @@ function startApp(): void {
   if (TUTORIAL_REQUESTED) startTutorial();
 }
 
+// R43：先把配乐接上再进载入界面。场景切换时元素不销毁，载入过程音乐继续播放。
+music.init();
+// 对局内统一 30%；若从启动器续播，播放位置已在 init 里接上
+music.setVolume(0.3);
+music.start();
 runBoot(startApp);
 
 // 给自动化脚本留一个只读-ish 的观测口（不含任何作弊入口）

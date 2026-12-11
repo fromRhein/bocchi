@@ -14,6 +14,8 @@ export interface PieceView {
   serial?: string;
   cutoff?: boolean;
   expanded?: boolean;
+  /** 大本营步兵 */
+  base?: boolean;
 }
 
 export interface JobView {
@@ -68,6 +70,9 @@ export interface BoardModel {
   cooldowns: Record<Key, number>;
   arrows: ArrowView[];
   winner: Owner | null;
+  /** 教学模式：要高亮的棋盘格与朝向按钮值 */
+  tutorialCell: Key | null;
+  tutorialArrow: string | null;
 }
 
 export function createModel(rows: number, cols: number): BoardModel {
@@ -100,6 +105,8 @@ export function createModel(rows: number, cols: number): BoardModel {
     cooldowns: {},
     arrows: [],
     winner: null,
+    tutorialCell: null,
+    tutorialArrow: null,
   };
 }
 

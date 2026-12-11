@@ -437,14 +437,22 @@ body {
   color: #7d7a74;
 }
 
-/* 大本营里的步兵：外框颜色跟随棋子自身颜色 */
+/* 大本营里的步兵：金边常亮，双方同款，一眼能认出胜负目标 */
 .piece.base::before {
   content: "";
   position: absolute;
-  inset: 4%;
-  border: 2px solid currentColor;
-  border-radius: 5px;
-  opacity: 0.75;
+  inset: 2%;
+  border: 2px solid #f0c25c;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px rgba(240, 194, 92, 0.18), 0 0 12px rgba(240, 194, 92, 0.55);
+  opacity: 0.95;
+  animation: base-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes base-pulse {
+  0%,
+  100% { box-shadow: 0 0 0 2px rgba(240, 194, 92, 0.16), 0 0 8px rgba(240, 194, 92, 0.42); }
+  50% { box-shadow: 0 0 0 3px rgba(240, 194, 92, 0.28), 0 0 16px rgba(240, 194, 92, 0.72); }
 }
 
 /* 本回合可以行动的单位：右上角黄色小圆点 */

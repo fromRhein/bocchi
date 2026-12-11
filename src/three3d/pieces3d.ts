@@ -15,6 +15,8 @@ export interface PieceSpec {
   serial?: string;
   cutoff?: boolean;
   expanded?: boolean;
+  /** 大本营步兵：脚下加一圈金色标识 */
+  base?: boolean;
 }
 
 export interface RailwaySpec {
@@ -90,6 +92,13 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
     additive(group, hub);
     const cap = mesh(cached("infantry-cap", () => new THREE.CylinderGeometry(0.2, 0.24, 0.1, 24)), mats.steel, 0, 0.56, 0);
     additive(group, cap);
+    if (spec.base === true) {
+      // 双方大本营步兵统一加金色外环与一面小旗，颜色不区分子，
+      // 避免和红蓝归属色混在一起。
+      additive(group, ring(1.24, 1.1, 0.16, mats.brass));
+      additive(group, mesh(cached("base-pole", () => new THREE.CylinderGeometry(0.035, 0.035, 1.1, 10)), mats.steel, -0.66, 0.55, 0));
+      additive(group, mesh(cached("base-flag", () => new THREE.BoxGeometry(0.4, 0.24, 0.03)), mats.brass, -0.46, 1.02, 0));
+    }
     return group;
   }
 
@@ -257,7 +266,6 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
 
   function railway(spec: RailwaySpec): any {
     const group = new THREE.Group();
-    const count = [spec.n, spec.e, spec.s, spec.w].filter(Boolean).length;
     // R42：枕木与两条钢轨整体加宽，近看更像真正的铁轨
     const sleeperGeometry = cached("rail-sleeper", () => new THREE.BoxGeometry(2.98, 0.08, 0.92));
     const railGeometry = cached("rail-rail", () => new THREE.BoxGeometry(2.98, 0.09, 0.09));
@@ -265,14 +273,9 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
     const axes: Array<[number, boolean]> = [];
     if (spec.e || spec.w) axes.push([0, true]);
     if (spec.n || spec.s) axes.push([Math.PI / 2, true]);
-    if (axes.length === 0) axes.push([0, false]);
-    const usedAxes = count === 0 ? [] : axes;
-    if (usedAxes.length === 0) {
-      additive(group, mesh(sleeperGeometry, mats.wood, 0, 0.04, 0));
-      additive(group, mesh(cached("rail-disc", () => new THREE.CylinderGeometry(0.24, 0.24, 0.08, 24)), mats.brass, 0, 0.16, 0));
-      return group;
-    }
-    for (const axis of usedAxes) {
+    // R43：孤立的一格铁路也复用同一套直线模型，不再画成带铜盘的木板。
+    if (axes.length === 0) axes.push([0, true]);
+    for (const axis of axes) {
       const holder = new THREE.Group();
       holder.rotation.y = axis[0];
       additive(holder, mesh(sleeperGeometry, mats.wood, 0, 0.04, 0));
@@ -284,7 +287,7 @@ export function createPieceFactory(THREE: ThreeModule, mats: Record<string, any>
       }
       group.add(holder);
     }
-    if (usedAxes.length > 1) {
+    if (axes.length > 1) {
       additive(group, mesh(cached("rail-disc", () => new THREE.CylinderGeometry(0.24, 0.24, 0.08, 24)), mats.brass, 0, 0.2, 0));
     }
     return group;

@@ -814,6 +814,18 @@
 .tutorial-done-card p { margin: 0 0 20px; color: #b3a487; font-size: 13px; line-height: 1.7; }
 
 .tutorial-tip-hint { margin: 8px 0 0; color: #c9a45e; font-size: 11.5px; letter-spacing: 0.05em; }
+.tutorial-quit {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  border: 0;
+  background: none;
+  color: #a99a7d;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.tutorial-quit:hover, .tutorial-quit:focus-visible { color: #f0d9a5; outline: none; }
 .tutorial-next { margin-top: 10px; width: 100%; }
 .tutorial-done-card button { width: 100%; }
 
@@ -839,40 +851,6 @@
   outline: 3px solid #f0c25c;
   outline-offset: 2px;
   animation: tutorial-pulse 1.15s ease-in-out infinite;
-}
-
-.tutorial-arrow {
-  position: fixed;
-  z-index: 67;
-  display: none;
-  width: 0;
-  height: 0;
-  border-left: 11px solid transparent;
-  border-right: 11px solid transparent;
-  border-top: 18px solid #f0c25c;
-  transform: translate(-50%, -100%);
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
-  pointer-events: none;
-  animation: tutorial-arrow-bob 0.9s ease-in-out infinite;
-}
-
-.tutorial-arrow.below {
-  border-top: none;
-  border-bottom: 18px solid #f0c25c;
-  transform: translate(-50%, 0);
-  animation: tutorial-arrow-bob-down 0.9s ease-in-out infinite;
-}
-
-@keyframes tutorial-arrow-bob {
-  0%,
-  100% { margin-top: 0; }
-  50% { margin-top: 6px; }
-}
-
-@keyframes tutorial-arrow-bob-down {
-  0%,
-  100% { margin-top: 0; }
-  50% { margin-top: -6px; }
 }
 
 .tutorial-tip-shake {

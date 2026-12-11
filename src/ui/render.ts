@@ -141,6 +141,8 @@ export type GameView = {
   render: (state: GameState, match: MatchView) => void;
   /** 3D 视图退出/重开时释放 WebGL 资源；2D 实现不需要 */
   destroy?: () => void;
+  /** 教学模式：给 3D 棋盘格与朝向箭头加高亮 */
+  setTutorialTarget?: (cell: { row: number; col: number } | null, arrow: string | null) => void;
 };
 
 /** 造一个元素 */

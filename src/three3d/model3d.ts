@@ -1,5 +1,5 @@
 /** 把 2D 对局状态翻译成 3D 棋盘模型（只读，不改规则） */
-import { DIRECTION_DELTA, getCell } from "../game/board";
+import { DIRECTION_DELTA, baseInfantryCells, getCell } from "../game/board";
 import { artilleryZoneCells, gasPathCells, isParalyzedByGas } from "../game/effects";
 import { getHighlightCells, supplyView } from "../game/game";
 import type { GameState } from "../game/game";
@@ -73,12 +73,24 @@ function orientationArrows(anchor: Key, kind: "artillery" | "poison"): ArrowView
   return kind === "artillery" ? [...ARTILLERY_ARROWS(anchor), CANCEL_ARROW(anchor)] : [...POISON_ARROWS(anchor), CANCEL_ARROW(anchor)];
 }
 
+export interface TutorialHighlight {
+  cell: Coord | null;
+  arrow: string | null;
+}
+
 /** 回合制：迷雾观察者为人类方（未开迷雾时 null，双方全亮） */
-export function buildTurnModel(state: GameState, fogViewer: Player | null): BoardModel {
+export function buildTurnModel(
+  state: GameState,
+  fogViewer: Player | null,
+  tutorial: TutorialHighlight | null = null,
+): BoardModel {
   const rows = state.board.length;
   const cols = state.board[0]?.length ?? 8;
   const model = createModel(rows, cols);
   const supply = supplyView(state);
+  const baseKeys = new Set(
+    [...baseInfantryCells("red"), ...baseInfantryCells("blue")].map((coord) => keyOf(coord.row, coord.col)),
+  );
   const viewer = fogViewer;
   const pieceAtKey = (key: Key): { owner: Player | null } | null => {
     const parts = key.split(",");
@@ -109,6 +121,7 @@ export function buildTurnModel(state: GameState, fogViewer: Player | null): Boar
         hp: piece.hp,
         serial: piece.serial === undefined ? undefined : String(piece.serial),
         expanded: piece.expanded === true,
+        base: baseKeys.has(key),
         cutoff:
           piece.type !== "barrier" &&
           piece.owner !== null &&
@@ -192,6 +205,10 @@ export function buildTurnModel(state: GameState, fogViewer: Player | null): Boar
     model.arrows = orientationArrows(keyOfCoord(state.placingAt), state.placingType);
   }
 
+  if (tutorial !== null) {
+    model.tutorialCell = tutorial.cell === null ? null : keyOfCoord(tutorial.cell);
+    model.tutorialArrow = tutorial.arrow;
+  }
   model.winner = state.winner;
   return model;
 }

@@ -5,6 +5,7 @@ import { keyOf, parseKey } from "../three3d/board3d";
 import { buildTurnModel } from "../three3d/model3d";
 import type { SceneHandle } from "../three3d/scene3d";
 import { mountScene3D } from "../three3d/scene3d";
+import type { TutorialHighlight } from "../three3d/model3d";
 import type { BotCursor, GameHandlers, GameView, MatchView } from "./render";
 import { mountGame } from "./render";
 import { installHudDrag } from "./hudDrag";
@@ -25,6 +26,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   let failed = false;
   let disposed = false;
   let latest: { state: GameState; match: MatchView } | null = null;
+  let tutorial: TutorialHighlight = { cell: null, arrow: null };
 
   const viewerOf = (state: GameState, match: MatchView): "red" | "blue" | null => {
     if (!match.fog) return null;
@@ -54,7 +56,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     if (active) app?.classList.remove("scene-booting");
     if (scene !== null) {
       if (!sceneWanted(latest.match)) stop();
-      else scene.render(buildTurnModel(latest.state, viewerOf(latest.state, latest.match)));
+      else scene.render(buildTurnModel(latest.state, viewerOf(latest.state, latest.match), tutorial));
     }
   };
 
@@ -88,7 +90,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   const start = (): void => {
     if (scene !== null || starting || failed || viewport === null || latest === null) return;
     starting = true;
-    const initial = buildTurnModel(latest.state, viewerOf(latest.state, latest.match));
+    const initial = buildTurnModel(latest.state, viewerOf(latest.state, latest.match), tutorial);
     mountScene3D(viewport, initial, {
       onCell: (key) => {
         const coord = parseKey(key);
@@ -141,6 +143,10 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
       if (sceneWanted(match)) start();
       apply();
       syncCursor();
+    },
+    setTutorialTarget(cell: { row: number; col: number } | null, arrow: string | null): void {
+      tutorial = { cell, arrow };
+      apply();
     },
     destroy(): void {
       disposed = true;

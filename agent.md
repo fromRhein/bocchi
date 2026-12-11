@@ -129,7 +129,8 @@ D:/bocchi
 │  │  ├─ behavior.test.ts 根候选排序 / 毒气转向 / 开炮行为回归
 │  │  └─ search.test.ts 搜索合法性 / 时间预算 / 确定性单测
 │  ├─ tutorial/
-│  │  └─ lesson.ts    教学模式控制器：33 步提示、目标校验、箭头定位（不代替玩家操作）
+│  │  ├─ lesson.ts    教学模式控制器：步骤提示、目标校验、2D 格子 / 3D 格子与按钮高亮（不代替玩家操作）
+│  │  └─ campaign.ts  80 步教学战役：真实操作推进、蓝方固定回合脚本、最终实战胜利
 │  └─ ui/
 │     ├─ icons.ts      全部棋子的 SVG 矢量图标
 │     ├─ confirm.ts    自定义确认框（重启对局等，返回 Promise<boolean>）
@@ -780,6 +781,19 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **踩坑**：① `engine.ts` 音乐母线初值写死常量，导致启动器音量设置只改了元素音量；② 截图太晚会只拍到主界面，开场验证要按时间点采样；③ 在 3D 画布上注入 DOM 铁路再 redraw 只重建 DOM，不能证明斜线浮在 3D 铁路上，层级要看 y/renderOrder；④ MutationObserver 统计 `.ap-value` 会把文本节点替换也算成重建，测结构闪烁要只算子元素；⑤ 软件 WebGL 只有约 2 FPS，Playwright `waitForFunction` 默认 rAF 轮询易在长流程超时，测试统一 `polling:100, timeout>=30000`，且 ui-check3d 必须串行跑（并发抢 CPU 会让点击超时）；⑥ 教学爆炸位置必须避开大本营补给源，爆破会摧毁铁路，后续移动演示要重铺。
 - **涉及文件**：`README.md`、`agent.md`、`rules.md`、`index.html`、`desktop/main.cjs`、`package.json`/`pnpm-lock.yaml`（resedit）、`scripts/make-ico.mjs`、`scripts/package-portable.mjs`、`scripts/ui-check3d.mjs`、`public/launcher/icon.ico`、`src/audio/engine.ts`、`src/audio/music.ts`、`src/boot/boot.ts`、`src/instant/ui.ts`、`src/launcher/launcher.css`、`src/launcher/main.ts`、`src/main.ts`、`src/online/online.css`、`src/style.css`、`src/three3d/pieces3d.ts`、`src/three3d/scene3d.ts`、`src/tutorial/lesson.ts`。
 
+### 3.37 R43：教学改完整对局、棋盘格高亮、大本营标记与音频/铁路修正
+
+- **目标（m04051，第 14 项由 m04014 取消）**：教学改成一局完整真实对局、箭头改棋盘高亮、毒气/工兵/铁路/要塞文案校准、场景切换音乐不断、屏障教学位置、铁路连续三格、大本营步兵高亮、退出回启动器、补齐全部机制与实战胜利。原第 14 项只要求报告，m04014「按计划执行」改为直接实现。
+- **教学战役（新 `src/tutorial/campaign.ts`）**：标准 10×16 开局，红方玩家、蓝方固定脚本、无迷雾、回合制；80 步决策点全部通过 `selectPiece` / `handleCellClick` / `chooseAction` / `chooseOrientation` / `endTurn` 推进，不再有 `putPiece` / `putRail` / `freshTurn` 或任何直接改棋盘。蓝方脚本只在前 9 个蓝方回合行动：沿行 8 与列 15 铺铁路、建一门横向炮兵、朝红方要塞开一炮（削到 1 血）、建一名铁路步兵；之后停手由玩家进攻。`finishCampaignStep` 在步骤标记 `endTurnAfter` 时结束红方回合并跑蓝方脚本。
+- **80 步流程**：建第一个步兵 → 连铺 3 格铁路（连续演示 3 格上限）→ 铁路远程建步兵 → 建要塞并让蓝炮打到 1 血 → 屏障顶炮口、封掉整个方向 → 建炮兵、选横向、开炮击毁蓝炮 → 升级工兵、拆 2 格铁路、断补给与重连 → 要塞通行、展开要塞（生命保持 1、仍保护 8 格、每座一次）→ 建毒气、朝蓝铁路蔓延 → 铁路向下再向右推进、与蓝方铁路共用 → 前线炮兵清路 → 两名步兵连续自爆清掉蓝方两个大本营步兵，触发实战胜利。文案同时说明：屏障封角、要塞挡毒气、毒气击杀步兵、要塞保护要塞、铁路归属、铁路可叠步兵/炮兵、炮兵不能打铁路、断补给单位状态、步兵自身爆炸与工兵十字 5 格爆炸的区别。
+- **教学控制器（`src/tutorial/lesson.ts`）**：删除旧的浮动 `div.tutorial-arrow`、`positionArrow` 与所有 `setup`；`TutorialTarget` 保留 cell/palette/action/orientation/null，目标格用 2D `.cell.tutorial-target` 或 3D `tutorialCell` 金色格高亮，朝向目标直接高亮 3D 朝向箭头（`tutorialArrow`），palette/action 高亮真实按钮。`TutorialHost` 增加 `onQuit` 与 `setBoardTarget(cell,arrow)`；`view3d.setTutorialTarget` 保存目标并重绘，2D 仍靠 DOM 类。错误格/错误按钮抖动且不推进。
+- **3D 高亮**：`model3d.ts` 的 `buildTurnModel(state, fogViewer, tutorial)` 把 `tutorialCell` / `tutorialArrow` 写进模型；`scene3d.ts` 画金色格填充、四角标记与环，朝向箭头按匹配值改白色、`emissive 0xffc247`、强度 2.2、缩放 1.3，与普通箭头明显区分。3D 大本营步兵由 `baseInfantryCells` 标 `base`，`pieces3d.ts` 加黄铜环、旗杆与旗；2D 用 `.piece.base::before` 金色脉冲框。孤立铁路不再走 sleeper + 黄铜圆盘特例，直接走现有直线 sleeper + tie + 双钢轨，尺寸/材质/连通段不变。
+- **规则与铁路**：`src/game/rules.ts` 的 `canPickRailCell` 允许己方炮兵作铁路宿主（铁路可铺在炮兵格上，仍限己方、无铁路、无毒气）；原有补给、毒气、屏障、要塞、铁路判定未改。`src/main.ts` 教学 `onDemolishConfirm` 先走 `tutorial.acceptAction("demolishConfirm")`，成功后 `completeStep`。
+- **音频与退出**：`music.init()` / `setVolume(0.3)` / `start()` 从 `startApp` 移到模块底部、`runBoot(startApp)` 之前，载入界面与场景切换期间音频元素不销毁、音乐不断；`startApp` 不再重复初始化。新增 `quitTutorial()`：停控制器、`music.saveState()`、`location.assign(launcher.html)`；教学右上角「退出教学」、完成页「返回启动器」、两处 `onRestart` 教学分支统一走它，不再回本地抽签弹窗。
+- **验证**：`pnpm exec tsc --noEmit` 0；`pnpm build` 0（main 299.87 kB、css 45.90 kB）；`pnpm test` 155 passed / 2 skipped（25.07s），新增 `campaign.test.ts` 断言 80 步无拒绝提示、红方获胜、蓝方两个大本营步兵被清、要塞 `hp===1 && expanded===true`；`.tmp/r43-tutorial.mjs` 80 步标题全对、完成页「教学完成」、返回启动器、pageerror []；`scripts/ui-check3d.mjs` 最终全绿（失败 []、pageerror []、console.error []，含 3D 朝向箭头、毒气淡出、456 个迷雾云、即时制 3D 建造）；`.tmp/r42-audio.mjs` exit 0：启动器 100%、index 继续同一首 v0.4（当前 19.45s）、进对局 24.02s 无重新 play、返回启动器 64.07s 续播；截图 `.tmp/r43-base.png`、`r43-rail-isolated.png`、`r43-orient.png`、`r43-tutorial-1..3.png`、`r43-tutorial-final.png`。
+- **踩坑**：① UI 不渲染「开炮」按钮，选中炮兵后必须直接点火力区目标，教学步骤也照此；② 蓝方脚本的炮兵朝向值是 `horizontal`，传 `left` 会被 `chooseOrientation` 拒绝；③ 要塞展开不清 `hp`，测试用「先打一炮再展开」断言生命保持 1；④ `endTurn` 后 TypeScript 仍按旧字面量收窄，蓝方收尾判断要先赋给 `string`；⑤ 教学每步点击要等 `completeStep` 的 420ms，自动化脚本用 650ms 间隔最稳；⑥ 3D 朝向箭头必须用亮白/高自发光才有明显对比，原来的暖白在沙色棋盘上几乎看不出。
+- **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`src/tutorial/lesson.ts`、`src/main.ts`、`src/game/rules.ts`、`src/three3d/model3d.ts`、`src/three3d/scene3d.ts`、`src/three3d/pieces3d.ts`、`src/three3d/board3d.ts`、`src/ui/render.ts`、`src/ui/view3d.ts`、`src/style.css`、`src/online/online.css`、`rules.md`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -830,3 +844,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R40 | Windows 桌面端：Electron 主进程内置 127.0.0.1 静态服务 + 启动器（BOCCHI/v0.4/视差背景/毛玻璃按钮/GitHub 入口/点击音效）；多页构建 launcher.html；联机大厅（presence/房间/抽签定红蓝红先/残局指定先手/悔棋需同意/版本不一致跳 GitHub）；桌面端在主进程用 TCP 8883 跑 MQTT（WebSocket 8084 在本网络被封）、网页端 WSS 回退；即时制全量快照 4Hz 同步；便携版 zip 打包；154 单测 / 双页构建 / 双 Electron 实例端到端全过 |
 | R41 | 启动器改版：文字靠上/深蓝毛玻璃按钮靠下、三入口（联机/本地/教学）、开场制作人头像与 Jingle、BGM 0.7→0.3、v0.4 长曲优先、图标与 favicon、共享背景与加载层、本地返回主页、联机关闭回启动器；联机新增房间密码、房主移除玩家、观战只读、聊天浮窗、对手操作红点（视角外隐藏）；教学模式 7 步固定流程；可放置提示改斜线阴影；154 单测 / 双页构建 / 三 Electron 实例联机与观战全过 |
 | R42 | 跨页音频（启动器 100%→对局 30%、jingle 延迟、sessionStorage 续播、音乐母线修复）；开场文字放大/头像右置/渐显；icon.ico 写入 BOCCHI.exe；3D 悬停高亮、铁路上金色斜线提示、铁路加宽；即时制侧栏结构缓存与信息行原地更新（不闪）；本地即时制返回主页；教学 33 步箭头引导覆盖全部单位、建造要求与战斗操作（含屏障/要塞建造、炮兵转向）；载入页「加载模型」按桌面/网页区分、确认与规则弹窗统一、rules 去声明、README v0.4；tsc/test/build/3D 验收通过 |
+| R43 | 教学改完整真实对局（80 步：真实建造/铺铁路/开炮/升级工兵/要塞展开/毒气/铁路推进/步兵自爆到实战胜利，蓝方固定脚本，无直接改棋盘）；浮动箭头改 2D 格子与 3D 格子/朝向按钮高亮；大本营步兵 2D/3D 高亮；孤立铁路复用直线模型；铁路可叠己方炮兵；音乐初始化提前到启动器前、场景切换不断；教学退出/结束回启动器；要塞/屏障/毒气/工兵文案补齐；155 单测 / 构建 / 80 步教学 / 3D 探针 / 音频探针全过 |

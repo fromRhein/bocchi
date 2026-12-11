@@ -291,7 +291,8 @@ export function canPickRailCell(board: Board, player: Player, coord: Coord): boo
   if (cell.railway) return false;
   if (cell.gas) return false;
   if (cell.piece === null) return true;
-  return cell.piece.owner === player && isInfantryLike(cell.piece);
+  // R43：己方炮兵可以当铁路宿主，铁路直接铺在炮位上。
+  return cell.piece.owner === player && (isInfantryLike(cell.piece) || cell.piece.type === "artillery");
 }
 
 /**

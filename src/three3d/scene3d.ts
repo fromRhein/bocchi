@@ -505,6 +505,7 @@ export async function mountScene3D(
           hp: piece.hp,
           serial: piece.serial,
           expanded: piece.expanded,
+          base: piece.base,
         });
         const pos = worldOf(next.rows, next.cols, piece.key);
         group.position.set(pos.x, 0.02, pos.z);
@@ -534,6 +535,21 @@ export async function mountScene3D(
 
     clear(overlayGroup);
     clear(arrowGroup);
+    if (next.tutorialCell !== null && !fogged.has(next.tutorialCell)) {
+      const pos = worldOf(next.rows, next.cols, next.tutorialCell);
+      const fill = groundPlane(2.9, 2.9, 0xffd76a, 0.2, 0.225, pos.x, pos.z);
+      fill.renderOrder = 5;
+      overlayGroup.add(fill);
+      const ring = ringAt(next.tutorialCell, 1.16, 0.1, 0xffe08a, 0.95, 0.3);
+      ring.renderOrder = 6;
+      overlayGroup.add(ring);
+      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as Array<[number, number]>) {
+        const marker = groundPlane(0.62, 0.12, 0xfff0b8, 0.9, 0.31, pos.x + sx * 1.08, pos.z + sz * 1.08);
+        marker.rotation.y = Math.PI / 2;
+        marker.renderOrder = 6;
+        overlayGroup.add(marker);
+      }
+    }
     pickables.length = 0;
     readyDots.length = 0;
     billboards.length = 0;
@@ -731,12 +747,13 @@ export async function mountScene3D(
         continue;
       }
       const geometry = extrudeLying(THREE, arrowShape(THREE, 1.0, 0.6), 0.07, 0.012);
+      const guided = next.tutorialArrow !== null && arrow.value === next.tutorialArrow;
       const material = new THREE.MeshStandardMaterial({
-        color: 0xe6c25a,
-        roughness: 0.42,
+        color: guided ? 0xffffff : 0xe6c25a,
+        roughness: guided ? 0.24 : 0.42,
         metalness: 0.28,
-        emissive: 0x3f2f08,
-        emissiveIntensity: 0.6,
+        emissive: guided ? 0xffc247 : 0x3f2f08,
+        emissiveIntensity: guided ? 2.2 : 0.6,
       });
       const group = new THREE.Group();
       group.position.set(x, 0.62, z);
@@ -744,6 +761,7 @@ export async function mountScene3D(
       mesh.castShadow = true;
       group.add(mesh);
       group.rotation.y = yawForDelta(arrow.dr, arrow.dc);
+      if (guided) group.scale.setScalar(1.3);
       const pick: PickInfo = { kind: "arrow", value: arrow.value };
       group.userData.pick = pick;
       mesh.userData.pick = pick;
@@ -891,6 +909,8 @@ export async function mountScene3D(
       next.cooldowns,
       next.arrows,
       next.winner,
+      next.tutorialCell,
+      next.tutorialArrow,
     ]);
   }
 
@@ -1228,6 +1248,8 @@ export async function mountScene3D(
       canvas: [canvas.clientWidth, canvas.clientHeight],
       camera: camera.position.toArray(),
       targetT,
+      tutorialCell: model.tutorialCell,
+      tutorialArrow: model.tutorialArrow,
     };
   }
 
