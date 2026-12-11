@@ -1,6 +1,7 @@
 import "./online.css";
 import type { GameState } from "../game/game";
 import { RELEASES_URL, VERSION_LABEL } from "../version";
+import { exitToLauncher } from "../ui/shell";
 import { OnlineSession } from "./session";
 import type { OnlineEvent, OnlinePlayer, OnlineRoom, OnlineSettings, OnlineStart } from "./protocol";
 
@@ -33,9 +34,9 @@ function openExternal(url: string): void {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** 回到启动器主页（桌面端与网页端都从当前目录取 launcher.html） */
+/** 回到启动器主页：壳层内只卸载 iframe，保持音乐连续。 */
 function goHome(): void {
-  window.location.assign(new URL("launcher.html", window.location.href).href);
+  exitToLauncher();
 }
 
 /** 读取残局存档：只接受回合制导出文件，且局面里还没有胜负 */

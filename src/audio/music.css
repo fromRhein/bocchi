@@ -1,0 +1,351 @@
+/* 音乐播放器：启动器父页面与对局共用，避免把整份 style.css 带进启动器。 */
+/* ---------- 音乐播放器 ---------- */
+.action-button.music-launch {
+  min-width: 34px;
+  padding: 6px 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.music-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(70dvh, 560px);
+  padding: 14px;
+  border: 2px solid #6d6250;
+  border-radius: 8px;
+  background: #fbf7eb;
+  box-shadow: 0 12px 36px rgba(45, 38, 28, 0.25);
+  font-size: 12px;
+  color: #3a332b;
+}
+
+.music-panel[hidden] {
+  display: none;
+}
+
+.music-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.music-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #4a4136;
+}
+
+.music-close {
+  border: none;
+  padding: 0 2px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  color: #6a6155;
+  cursor: pointer;
+}
+
+.music-close:hover {
+  color: #8a1f14;
+}
+
+.music-now {
+  font-weight: 700;
+  line-height: 1.4;
+  color: #242424;
+}
+
+.music-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.music-button {
+  min-width: 40px;
+  padding: 4px 8px;
+  border: 1px solid #9c8f78;
+  border-radius: 5px;
+  background: #f7f2e6;
+  color: #242424;
+  font-size: 15px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.music-button:hover {
+  background: #ffe9a8;
+}
+
+.music-button.music-play {
+  min-width: 52px;
+  border-color: #6b8f45;
+  background: #d7e9c3;
+  font-weight: 700;
+}
+
+.music-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.music-seek {
+  flex: 1;
+  min-width: 0;
+  accent-color: #6b8f45;
+}
+
+.music-time {
+  flex: none;
+  font-size: 11px;
+  color: #6a6155;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.music-volume-label {
+  flex: none;
+  color: #6a6155;
+}
+
+.music-volume-range {
+  flex: 1;
+  min-width: 0;
+  accent-color: #6b8f45;
+}
+
+.music-volume-value {
+  flex: none;
+  width: 35px;
+  text-align: right;
+  color: #6a6155;
+  font-variant-numeric: tabular-nums;
+}
+
+.music-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.music-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.music-track:hover {
+  background: #f4eddd;
+}
+
+.music-track.active {
+  border-color: #9cbb77;
+  background: #e6efd7;
+  font-weight: 700;
+}
+
+.music-track.dragging {
+  opacity: 0.5;
+}
+
+.music-track.drag-over {
+  border-top-color: #6b8f45;
+}
+
+.music-grip {
+  flex: none;
+  color: #a39a8a;
+  font-size: 10px;
+  letter-spacing: -1px;
+  cursor: grab;
+}
+
+.music-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* R38：播放器改为战场黑玻璃，按钮统一内联 SVG */
+.music-icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+  pointer-events: none;
+}
+
+.action-button.music-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.action-button.music-launch .music-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.music-panel {
+  border: 1px solid rgba(218, 213, 192, 0.24);
+  border-radius: 14px;
+  background: linear-gradient(158deg, #171c1a 0%, #090b0a 72%, #050606 100%);
+  box-shadow:
+    0 26px 70px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  color: #d8d2c0;
+}
+
+.music-title {
+  color: #f0e7d1;
+  letter-spacing: 0.08em;
+}
+
+.music-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: #a9a28f;
+}
+
+.music-close:hover {
+  color: #ffe5a0;
+  background: rgba(232, 200, 90, 0.12);
+}
+
+.music-close .music-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.music-now {
+  color: #fff3d7;
+}
+
+.music-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(220, 213, 190, 0.24);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #e7e1d0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.music-button:hover {
+  border-color: rgba(232, 200, 90, 0.62);
+  background: rgba(232, 200, 90, 0.16);
+  color: #ffe9ab;
+}
+
+.music-button.music-play {
+  min-width: 52px;
+  border-color: rgba(240, 215, 143, 0.8);
+  background: linear-gradient(180deg, #e0bc68, #b98b30);
+  color: #1a150b;
+  box-shadow:
+    0 0 16px rgba(219, 178, 76, 0.22),
+    inset 0 1px 0 rgba(255, 246, 210, 0.55);
+}
+
+.music-button.music-play:hover {
+  border-color: #ffe9ab;
+  background: linear-gradient(180deg, #efce7d, #c99b3f);
+  color: #140f06;
+}
+
+.music-progress,
+.music-volume {
+  color: #9f9886;
+}
+
+.music-seek,
+.music-volume-range {
+  accent-color: #d8b25a;
+}
+
+.music-time,
+.music-volume-label,
+.music-volume-value {
+  color: #a49d8b;
+}
+
+.music-list {
+  gap: 2px;
+}
+
+.music-track {
+  border-radius: 7px;
+  color: #cfc8b7;
+}
+
+.music-track:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.music-track.active {
+  border-color: rgba(224, 190, 102, 0.55);
+  background: rgba(224, 190, 102, 0.14);
+  color: #ffeec1;
+}
+
+.music-track.drag-over {
+  border-top-color: #e0be66;
+}
+
+.music-grip {
+  display: inline-flex;
+  align-items: center;
+  color: #777264;
+}
+
+.music-grip .music-icon {
+  width: 14px;
+  height: 14px;
+}
+
+
+@media (max-width: 760px) {
+  .music-panel {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 60dvh;
+  }
+}
+
+/* 壳层内播放器始终盖在 iframe 之上；直接打开对局时仍保持原来的 25 层 */
+.launcher-page .music-panel {
+  z-index: 100;
+}

@@ -1,3 +1,4 @@
+import "./music.css";
 import { audio } from "./engine";
 
 /** 一首配乐：public/audio/music 下的文件名，同时作为界面显示名 */
@@ -585,5 +586,23 @@ class MusicPlayer {
   }
 }
 
+type MusicHostWindow = Window & { __bocchiMusic?: MusicPlayer };
+
+/** 壳层父页面初始化后把播放器挂到 window，iframe 内的对局直接复用同一个元素。 */
+export function publishMusic(): void {
+  (window as MusicHostWindow).__bocchiMusic = music;
+}
+
+/** 嵌入 iframe 时复用父页面的播放器；直接打开对局页则使用本地播放器。 */
+function sharedMusic(): MusicPlayer | null {
+  if (window.parent === window) return null;
+  if (new URLSearchParams(window.location.search).get("embedded") !== "1") return null;
+  try {
+    return (window.parent as MusicHostWindow).__bocchiMusic ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** 全局唯一的音乐播放器：两种玩法共用，切回抽签也不停 */
-export const music = new MusicPlayer();
+export const music: MusicPlayer = sharedMusic() ?? new MusicPlayer();

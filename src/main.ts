@@ -61,6 +61,7 @@ import type { ChatHandle } from "./online/chat";
 import { hideLoader, showLoader } from "./ui/loader";
 import { Tutorial } from "./tutorial/lesson";
 import { RELEASES_URL } from "./version";
+import { exitToLauncher } from "./ui/shell";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app === null) {
@@ -1232,8 +1233,7 @@ const turnHandlers: GameHandlers = {
     hideLoader(650);
   },
   onHome() {
-    music.saveState();
-    window.location.assign(new URL("launcher.html", window.location.href).href);
+    exitToLauncher();
   },
   async onRestart() {
     audio.playNote();
@@ -1341,9 +1341,8 @@ function finishInstantAction(result: ActionResult | null): void {
 
 const instantHandlers: InstantHandlers = {
   onHome() {
-    music.saveState();
     if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
-    window.location.assign(new URL("launcher.html", window.location.href).href);
+    exitToLauncher();
   },
   onPalette(choice) {
     if (onlineSpectator()) return;
@@ -1730,8 +1729,7 @@ function quitTutorial(): void {
   tutorial?.stop();
   tutorial = null;
   tutorialActive = false;
-  music.saveState();
-  window.location.assign(new URL("launcher.html", window.location.href).href);
+  exitToLauncher();
 }
 
 /** 教学完成后的收尾弹窗 */

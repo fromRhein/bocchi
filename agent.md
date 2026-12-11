@@ -794,6 +794,16 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **踩坑**：① UI 不渲染「开炮」按钮，选中炮兵后必须直接点火力区目标，教学步骤也照此；② 蓝方脚本的炮兵朝向值是 `horizontal`，传 `left` 会被 `chooseOrientation` 拒绝；③ 要塞展开不清 `hp`，测试用「先打一炮再展开」断言生命保持 1；④ `endTurn` 后 TypeScript 仍按旧字面量收窄，蓝方收尾判断要先赋给 `string`；⑤ 教学每步点击要等 `completeStep` 的 420ms，自动化脚本用 650ms 间隔最稳；⑥ 3D 朝向箭头必须用亮白/高自发光才有明显对比，原来的暖白在沙色棋盘上几乎看不出。
 - **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`src/tutorial/lesson.ts`、`src/main.ts`、`src/game/rules.ts`、`src/three3d/model3d.ts`、`src/three3d/scene3d.ts`、`src/three3d/pieces3d.ts`、`src/three3d/board3d.ts`、`src/ui/render.ts`、`src/ui/view3d.ts`、`src/style.css`、`src/online/online.css`、`rules.md`、`agent.md`。
 
+### 3.38 R44：教学 85 步重排、深色弹窗与 iframe 壳层音频连续
+
+- **目标（m05143 / m05207）**：按九点反馈重排教学语言与顺序（首步语气、补给链条、要塞十字通道、20–24 步错位、毒气与铁路、要塞挡毒气、炮兵转向、音乐中断、弹窗白色），分三阶段落地：教学与规则 → 弹窗 → 单页壳。用户明确要求先梳理教学，再改教学与弹窗并提交，最后做壳层重构。
+- **教学 85 步（src/tutorial/campaign.ts）**：补给改为「大本营步兵 → 周围 8 格 → 已补给步兵/工兵/要塞/铁路继续外传」的链条；要塞改为十字通道：四邻有一格己方已补给步兵，另外三格可建步兵，目标格仍须补给、斜角不行；第 20 步建要塞后由教学结束回合、蓝方架炮，第 21 步观察架炮，第 22 步观察要塞挨炮剩 1 血且仍保护 8 格，第 23–24 步才放屏障并让蓝方建步兵；击毁蓝炮后插入「选中炮兵 → 转向 → 选纵向」三步，说明开炮不耗行动、转向耗本回合行动；毒气步骤明确铁路补给照常、毒气只阻断通行/建造/铺轨，新增「毒气怎么蔓延」「毒气对单位和铁路」两步；总步数 80 → 85。`lesson.ts` 的 `TutorialHost` 增加 `flushScriptedSounds()`，蓝方脚本结束立即排空事件，修复音效拖到玩家下一次点击才播。
+- **弹窗（src/style.css）**：规则弹窗与确认弹窗统一深色金边 HUD；overlay 改为 rgba(6,8,6,.64)+blur(4px)，卡片 linear-gradient(160deg,#26221b,#15130f)、边框 rgba(201,164,94,.38)、圆角 12、深阴影，标题 #f0dfb8、正文 #cfc3ab、分隔线 rgba(201,164,94,.22)、code 深底暖白，确认按钮金底深字、取消按钮半透明。instant/ui.ts 复用 `.rules-card` 自动生效。
+- **壳层音频（src/ui/shell.ts、launcher.html、src/launcher/main.ts、src/audio/music.ts）**：整页导航会销毁 HTMLAudioElement，sessionStorage 续播只能缩短停顿，因此改为同源 iframe 壳层：启动器父文档持有唯一 MusicPlayer，对局 `index.html?embedded=1` 放进 `#game-shell` iframe，通过 `window.__bocchiMusic` 复用父播放器；父页面只显示/隐藏 iframe，不再跳页。`music.init()` 后 `publishMusic()`，`sharedMusic()` 在 iframe 内取父单例；对局退出统一走 `exitToLauncher()`，嵌入时 postMessage `{type:'bocchi:exit'}`，父页面卸载 iframe、关面板、音量从 30% 渐回 100%。直接打开 `index.html` 仍保留原来的整页导航。`src/audio/music.css` 从 style.css 抽出音乐面板样式，供启动器单独加载，避免引入整份游戏 CSS；`.launcher-page .music-panel` z-index 100，直接对局仍是 25。
+- **验证**：`pnpm exec tsc --noEmit` 0；`pnpm test` 155 passed / 2 skipped；`pnpm build` exit 0（main 302.31 kB、main CSS 46.84 kB、launcher 2.59 kB）。独立 `index.html?tutorial=1` 85 步标题逐条正确、done「教学完成」、退出回 launcher、errors []。壳层 E2E：启动器 → 本地 iframe → 返回主页 → 教学 → 退出教学，父音乐元素 currentTime 2.67 → 4.72 → 15.05 → 17.74 连续增长，逻辑音量 1 → 0.3 → 1，URL 始终 launcher.html，errors []；iframe 内音乐按钮打开父页面面板，脚本截图确认覆盖在 iframe 之上。
+- **踩坑**：① Windows 源码是 CRLF，多行替换必须先归一化换行，否则静默不落盘；② 从 style.css 截取 media query 时少复制一个收尾 `}`，会把 z-index 覆盖包进 max-width:760px，桌面端面板被 iframe 盖住；③ 抽签遮罩会挡住侧栏音乐按钮，跨 iframe 面板测试要放在教学/对局界面；④ `element.volume` 始终是 1（音量走 musicGain），验证淡入淡出要读 MusicPlayer 的逻辑 volume；⑤ 面板 z-index 覆盖只能限定在 launcher 页面，否则直接对局时会盖住规则/确认弹窗。
+- **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`src/tutorial/lesson.ts`、`src/main.ts`、`src/ui/shell.ts`、`src/audio/music.ts`、`src/audio/music.css`、`src/launcher/main.ts`、`src/launcher/launcher.css`、`launcher.html`、`src/online/lobby.ts`、`src/style.css`、`rules.md`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -845,3 +855,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R41 | 启动器改版：文字靠上/深蓝毛玻璃按钮靠下、三入口（联机/本地/教学）、开场制作人头像与 Jingle、BGM 0.7→0.3、v0.4 长曲优先、图标与 favicon、共享背景与加载层、本地返回主页、联机关闭回启动器；联机新增房间密码、房主移除玩家、观战只读、聊天浮窗、对手操作红点（视角外隐藏）；教学模式 7 步固定流程；可放置提示改斜线阴影；154 单测 / 双页构建 / 三 Electron 实例联机与观战全过 |
 | R42 | 跨页音频（启动器 100%→对局 30%、jingle 延迟、sessionStorage 续播、音乐母线修复）；开场文字放大/头像右置/渐显；icon.ico 写入 BOCCHI.exe；3D 悬停高亮、铁路上金色斜线提示、铁路加宽；即时制侧栏结构缓存与信息行原地更新（不闪）；本地即时制返回主页；教学 33 步箭头引导覆盖全部单位、建造要求与战斗操作（含屏障/要塞建造、炮兵转向）；载入页「加载模型」按桌面/网页区分、确认与规则弹窗统一、rules 去声明、README v0.4；tsc/test/build/3D 验收通过 |
 | R43 | 教学改完整真实对局（80 步：真实建造/铺铁路/开炮/升级工兵/要塞展开/毒气/铁路推进/步兵自爆到实战胜利，蓝方固定脚本，无直接改棋盘）；浮动箭头改 2D 格子与 3D 格子/朝向按钮高亮；大本营步兵 2D/3D 高亮；孤立铁路复用直线模型；铁路可叠己方炮兵；音乐初始化提前到启动器前、场景切换不断；教学退出/结束回启动器；要塞/屏障/毒气/工兵文案补齐；155 单测 / 构建 / 80 步教学 / 3D 探针 / 音频探针全过 |
+| R44 | 教学 80→85 步重排：补给链条、要塞十字通道、20–24 步观察顺序、炮兵转向、毒气蔓延与单位/铁路效果，蓝方脚本音效即时排空；规则与确认弹窗统一深色金边；启动器改 iframe 壳层，父文档持有唯一 MusicPlayer，本地/教学/联机退出只卸载 iframe，音乐 currentTime 连续且音量 30%↔100%，直接打开对局页仍兼容；155 单测 / 构建 / 85 步独立教学 / 壳层 E2E / 3D 探针全过 |

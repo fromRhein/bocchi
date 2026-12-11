@@ -6,7 +6,7 @@
     <link rel="icon" type="image/png" href="./launcher/icon.png" />
     <title>BOCCHI</title>
   </head>
-  <body>
+  <body class="launcher-page">
     <div id="launcher" class="launcher">
       <div class="bg-layer" aria-hidden="true">
         <div class="bg-image"></div>
@@ -50,6 +50,7 @@
         </svg>
       </a>
     </div>
+    <iframe id="game-shell" class="game-shell" title="BOCCHI 对局" hidden></iframe>
     <script type="module" src="./src/launcher/main.ts"></script>
   </body>
 </html>
