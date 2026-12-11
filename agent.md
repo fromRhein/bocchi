@@ -804,6 +804,15 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **踩坑**：① Windows 源码是 CRLF，多行替换必须先归一化换行，否则静默不落盘；② 从 style.css 截取 media query 时少复制一个收尾 `}`，会把 z-index 覆盖包进 max-width:760px，桌面端面板被 iframe 盖住；③ 抽签遮罩会挡住侧栏音乐按钮，跨 iframe 面板测试要放在教学/对局界面；④ `element.volume` 始终是 1（音量走 musicGain），验证淡入淡出要读 MusicPlayer 的逻辑 volume；⑤ 面板 z-index 覆盖只能限定在 launcher 页面，否则直接对局时会盖住规则/确认弹窗。
 - **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`src/tutorial/lesson.ts`、`src/main.ts`、`src/ui/shell.ts`、`src/audio/music.ts`、`src/audio/music.css`、`src/launcher/main.ts`、`src/launcher/launcher.css`、`launcher.html`、`src/online/lobby.ts`、`src/style.css`、`rules.md`、`agent.md`。
 
+### 3.39 R44.1：教学补要塞保护要塞机制
+
+- **目标（m05660）**：用户指出教学缺少「要塞保护要塞」的计算机制与细则，现有 85 步没有真正演示；本轮补三步实操，并把编号、补给、范围和限制写进规则书。
+- **教学 85→88（src/tutorial/campaign.ts）**：第 19 步文案补「同一方内，后建要塞编号更大，能替编号更小的先建要塞挡炮，反过来不行；保护者自己也要接着补给」；新增第 23 步选「要塞」、第 24 步在旧要塞 (3,9) 左边 (3,8) 建第二座（endTurnAfter），第 25 步观察蓝方再朝第一座开炮后被第二座挡住、第一座仍 1 血。蓝方脚本 B9 改为再朝 (3,9) 开火，B10 才建步兵 (8,11)，`blueHasScript` 扩到 10；原垂直转向变第 35 步、毒气变第 56 步，总步数 88。
+- **规则书（rules.md 第 14 章）**：补保护者必须仍在补给；同一方内编号必须严格更大（后建保护先建），反过来不成立；多座要塞逐座检查，只要 8 邻存在任意一座己方、已补给、编号更大的要塞就挡下；受损/展开不改编号，重建才获得新编号；保护只挡敌方炮击，不挡工兵爆炸、步兵爆炸、毒气或步兵通行；己方炮兵仍无视己方保护。
+- **验证**：`campaign.test.ts` 断言 88 步无拒绝提示、第 24 步后 guard (3,8) 为 red fortress 且 `serial 2 > target serial 1`、第一座仍 `hp===1`，最终红方获胜；`pnpm exec tsc --noEmit` 0；`pnpm test` 155 passed / 2 skipped（25.05s）；`pnpm build` 0（main 303.78 kB）。`index.html?tutorial=1` 实跑 88 步标题 1/88…88/88 全对，done「教学完成」，返回 launcher，errors []；截图 `.tmp/r44-fortress-2.png`（第二座放置前）、`r44-fortress-3.png`（两座要塞编号 2/1，第一座仍 1 血）。
+- **踩坑**：① (3,8) 与己方步兵 (2,9) 是斜角接壤；`isDiagonalBlocked` 只在两枚屏障夹住斜角时阻挡，所以该格可建；② 蓝方多一回合脚本后必须同步 `blueHasScript` 到 10，否则 B10 不会执行；③ 插入三步后所有后续索引后移 3，测试的垂直转向 31→34、毒气 52→55、总步数 85→88 要一起改。
+- **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`rules.md`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -856,3 +865,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R42 | 跨页音频（启动器 100%→对局 30%、jingle 延迟、sessionStorage 续播、音乐母线修复）；开场文字放大/头像右置/渐显；icon.ico 写入 BOCCHI.exe；3D 悬停高亮、铁路上金色斜线提示、铁路加宽；即时制侧栏结构缓存与信息行原地更新（不闪）；本地即时制返回主页；教学 33 步箭头引导覆盖全部单位、建造要求与战斗操作（含屏障/要塞建造、炮兵转向）；载入页「加载模型」按桌面/网页区分、确认与规则弹窗统一、rules 去声明、README v0.4；tsc/test/build/3D 验收通过 |
 | R43 | 教学改完整真实对局（80 步：真实建造/铺铁路/开炮/升级工兵/要塞展开/毒气/铁路推进/步兵自爆到实战胜利，蓝方固定脚本，无直接改棋盘）；浮动箭头改 2D 格子与 3D 格子/朝向按钮高亮；大本营步兵 2D/3D 高亮；孤立铁路复用直线模型；铁路可叠己方炮兵；音乐初始化提前到启动器前、场景切换不断；教学退出/结束回启动器；要塞/屏障/毒气/工兵文案补齐；155 单测 / 构建 / 80 步教学 / 3D 探针 / 音频探针全过 |
 | R44 | 教学 80→85 步重排：补给链条、要塞十字通道、20–24 步观察顺序、炮兵转向、毒气蔓延与单位/铁路效果，蓝方脚本音效即时排空；规则与确认弹窗统一深色金边；启动器改 iframe 壳层，父文档持有唯一 MusicPlayer，本地/教学/联机退出只卸载 iframe，音乐 currentTime 连续且音量 30%↔100%，直接打开对局页仍兼容；155 单测 / 构建 / 85 步独立教学 / 壳层 E2E / 3D 探针全过 |
+| R44.1 | 教学 85→88：补要塞保护要塞实操（第 23 步选要塞、第 24 步在旧要塞旁建第二座、蓝方再开炮被挡、第 25 步观察第一座仍 1 血），讲清编号更大/保护者须补给/只防炮击；蓝方 B9 再开火、B10 建步兵；155 单测 / 构建 / 88 步教学全过 |

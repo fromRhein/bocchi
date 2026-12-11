@@ -38,6 +38,7 @@ describe("R44 教学战役", () => {
     const failures: string[] = [];
     let sawBlueCannon = false;
     let sawFortressHit = false;
+    let sawFortressGuard = false;
     let sawVerticalTurn = false;
     let sawGasOnRail = false;
 
@@ -56,13 +57,22 @@ describe("R44 教学战役", () => {
         expect(getCell(state.board, 3, 9).piece?.hp).toBe(1);
         sawFortressHit = true;
       }
-      // 第 32 步把炮口转成纵向，下一回合才恢复开火
-      if (i === 31) {
+      // 第 24 步建第二座要塞后蓝方再打第一座：后建要塞编号更大，第一座不掉血
+      if (i === 23) {
+        const guard = getCell(state.board, 3, 8).piece;
+        const target = getCell(state.board, 3, 9).piece;
+        expect(guard?.type).toBe("fortress");
+        expect(guard?.serial ?? 0).toBeGreaterThan(target?.serial ?? 0);
+        expect(target?.hp).toBe(1);
+        sawFortressGuard = true;
+      }
+      // 第 35 步把炮口转成纵向，下一回合才恢复开火
+      if (i === 34) {
         expect(getCell(state.board, 2, 8).piece?.orientation).toBe("vertical");
         sawVerticalTurn = true;
       }
-      // 第 53 步：毒气已沿蓝方铁路前进一格，铁路本身仍在、补给不被切断
-      if (i === 52) {
+      // 第 56 步：毒气已沿蓝方铁路前进一格，铁路本身仍在、补给不被切断
+      if (i === 55) {
         const railCell = getCell(state.board, 2, 11);
         expect(railCell.railway).toBe(true);
         expect(railCell.gas).toBe("red");
@@ -79,10 +89,11 @@ describe("R44 教学战役", () => {
       if (state.winner !== null) break;
     }
 
-    expect(CAMPAIGN.length).toBe(85);
+    expect(CAMPAIGN.length).toBe(88);
     expect(failures).toEqual([]);
     expect(sawBlueCannon).toBe(true);
     expect(sawFortressHit).toBe(true);
+    expect(sawFortressGuard).toBe(true);
     expect(sawVerticalTurn).toBe(true);
     expect(sawGasOnRail).toBe(true);
     expect(state.winner).toBe("red");
