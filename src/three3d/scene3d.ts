@@ -28,6 +28,8 @@ export interface SceneHandle {
   canvas: HTMLCanvasElement;
   render: (model: BoardModel) => void;
   resize: () => void;
+  /** 教学提示占用的顶部像素；棋盘缩进到提示下方 */
+  setTopInset: (pixels: number) => void;
   destroy: () => void;
   info: () => Record<string, any>;
   /** 棋盘格中心在页面上的坐标，仅用于自动化验证 */
@@ -287,6 +289,7 @@ export async function mountScene3D(
   let hostWidth = 1;
   let hostHeight = 1;
   let fit = 100;
+  let topInset = 0;
   let panX = 0;
   let panZ = 0;
   let t = MIN_T;
@@ -312,7 +315,7 @@ export async function mountScene3D(
   /** 把棋盘完整塞进未被 HUD 遮住的区域，同时保持正上方全瞰 */
   function fitDistance(): number {
     const usableWidth = Math.max(220, hostWidth - hudInsetRight());
-    const usableHeight = Math.max(200, hostHeight - hudInsetBottom());
+    const usableHeight = Math.max(200, hostHeight - hudInsetBottom() - topInset);
     const tan = Math.tan((FOV * Math.PI) / 360);
     const fitted = Math.max(
       ((builtCols * CELL) / 2 + 1.7) * hostHeight / (tan * usableWidth),
@@ -938,12 +941,20 @@ export async function mountScene3D(
       panX = clamp(panX, -limitX, limitX);
       panZ = clamp(panZ, -limitZ, limitZ);
     }
-    // 首屏棋盘水平居中；只有手机底部抽屉需要把棋盘整体上移，避免被压住
+    // 首屏棋盘居中于未被 HUD 和教学提示遮挡的区域
     const worldPerPixel = (2 * dist * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, hostHeight);
-    const shiftZ = (hudInsetBottom() / 2) * worldPerPixel;
-    camera.position.set(panX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
+    const shiftX = (hudInsetRight() / 2) * worldPerPixel;
+    const shiftZ = ((hudInsetBottom() - topInset) / 2) * worldPerPixel;
+    camera.position.set(panX + shiftX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
     camera.up.set(0, 0, -1);
-    camera.lookAt(panX, 0, panZ + shiftZ);
+    camera.lookAt(panX + shiftX, 0, panZ + shiftZ);
+  }
+
+  function setTopInset(pixels: number): void {
+    const next = clamp(pixels, 0, Math.max(0, hostHeight * 0.55));
+    if (Math.abs(next - topInset) < 0.5) return;
+    topInset = next;
+    resize();
   }
 
   function resize(): void {
@@ -1244,6 +1255,7 @@ export async function mountScene3D(
       panX,
       panZ,
       fit,
+      topInset,
       aspect,
       canvas: [canvas.clientWidth, canvas.clientHeight],
       camera: camera.position.toArray(),
@@ -1260,5 +1272,5 @@ export async function mountScene3D(
   render(initial);
   frame = requestAnimationFrame(tick);
 
-  return { canvas, render, resize, destroy, info, screenOf };
+  return { canvas, render, resize, setTopInset, destroy, info, screenOf };
 }

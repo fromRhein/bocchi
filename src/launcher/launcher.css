@@ -1,4 +1,13 @@
 /* 桌面启动器：背景视差 + 2.5D 深蓝毛玻璃按钮 */
+html.native-app,
+html.native-app body {
+  overscroll-behavior: none;
+}
+
+html.native-app body {
+  -webkit-tap-highlight-color: transparent;
+}
+
 :root {
   --paper: #f4efe1;
   --gold: #d9b26a;
@@ -302,3 +311,94 @@ body { user-select: none; }
 }
 
 .game-shell[hidden] { display: none; }
+
+/* ---------- R45：安卓横屏：保留双列，压缩纵向占用 ---------- */
+@media (orientation: landscape) and (max-height: 560px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 42vw);
+    gap: clamp(16px, 4vw, 42px);
+    align-content: stretch;
+    padding: 16px clamp(20px, 4vw, 48px);
+  }
+
+  .brand {
+    align-self: center;
+    text-align: left;
+    padding-top: 0;
+  }
+
+  .brand-title {
+    font-size: clamp(52px, 8.4vw, 92px);
+  }
+
+  .brand-version {
+    margin: 8px 0 0 0.3em;
+    font-size: 11px;
+    letter-spacing: 0.28em;
+  }
+
+  .modes {
+    justify-self: end;
+    align-self: center;
+    max-width: 340px;
+    gap: 10px;
+    padding-bottom: 0;
+  }
+
+  .mode-button {
+    height: clamp(58px, 18vh, 70px);
+    border-radius: 16px;
+  }
+
+  .mode-edge {
+    inset: 5px -3px -6px;
+    border-radius: 18px;
+  }
+
+  .mode-face {
+    border-radius: 16px;
+  }
+
+  .mode-label {
+    font-size: 18px;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
+  }
+
+  .tutorial-button {
+    height: 34px;
+    gap: 10px;
+  }
+
+  .tutorial-label {
+    font-size: 12px;
+    letter-spacing: 0.3em;
+    text-indent: 0.3em;
+  }
+
+  .github-link {
+    left: 18px;
+    bottom: 10px;
+    width: 30px;
+    height: 30px;
+    transform: none;
+  }
+
+  .github-link:hover {
+    transform: translateY(-2px);
+  }
+
+  .github-link svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .intro-avatar {
+    width: 72px;
+    height: 72px;
+  }
+
+  .intro-line {
+    font-size: 17px;
+  }
+}

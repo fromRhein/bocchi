@@ -42,3 +42,14 @@
 .app.scene-booting .board-viewport .board {
   visibility: hidden;
 }
+
+/* R45 短横屏：canvas 只占侧栏左侧，右侧留给 HUD；与 style.css 的短横屏布局一致 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .app.use-3d .board-viewport {
+    left: 0;
+    top: 0;
+    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    width: auto;
+    height: 100%;
+  }
+}

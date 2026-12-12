@@ -135,6 +135,20 @@ function closeGame(): void {
   music.fadeTo(1, 700);
 }
 
+/**
+ * Android 系统返回：对局打开时交给对局自己确认，返回 false 时由原生结束应用。
+ * 由 MainActivity 通过 evaluateJavascript 同步调用。
+ */
+(window as Window & { bocchiHandleBack?: () => boolean }).bocchiHandleBack = (): boolean => {
+  if (gameFrame === null || gameFrame.hidden) return false;
+  if (gameFrame.contentWindow === null) {
+    closeGame();
+    return true;
+  }
+  gameFrame.contentWindow.postMessage({ type: "bocchi:back" }, window.location.origin);
+  return true;
+};
+
 window.addEventListener("message", (event) => {
   if (gameFrame === null || gameFrame.hidden) return;
   if (event.origin !== window.location.origin) return;

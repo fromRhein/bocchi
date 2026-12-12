@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BOCCHI</string>
+    <string name="title_activity_main">BOCCHI</string>
+    <string name="package_name">com.fromrhein.bocchi</string>
+    <string name="custom_url_scheme">com.fromrhein.bocchi</string>
+</resources>

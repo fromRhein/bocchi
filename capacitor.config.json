@@ -1,0 +1,12 @@
+{
+  "appId": "com.fromrhein.bocchi",
+  "appName": "BOCCHI",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#090b0d",
+    "allowMixedContent": false
+  }
+}

@@ -43,6 +43,8 @@ D:/bocchi
 ├─ launcher.html       桌面启动器页面（开场头像与制作人、BOCCHI / 版本 / GitHub / 联机·本地·教学三个入口）
 ├─ package.json        依赖与脚本（main 指向 desktop/main.cjs）
 ├─ desktop/            Electron 主进程、预载桥与 TCP MQTT 客户端
+├─ android/            Capacitor 安卓工程（Gradle、MainActivity、资源与打包配置）
+├─ capacitor.config.json Capacitor 应用配置（appId / webDir / androidScheme）
 ├─ electron-builder.yml 打包配置（当前改用 scripts/package-portable.mjs）
 ├─ pnpm-workspace.yaml  pnpm 12 的 onlyBuiltDependencies 配置
 ├─ tsconfig.json       TS 配置（include: src, vite.config.ts）
@@ -159,6 +161,11 @@ D:/bocchi
 - `node scripts/audio-check.mjs`：验证点击/落子触发对应音效（需先 `pnpm preview`）
 - `node scripts/mute-check.mjs`：验证配乐/环境音音量、循环与静音行为
 - `node scripts/file-play-check.mjs`：验证 `file://` 打开 `docs/play.html` 可玩且有声音
+- `pnpm exec cap sync android`：构建后把 `dist/` 同步到 `android/app/src/main/assets/public`
+- `cd android && ./gradlew.bat assembleDebug`：构建安卓调试 APK；需设置 `JAVA_HOME`（JDK 21）与 `ANDROID_HOME`，产物 `android/app/build/outputs/apk/debug/app-debug.apk`。本机工具链在 `.tmp/android-toolchain/`，`android/local.properties` 指向该 SDK。
+
+- `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`：安装到已连接且开启 USB 调试的安卓设备；先用 `adb devices` 确认设备在线。debug APK 使用调试签名，可直接安装；正式分发需另配 release keystore。
+- `android/app/src/main/assets/` 是 `cap sync` 生成物，已加入 `.gitignore`；clone 后先 `pnpm build && pnpm exec cap sync android` 再构建。
 
 ### 3.4 启动链路
 
@@ -434,6 +441,9 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **无头浏览器 rAF 太慢会把渐隐拖成慢动作（R35）**：SWIFTSHADER 下 2.4s 只有 2-3 帧，`scene3d.tick` 若只把 `delta` 截到 0.05 再推进 fade，1.05s 动画实际要几十秒；粒子仍用截断的 `delta`，雾/毒气渐隐必须另传 `rawDelta` 给 `fx.update(dt, fadeDt)`，否则探针与真机后台标签页都会看到「雾不散」。
 - **portrait 媒体查询会盖掉 landscape（R35）**：`@media (max-width:900px)` 写在 `(max-width:900px) and (orientation:landscape)` 之后时，手机横屏仍套底部抽屉、棋盘被压成一条；后写的 portrait 规则必须显式加 `orientation: portrait`。
 - **3D 异步挂载可能晚于视图销毁（R35）**：WebGL 初始化 Promise 在退出对局后才 resolve 时，旧的 `.then` 会把画布重新挂到已卸载的视图；`mountGame3D` / `mountInstant3D` 用 `disposed` 标记，resolve 后先 `handle.destroy()` 再返回。
+
+- **无 hypervisor 的 Windows 跑不动 TCG 安卓模拟器（R45）**：`emulator -accel-check` 报 AEHD 未安装，`-accel off` 下 QEMU 多次以 0xC0000005（Access Violation）退出；换 AVD、冷启动、`-no-snapshot`、脱离 DSH job 启动都一样。早先的 0xC0000135 是 qemu 子目录缺 DLL，复制 `emulator/*.dll` 与 `emulator/lib64/*.dll` 到 `emulator/qemu/windows-x86_64/` 可过，但仍会在 TCG 初始化时崩。此类机器不要用模拟器做验收，直接 `adb install` 真机或只交付 APK。
+- **Android WebView 不认 `dvh`/新 CSS 时先看 WebView 版本（R45）**：短横屏布局用了 `dvh` 与 `clamp()`，老系统 WebView 可能整块失效；真机黑屏/布局错乱先 `adb shell dumpsys webviewupdate` 看版本，必要时升级 Android System WebView。
 
 ### 3.9 部署与公网访问
 
@@ -813,6 +823,16 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **踩坑**：① (3,8) 与己方步兵 (2,9) 是斜角接壤；`isDiagonalBlocked` 只在两枚屏障夹住斜角时阻挡，所以该格可建；② 蓝方多一回合脚本后必须同步 `blueHasScript` 到 10，否则 B10 不会执行；③ 插入三步后所有后续索引后移 3，测试的垂直转向 31→34、毒气 52→55、总步数 85→88 要一起改。
 - **涉及文件**：`src/tutorial/campaign.ts`、`src/tutorial/campaign.test.ts`、`rules.md`、`agent.md`。
 
+### 3.40 R45 安卓横屏移植（Capacitor）
+
+- **工程**：Capacitor 7.6.11；`capacitor.config.json` 的 `appId` 为 `com.fromrhein.bocchi`、`webDir` 为 `dist`、`server.androidScheme` 为 `https`。`android/` 是标准 Android 工程，`pnpm build && pnpm exec cap sync android` 把 `dist/` 复制到 `app/src/main/assets/public`；该生成目录已 gitignore，clone 后必须先 sync 再 Gradle。
+- **入口**：Capacitor 默认加载 `index.html`；`index.html` 检测到 native 且不是 `embedded=1` 时 `location.replace('launcher.html')`，对局仍由启动器用同源 iframe 嵌入，因此父文档继续持有唯一 MusicPlayer。
+- **系统 UI 与返回键**：`MainActivity` 保持屏幕常亮、状态栏透明、导航栏 `#090b0d`，`WindowCompat.setDecorFitsSystemWindows(false)` + `WindowInsetsControllerCompat.hide(systemBars)` 全屏沉浸；`screenOrientation=sensorLandscape`；`layoutInDisplayCutoutMode=NEVER` 避免刘海压住棋盘。系统返回先调 `window.bocchiHandleBack()`：启动器关闭 iframe；对局页按教学 / 抽签 / 对局分别退出、直接回主页或弹确认框，返回 `false` 才由原生结束 Activity。
+- **短横屏适配**：`@media (orientation:landscape) and (max-height:560px)` 压缩 padding/gap、侧栏 `clamp(248px,37vw,304px)`、按钮至少 38px；启动器恢复双列；教学提示改左上角并让出右侧 HUD；3D 相机增加 `topInset` 与水平 `shiftX`，棋盘落在提示下方且不被侧栏遮住。
+- **图标与主题**：应用图标由 `public/launcher/icon.png` 生成五档 `ic_launcher.png` / `ic_launcher_round.png`，删除默认 adaptive-icon XML 改用 legacy 图标；`values/styles.xml` 用深色 `@color/bocchiBackground` 启动背景，`versionCode 4 / versionName 0.4.0`。
+- **构建与安装**：`JAVA_HOME` 指向 JDK 21、`ANDROID_HOME` 指向 SDK；`cd android && ./gradlew.bat assembleDebug`，产物 `android/app/build/outputs/apk/debug/app-debug.apk`。安装用 `adb install -r ...`，或把 APK 拷到手机允许未知来源安装。本机工具链在 `.tmp/android-toolchain/`，`android/local.properties` 不入库。
+- **验证边界（R45）**：Chromium 915×412 / 800×360 的启动器与 88 步教学已跑通，第 3 步真实点击可推进，3D 棋盘避让与按钮尺寸正常；APK 已用 aapt2 确认包名、版本、minSdk 23、targetSdk 35 与横屏 Activity。宿主无 hypervisor，TCG 模拟器在本机无法启动（QEMU 0xC0000005），因此 R45 尚未在模拟器/真机安装；真机验证需连 USB 调试后安装。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -866,3 +886,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R43 | 教学改完整真实对局（80 步：真实建造/铺铁路/开炮/升级工兵/要塞展开/毒气/铁路推进/步兵自爆到实战胜利，蓝方固定脚本，无直接改棋盘）；浮动箭头改 2D 格子与 3D 格子/朝向按钮高亮；大本营步兵 2D/3D 高亮；孤立铁路复用直线模型；铁路可叠己方炮兵；音乐初始化提前到启动器前、场景切换不断；教学退出/结束回启动器；要塞/屏障/毒气/工兵文案补齐；155 单测 / 构建 / 80 步教学 / 3D 探针 / 音频探针全过 |
 | R44 | 教学 80→85 步重排：补给链条、要塞十字通道、20–24 步观察顺序、炮兵转向、毒气蔓延与单位/铁路效果，蓝方脚本音效即时排空；规则与确认弹窗统一深色金边；启动器改 iframe 壳层，父文档持有唯一 MusicPlayer，本地/教学/联机退出只卸载 iframe，音乐 currentTime 连续且音量 30%↔100%，直接打开对局页仍兼容；155 单测 / 构建 / 85 步独立教学 / 壳层 E2E / 3D 探针全过 |
 | R44.1 | 教学 85→88：补要塞保护要塞实操（第 23 步选要塞、第 24 步在旧要塞旁建第二座、蓝方再开炮被挡、第 25 步观察第一座仍 1 血），讲清编号更大/保护者须补给/只防炮击；蓝方 B9 再开火、B10 建步兵；155 单测 / 构建 / 88 步教学全过 |
+| R45 | 安卓横屏移植（Capacitor 7.6.11）：新增 `android/` 工程与 `com.fromrhein.bocchi`；native 入口重定向到 launcher；沉浸式全屏、刘海 `NEVER`、系统返回键桥接；短横屏 CSS（启动器双列、侧栏 248–304px、按钮 38px）、教学提示避开 HUD、3D 相机 topInset + 水平让位；替换应用图标与深色启动主题；`versionCode 4 / 0.4.0`，APK 构建；Chromium 915×412 / 800×360 与 88 步教学通过，真机待验证 |

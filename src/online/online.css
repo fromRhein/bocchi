@@ -844,6 +844,74 @@
   50% { outline-color: rgba(255, 226, 150, 1); }
 }
 
+
+
+/* ---------- R45：安卓横屏：教学提示避开右侧 HUD ---------- */
+@media (orientation: landscape) and (max-height: 560px) {
+  .tutorial-tip {
+    top: 6px;
+    left: 8px;
+    right: calc(clamp(248px, 37vw, 304px) + 18px);
+    width: auto;
+    max-height: calc(100dvh - 12px);
+    overflow-y: auto;
+    transform: none;
+    padding: 9px 12px;
+    border-radius: 10px;
+  }
+
+  .tutorial-tip-head {
+    gap: 7px;
+    margin-bottom: 3px;
+    flex-wrap: wrap;
+  }
+
+  .tutorial-tip-step {
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+  }
+
+  .tutorial-tip-title {
+    font-size: 13.5px;
+  }
+
+  .tutorial-tip-text {
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .tutorial-tip-hint {
+    margin-top: 6px;
+    font-size: 11px;
+  }
+
+  .tutorial-next {
+    margin-top: 6px;
+    min-height: 38px;
+    font-size: 13px;
+  }
+
+  .tutorial-quit {
+    top: 7px;
+    right: 9px;
+    font-size: 10.5px;
+  }
+
+  .tutorial-done-card {
+    width: min(400px, calc(100vw - 32px));
+    padding: 18px;
+  }
+
+  .tutorial-done-card h2 {
+    font-size: 20px;
+  }
+
+  .tutorial-done-card p {
+    margin-bottom: 14px;
+    font-size: 12.5px;
+  }
+}
+
 /* R42 教学模式：箭头、可点目标与错误提示 */
 .palette-item.tutorial-target,
 .action-button.tutorial-target,

@@ -1,3 +1,13 @@
+/* 安卓原生壳：关闭 WebView 的滚动回弹与点击高亮 */
+html.native-app,
+html.native-app body {
+  overscroll-behavior: none;
+}
+
+html.native-app body {
+  -webkit-tap-highlight-color: transparent;
+}
+
 :root {
   --red: #c0392b;
   --blue: #2c5fd0;
@@ -2562,6 +2572,194 @@ body {
   }
 }
 
+
+
+/* ---------- R45：安卓 / 横屏手机（短边优先） ---------- */
+@media (orientation: landscape) and (max-height: 560px) {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .app {
+    padding: 4px;
+  }
+
+  .app.use-3d {
+    padding: 0;
+  }
+
+  .layout {
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .board-viewport {
+    width: calc(100vw - 320px);
+    height: calc(100dvh - 8px);
+  }
+
+  .side,
+  .instant-side {
+    width: clamp(248px, 37vw, 304px);
+    max-height: calc(100dvh - 12px);
+    gap: 6px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .palette {
+    gap: 4px;
+  }
+
+  .palette-item {
+    min-height: 38px;
+    padding: 4px 3px 12px;
+    font-size: 12.5px;
+    gap: 3px;
+    border-radius: 5px;
+  }
+
+  .palette-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .palette-cost {
+    right: 3px;
+    bottom: 1px;
+    font-size: 9px;
+  }
+
+  .counts {
+    font-size: 11px;
+    gap: 1px;
+  }
+
+  .count-label {
+    width: 54px;
+  }
+
+  .panel {
+    padding: 5px 6px;
+    border-radius: 5px;
+  }
+
+  .panel-title {
+    font-size: 11.5px;
+    margin-bottom: 4px;
+  }
+
+  .panel-row {
+    gap: 4px;
+  }
+
+  .action-button {
+    min-height: 38px;
+    padding: 4px 7px;
+    font-size: 12.5px;
+  }
+
+  .action-button.direction {
+    min-width: 32px;
+    font-size: 15px;
+  }
+
+  .match-info {
+    padding: 4px 7px;
+    font-size: 11.5px;
+  }
+
+  .message {
+    font-size: 12px;
+    line-height: 1.45;
+    min-height: 0;
+  }
+
+  /* 3D 下把 canvas 收进侧栏左侧；scene3d 的 hudInsetRight 对应设为 0 */
+  .app.use-3d .board-viewport {
+    left: 0;
+    top: 0;
+    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    width: auto;
+    height: 100%;
+  }
+
+  .app.use-3d .side,
+  .app.use-3d .instant-side {
+    top: 6px;
+    right: 6px;
+    width: clamp(248px, 37vw, 304px);
+    max-height: calc(100dvh - 12px);
+    padding: 7px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+
+  .instant-side .ap-value {
+    font-size: 24px;
+  }
+
+  .ap-track {
+    height: 6px;
+    margin: 3px 0 6px;
+  }
+
+  .instant-hint {
+    font-size: 11px;
+  }
+
+  .orient-arrow {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+  }
+
+  .orient-cancel {
+    width: 28px;
+    height: 28px;
+    font-size: 16px;
+  }
+
+  .rules-overlay,
+  .confirm-overlay {
+    padding: 8px;
+  }
+
+  .rules-card {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .rules-body {
+    padding: 9px 14px 14px;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+
+  .confirm-card {
+    width: min(440px, 100%);
+  }
+
+  .confirm-card::before {
+    padding: 9px 14px;
+    font-size: 14px;
+  }
+
+  .confirm-text {
+    padding: 12px 14px 2px;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .confirm-actions {
+    padding: 10px 14px 12px;
+  }
+
+  .confirm-actions .action-button {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+}
+
 @media (max-width: 900px) and (orientation: portrait) {
   .app.use-3d .side,
   .app.use-3d .instant-side {
@@ -2582,6 +2780,17 @@ body {
 
   .app.use-3d .palette {
     gap: 5px;
+  }
+}
+
+/* R45 末置覆盖：3D 场景样式在后面把 board-viewport 重置成全屏，这里再收进侧栏左侧 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .app.use-3d .board-viewport {
+    left: 0;
+    top: 0;
+    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    width: auto;
+    height: 100%;
   }
 }
 

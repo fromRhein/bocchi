@@ -38,8 +38,10 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   // 右侧毛玻璃侧栏在桌面占 312px；手机改为底部抽屉
   const narrowScreen = (): boolean => window.innerWidth <= 900;
   const landscapeScreen = (): boolean => window.innerWidth > window.innerHeight;
+  // 手机短横屏由 CSS 直接把 canvas 限制在侧栏左侧，3D 不再自行扣除右侧
+  const shortLandscape = (): boolean => window.innerHeight <= 560 && landscapeScreen();
   const hudInsetRight = (): number =>
-    window.innerWidth > 900 ? 336 : narrowScreen() && landscapeScreen() ? 320 : 0;
+    shortLandscape() ? 0 : window.innerWidth > 900 ? 336 : narrowScreen() && landscapeScreen() ? 320 : 0;
   const hudInsetBottom = (): number =>
     narrowScreen() && !landscapeScreen() ? Math.min(window.innerHeight * 0.46, 380) : 0;
 
@@ -47,6 +49,14 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     scene?.destroy();
     scene = null;
     (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
+  };
+
+  let tutorialInsetTop = 0;
+
+  const syncTutorialInset = (): void => {
+    const tip = shortLandscape() ? document.querySelector<HTMLElement>(".tutorial-tip") : null;
+    tutorialInsetTop = tip === null ? 0 : Math.min(window.innerHeight * 0.52, tip.getBoundingClientRect().bottom + 6);
+    scene?.setTopInset(tutorialInsetTop);
   };
 
   const apply = (): void => {
@@ -118,6 +128,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         }
         handle.canvas.classList.add("scene3d-canvas");
         scene = handle;
+        syncTutorialInset();
         starting = false;
         (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = {
           info: () => scene?.info() ?? null,
@@ -146,7 +157,9 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     },
     setTutorialTarget(cell: { row: number; col: number } | null, arrow: string | null): void {
       tutorial = { cell, arrow };
+      syncTutorialInset();
       apply();
+      requestAnimationFrame(syncTutorialInset);
     },
     destroy(): void {
       disposed = true;

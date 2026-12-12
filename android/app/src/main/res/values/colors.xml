@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#c9a45e</color>
+    <color name="colorPrimaryDark">#15130f</color>
+    <color name="colorAccent">#e6c77f</color>
+    <color name="bocchiBackground">#090b0d</color>
+</resources>

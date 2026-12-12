@@ -1732,6 +1732,28 @@ function quitTutorial(): void {
   exitToLauncher();
 }
 
+/** 安卓系统返回：教学直接退出，抽签页回启动器，对局先确认。 */
+async function handleSystemBack(): Promise<void> {
+  if (tutorialActive) {
+    quitTutorial();
+    return;
+  }
+  if (match.phase === "draw") {
+    exitToLauncher();
+    return;
+  }
+  const ok = await openConfirmDialog("确定要退出对局吗？当前进度会丢失。");
+  if (!ok) return;
+  if (onlineSession !== null) leaveOnlineGame("已离开联机对局");
+  exitToLauncher();
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent || event.origin !== window.location.origin) return;
+  const data = event.data as { type?: unknown } | null;
+  if (data?.type === "bocchi:back") void handleSystemBack();
+});
+
 /** 教学完成后的收尾弹窗 */
 function finishTutorial(): void {
   tutorialActive = false;
