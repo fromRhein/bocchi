@@ -942,12 +942,12 @@ export async function mountScene3D(
       panX = 0;
       panZ = 0;
     } else if (options.clampPanToBoard) {
-      // 原生浮层：镜头中心收在棋盘内；最远处再让出一格，保证棋盘边缘完整可见
+      // 原生浮层：镜头中心收在棋盘内；最远处再让出四格，保证棋盘边缘和外围完整可见
       const boardHalfX = (model.cols * CELL) / 2;
       const boardHalfZ = (model.rows * CELL) / 2;
       const croppedX = boardHalfX - halfW;
       const croppedZ = boardHalfZ - halfH;
-      const reveal = CELL * 0.9;
+      const reveal = CELL * 4;
       const maxCenterX = croppedX > 0.01 ? croppedX + reveal : 0;
       const maxCenterZ = croppedZ > 0.01 ? croppedZ + reveal : 0;
       panX = clamp(panX, -maxCenterX - shiftX, maxCenterX - shiftX);

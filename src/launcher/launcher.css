@@ -472,10 +472,10 @@ html.native-app .github-link {
   bottom: 8px;
 }
 
-/* R48：Android 原生启动器不再摇背景，图片静止并略微下移。 */
+/* R48：Android 原生启动器不再摇背景，图片静止并垂直居中。 */
 html.native-app .bg-image {
   inset: 0;
-  background-position: center -12%;
+  background-position: center center;
   transform: none;
   transition: none;
   will-change: auto;

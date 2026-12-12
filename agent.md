@@ -859,6 +859,13 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：tsc 0；`pnpm build` 0；Chromium 原生代理 915×412 与 800×360 启动器无溢出；设置卡 501.3×376 / 432×324（均 1.333），README 11px，主按钮真实鼠标点击可进对局（915 约 30.8s、800 9.7s，3D 初始化阻塞）；3D 拖拽下界 `panX=-18.516` 等于计算下界（inside true），棋盘左缘在屏幕 x≈111px；规则卡 501.3×376 / 432×324，正文 12.5px、内部滚动。按用户要求未重跑 88 步教学；宿主无 hypervisor，真机仍未安装验证。
 - **涉及文件**：`src/launcher/main.ts`、`src/launcher/launcher.css`、`src/style.css`、`src/three3d/scene3d.ts`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`android/app/src/main/java/com/fromrhein/bocchi/MainActivity.java`。
 
+### 3.44 R49 安卓启动器居中背景、16:9 弹窗与四格平移
+
+- **启动器（仅 native）**：背景改为 `center center / cover`，人物垂直居中；不再做任何下移百分比。
+- **设置/规则弹窗（仅 native）**：卡片改 16:9，宽 `min(calc((100dvh - 36px) * 16 / 9), calc(100vw - 48px), 760px)`；设置左栏沿用 R48 的 4:3 推导宽度 `--r48-left-width = (min((dvh - 36) * 4 / 3, vw - 48, 560) - 38) * 0.6`，只有右侧 README 列加宽；规则弹窗同 16:9。
+- **3D 平移**：原生最远边界由 `reveal = CELL * 0.9` 改为 `CELL * 4`，边缘额外让出四格。
+- **打包**：按用户要求只执行 `pnpm build`、`cap sync android`、Gradle `assembleDebug`（BUILD SUCCESSFUL），未跑单测、浏览器探针或教学；真机未安装。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -916,3 +923,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R46 | 恢复开场黑幕与制作者、启动器重力视差与缩小选项、加载页共享背景；侧栏收窄并撑满、3D 让位，教学顶部预留锁定不再自动缩放；聊天触摸拖动修复；web/win/android 同步高音质 v0.1–v0.3；88 步教学 915×412/800×360 全绿、tsc/test/build 通过，真机待验证 |
 | R47 | 安卓原生浮层 HUD：2D/3D 侧栏改绝对定位、宽度随视口、去掉整列黑底，棋盘/3D 让位；标题页选项下移、品牌上移、间距与宽度调整；曾加倾斜兜底，R48 取消 |
 | R48 | 仅安卓：启动器改静止背景（center -12%，删除传感器与 ambient）、3D 平移限制在棋盘内并让出一格、设置/规则弹窗改 4:3 且更小（README 11px、其余字号不变）；设置主按钮真实点击可进对局；未重跑教学、真机待验证 |
+| R49 | 仅安卓：启动器背景人物垂直居中；设置/规则弹窗改 16:9，左栏保持原宽、README 加宽；3D 平移边缘再让出 4 格；只构建 APK，未跑验证 |
