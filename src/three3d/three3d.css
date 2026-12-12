@@ -48,7 +48,7 @@
   .app.use-3d .board-viewport {
     left: 0;
     top: 0;
-    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    right: calc(var(--r46-side, 282px) + 12px);
     width: auto;
     height: 100%;
   }

@@ -51,12 +51,26 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
   };
 
+  // 教学期间固定预留一块顶部空间；每步提示文案高度不同，但不再重算 fit，避免棋盘自动缩放
   let tutorialInsetTop = 0;
+  let tutorialInsetLocked = false;
 
   const syncTutorialInset = (): void => {
-    const tip = shortLandscape() ? document.querySelector<HTMLElement>(".tutorial-tip") : null;
-    tutorialInsetTop = tip === null ? 0 : Math.min(window.innerHeight * 0.52, tip.getBoundingClientRect().bottom + 6);
-    scene?.setTopInset(tutorialInsetTop);
+    if (!shortLandscape()) {
+      if (tutorialInsetTop !== 0) {
+        tutorialInsetTop = 0;
+        scene?.setTopInset(0);
+      }
+      return;
+    }
+    const tip = document.querySelector<HTMLElement>(".tutorial-tip");
+    // 普通对局没有提示时完全不预留；教学第一次出现提示后锁定固定值
+    if (tip === null && !tutorialInsetLocked) return;
+    tutorialInsetLocked = true;
+    const reserve = Math.min(window.innerHeight * 0.52, 152);
+    if (reserve === tutorialInsetTop) return;
+    tutorialInsetTop = reserve;
+    scene?.setTopInset(reserve);
   };
 
   const apply = (): void => {

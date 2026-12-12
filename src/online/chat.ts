@@ -49,6 +49,9 @@ export function mountChat(session: OnlineSession): ChatHandle {
   let dragging = false;
   head.addEventListener("pointerdown", (event) => {
     if (event.target === toggle) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    // 触摸时阻止浏览器把手势解释成页面滚动，否则 pointermove 会被取消
+    event.preventDefault();
     const rect = root.getBoundingClientRect();
     dragX = event.clientX - rect.left;
     dragY = event.clientY - rect.top;
@@ -57,18 +60,23 @@ export function mountChat(session: OnlineSession): ChatHandle {
   });
   head.addEventListener("pointermove", (event) => {
     if (!dragging) return;
+    event.preventDefault();
     const left = Math.max(6, Math.min(window.innerWidth - root.offsetWidth - 6, event.clientX - dragX));
-    const top = Math.max(6, Math.min(window.innerHeight - 40, event.clientY - dragY));
+    const top = Math.max(6, Math.min(window.innerHeight - root.offsetHeight - 6, event.clientY - dragY));
     root.style.left = left + "px";
     root.style.top = top + "px";
     root.style.right = "auto";
     root.style.bottom = "auto";
   });
-  const stopDrag = (): void => {
+  const stopDrag = (event: PointerEvent): void => {
     dragging = false;
+    if (head.hasPointerCapture(event.pointerId)) head.releasePointerCapture(event.pointerId);
   };
   head.addEventListener("pointerup", stopDrag);
   head.addEventListener("pointercancel", stopDrag);
+  head.addEventListener("lostpointercapture", () => {
+    dragging = false;
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

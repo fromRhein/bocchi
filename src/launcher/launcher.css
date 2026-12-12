@@ -34,9 +34,12 @@ body { user-select: none; }
 .bg-image {
   inset: -3.5%;
   background: var(--bg-image) center / cover no-repeat;
-  transform: translate3d(calc(var(--mx, 0) * -13px), calc(var(--my, 0) * -9px), 0) scale(1.07);
-  transition: transform 0.5s cubic-bezier(0.22, 0.61, 0.36, 1);
+  transform: translate3d(calc(var(--mx, 0) * -20px), calc(var(--my, 0) * -14px), 0) scale(1.07);
+  transition: transform 0.42s cubic-bezier(0.22, 0.61, 0.36, 1);
   will-change: transform;
+}
+@media (pointer: coarse) {
+  .bg-image { transition-duration: 0.16s; transition-timing-function: linear; }
 }
 .bg-shade {
   background:
@@ -293,8 +296,10 @@ body { user-select: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bg-image, .brand, .mode-button, .mode-face, .glow { transition: none; animation: none; }
-  .intro { animation-duration: 0.01s; }
-  .intro-inner { animation-duration: 0.01s; }
+  /* 减少动态也要让黑幕和制作者完整出现，不能一闪而过 */
+  .intro { animation: intro-out 4.8s linear forwards; }
+  .intro-inner { animation: intro-hold 4.8s ease forwards; }
+  .intro-avatar, .intro-line { animation-duration: 0.01s; }
 }
 
 
@@ -315,10 +320,10 @@ body { user-select: none; }
 /* ---------- R45：安卓横屏：保留双列，压缩纵向占用 ---------- */
 @media (orientation: landscape) and (max-height: 560px) {
   .stage {
-    grid-template-columns: minmax(0, 1fr) minmax(290px, 42vw);
-    gap: clamp(16px, 4vw, 42px);
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 38vw);
+    gap: clamp(14px, 3vw, 32px);
     align-content: stretch;
-    padding: 16px clamp(20px, 4vw, 48px);
+    padding: 14px clamp(16px, 3vw, 36px);
   }
 
   .brand {
@@ -340,14 +345,14 @@ body { user-select: none; }
   .modes {
     justify-self: end;
     align-self: center;
-    max-width: 340px;
-    gap: 10px;
+    max-width: 288px;
+    gap: 7px;
     padding-bottom: 0;
   }
 
   .mode-button {
-    height: clamp(58px, 18vh, 70px);
-    border-radius: 16px;
+    height: clamp(48px, 13vh, 56px);
+    border-radius: 14px;
   }
 
   .mode-edge {
@@ -356,24 +361,24 @@ body { user-select: none; }
   }
 
   .mode-face {
-    border-radius: 16px;
+    border-radius: 14px;
   }
 
   .mode-label {
-    font-size: 18px;
-    letter-spacing: 0.26em;
-    text-indent: 0.26em;
+    font-size: 15.5px;
+    letter-spacing: 0.24em;
+    text-indent: 0.24em;
   }
 
   .tutorial-button {
-    height: 34px;
-    gap: 10px;
+    height: 29px;
+    gap: 8px;
   }
 
   .tutorial-label {
-    font-size: 12px;
-    letter-spacing: 0.3em;
-    text-indent: 0.3em;
+    font-size: 11px;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
   }
 
   .github-link {

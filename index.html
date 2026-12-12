@@ -70,9 +70,32 @@
           linear-gradient(180deg, #0d100f 0%, #090b0d 62%, #060708 100%);
         transition: opacity 0.42s ease, transform 0.42s ease;
       }
+      .boot-bg {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center 42%;
+        opacity: 0.42;
+        filter: saturate(0.82) brightness(0.68);
+        pointer-events: none;
+      }
+      #boot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        background:
+          radial-gradient(circle at 36% 30%, rgba(92, 103, 78, 0.1), transparent 46%),
+          linear-gradient(180deg, rgba(7, 9, 8, 0.42) 0%, rgba(6, 8, 7, 0.7) 100%);
+        pointer-events: none;
+      }
       #boot::before {
         content: "";
         position: absolute;
+        z-index: 1;
         inset: -12%;
         background:
           radial-gradient(ellipse at 20% 70%, rgba(126, 134, 111, 0.08), transparent 55%),
@@ -87,6 +110,7 @@
       }
       .boot-card {
         position: relative;
+        z-index: 2;
         width: min(430px, 88vw);
         padding: 26px 26px 20px;
         border: 1px solid rgba(218, 207, 177, 0.22);
@@ -236,6 +260,7 @@
   </head>
   <body>
     <div id="boot" role="status" aria-live="polite" aria-busy="true">
+      <img class="boot-bg" src="./launcher/beautiful-everyday.jpg" alt="" aria-hidden="true" />
       <div class="boot-card">
         <p class="boot-kicker">BOCCHI · FIELD ASSEMBLY</p>
         <h1 class="boot-title">正在部署战场</h1>

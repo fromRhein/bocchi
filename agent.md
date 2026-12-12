@@ -833,6 +833,16 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **构建与安装**：`JAVA_HOME` 指向 JDK 21、`ANDROID_HOME` 指向 SDK；`cd android && ./gradlew.bat assembleDebug`，产物 `android/app/build/outputs/apk/debug/app-debug.apk`。安装用 `adb install -r ...`，或把 APK 拷到手机允许未知来源安装。本机工具链在 `.tmp/android-toolchain/`，`android/local.properties` 不入库。
 - **验证边界（R45）**：Chromium 915×412 / 800×360 的启动器与 88 步教学已跑通，第 3 步真实点击可推进，3D 棋盘避让与按钮尺寸正常；APK 已用 aapt2 确认包名、版本、minSdk 23、targetSdk 35 与横屏 Activity。宿主无 hypervisor，TCG 模拟器在本机无法启动（QEMU 0xC0000005），因此 R45 尚未在模拟器/真机安装；真机验证需连 USB 调试后安装。
 
+### 3.41 R46 启动器/加载页/侧栏/教学缩放/高音质音乐
+
+- **开场与视差（src/launcher/main.ts、src/launcher/launcher.css）**：开场黑幕每次页面加载都完整播一次，不再被 sessionStorage 跳过；jingle 固定 3.8s 后播；启动器同时接 pointermove 与 DeviceOrientationEvent，手机倾斜时背景与按钮轻微位移；短横屏选项缩到 288px 宽、按钮 48–56px 高，教程入口 29px。
+- **加载页（index.html）**：`#boot` 增加 `launcher/beautiful-everyday.jpg` 背景（object-fit cover、opacity .42），深色径向/纵向遮罩压暗，加载卡 z-index 2；首屏不再只有纯色。
+- **侧栏与 3D 棋盘（src/style.css、src/three3d/three3d.css、src/ui/view3d.ts）**：短横屏侧栏收窄为 `--r46-side: clamp(236px,31vw,282px)` 并撑满 `100dvh`，3D 画布同步让出侧栏宽度，底部黑带消失；教学 3D 顶部预留固定为 `min(innerHeight*0.52,152)` 并锁定，步骤切换时不再重算 fit/自动缩放，只能手动缩放。
+- **聊天气泡（src/online/chat.ts、src/online/online.css）**：标题栏 `touch-action:none`，pointerdown/pointermove `preventDefault`，按元素实际宽高 clamp，修复手机触摸拖动被页面滚动接管。
+- **音乐（public/audio/music）**：用用户替换后的 `music/v0.1–v0.3` 覆盖同名 web 资源，v0.4 与 bocchi.mp3 保持不变；web/win 只替换文件，Android 重新 sync 打包。
+- **验证**：tsc 0；155 passed / 2 skipped；build 0；Chromium 915×412/800×360 启动器无溢出、侧栏满高、教学提示不遮棋盘；88 步教学两尺寸全绿，done「教学完成」、回 launcher、errors []，教学 fit 分别固定 109.06/119.12、topInset 固定 152，步骤间不再自动缩放；加载页背景截图 `.tmp/r46-boot-final.png`；开场截图 `.tmp/r46-intro-915x412.png`。真机/模拟器仍受宿主无 hypervisor 限制，未安装验证。
+- **涉及文件**：`src/launcher/main.ts`、`src/launcher/launcher.css`、`index.html`、`src/online/chat.ts`、`src/online/online.css`、`src/style.css`、`src/three3d/three3d.css`、`src/ui/view3d.ts`、`public/audio/music/*.mp3`、`agent.md`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -887,3 +897,4 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R44 | 教学 80→85 步重排：补给链条、要塞十字通道、20–24 步观察顺序、炮兵转向、毒气蔓延与单位/铁路效果，蓝方脚本音效即时排空；规则与确认弹窗统一深色金边；启动器改 iframe 壳层，父文档持有唯一 MusicPlayer，本地/教学/联机退出只卸载 iframe，音乐 currentTime 连续且音量 30%↔100%，直接打开对局页仍兼容；155 单测 / 构建 / 85 步独立教学 / 壳层 E2E / 3D 探针全过 |
 | R44.1 | 教学 85→88：补要塞保护要塞实操（第 23 步选要塞、第 24 步在旧要塞旁建第二座、蓝方再开炮被挡、第 25 步观察第一座仍 1 血），讲清编号更大/保护者须补给/只防炮击；蓝方 B9 再开火、B10 建步兵；155 单测 / 构建 / 88 步教学全过 |
 | R45 | 安卓横屏移植（Capacitor 7.6.11）：新增 `android/` 工程与 `com.fromrhein.bocchi`；native 入口重定向到 launcher；沉浸式全屏、刘海 `NEVER`、系统返回键桥接；短横屏 CSS（启动器双列、侧栏 248–304px、按钮 38px）、教学提示避开 HUD、3D 相机 topInset + 水平让位；替换应用图标与深色启动主题；`versionCode 4 / 0.4.0`，APK 构建；Chromium 915×412 / 800×360 与 88 步教学通过，真机待验证 |
+| R46 | 恢复开场黑幕与制作者、启动器重力视差与缩小选项、加载页共享背景；侧栏收窄并撑满、3D 让位，教学顶部预留锁定不再自动缩放；聊天触摸拖动修复；web/win/android 同步高音质 v0.1–v0.3；88 步教学 915×412/800×360 全绿、tsc/test/build 通过，真机待验证 |

@@ -2588,21 +2588,25 @@ body {
     padding: 0;
   }
 
+  .app {
+    --r46-side: clamp(236px, 31vw, 282px);
+  }
+
   .layout {
     gap: 8px;
     align-items: stretch;
   }
 
   .board-viewport {
-    width: calc(100vw - 320px);
+    width: calc(100vw - var(--r46-side) - 28px);
     height: calc(100dvh - 8px);
   }
 
   .side,
   .instant-side {
-    width: clamp(248px, 37vw, 304px);
+    width: var(--r46-side);
     max-height: calc(100dvh - 12px);
-    gap: 6px;
+    gap: 5px;
     overflow-y: auto;
     scrollbar-width: thin;
   }
@@ -2679,7 +2683,7 @@ body {
   .app.use-3d .board-viewport {
     left: 0;
     top: 0;
-    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    right: calc(var(--r46-side) + 12px);
     width: auto;
     height: 100%;
   }
@@ -2688,10 +2692,11 @@ body {
   .app.use-3d .instant-side {
     top: 6px;
     right: 6px;
-    width: clamp(248px, 37vw, 304px);
+    width: var(--r46-side);
+    height: calc(100dvh - 12px);
     max-height: calc(100dvh - 12px);
     padding: 7px;
-    gap: 6px;
+    gap: 5px;
     border-radius: 12px;
   }
 
@@ -2788,7 +2793,7 @@ body {
   .app.use-3d .board-viewport {
     left: 0;
     top: 0;
-    right: calc(clamp(248px, 37vw, 304px) + 12px);
+    right: calc(var(--r46-side) + 12px);
     width: auto;
     height: 100%;
   }
