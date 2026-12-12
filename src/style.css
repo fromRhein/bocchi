@@ -3174,3 +3174,92 @@ html.native-app .app.use-3d .message {
   line-height: 1.4;
 }
 
+/* ---------- R48：仅 Android 原生 App 的设置/规则弹窗收小 ----------
+   卡片固定 4:3；左侧设置字号不变，README 字号单独缩小。 */
+html.native-app .match-overlay:has(.match-card.draw) {
+  padding: 10px 16px;
+}
+
+html.native-app .match-card.draw {
+  width: min(calc((100dvh - 36px) * 4 / 3), calc(100vw - 48px), 560px);
+  height: auto;
+  max-height: calc(100dvh - 36px);
+  aspect-ratio: 4 / 3;
+  padding: 10px 14px 8px;
+  gap: 5px;
+}
+
+html.native-app .match-card.draw .match-columns {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+html.native-app .match-card.draw .match-left {
+  gap: 5px;
+  padding-right: 10px;
+  padding-bottom: 0;
+}
+
+html.native-app .match-card.draw .mode-button,
+html.native-app .match-card.draw .seg-button {
+  padding: 2px 5px;
+}
+
+html.native-app .match-card.draw .config-row {
+  margin: 0;
+  gap: 6px;
+}
+
+html.native-app .match-card.draw .config-slider {
+  min-width: 56px;
+}
+
+html.native-app .match-card.draw .action-button {
+  min-height: 28px;
+  padding: 3px 8px;
+}
+
+html.native-app .match-card.draw .action-button.primary {
+  min-height: 30px;
+  padding: 4px 12px;
+}
+
+html.native-app .match-card.draw .match-footer {
+  padding-top: 5px;
+}
+
+html.native-app .match-card.draw .match-readme {
+  padding-left: 10px;
+}
+
+html.native-app .match-card.draw .match-readme-title {
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+
+html.native-app .match-card.draw .match-readme-body {
+  font-size: 11px;
+  line-height: 1.55;
+  padding-right: 3px;
+}
+
+html.native-app .rules-overlay {
+  padding: 10px 16px;
+}
+
+html.native-app .rules-card {
+  width: min(calc((100dvh - 36px) * 4 / 3), calc(100vw - 48px), 560px);
+  height: auto;
+  max-height: calc(100dvh - 36px);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+}
+
+html.native-app .rules-head {
+  padding: 8px 12px;
+}
+
+html.native-app .rules-body {
+  padding: 7px 12px 10px;
+}
+

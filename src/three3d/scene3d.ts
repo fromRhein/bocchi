@@ -22,6 +22,8 @@ export interface SceneCallbacks {
 export interface SceneOptions {
   insetRight?: () => number;
   insetBottom?: () => number;
+  /** 原生浮层：平移时镜头不越过棋盘边缘，避免棋盘整体移出画面 */
+  clampPanToBoard?: boolean;
 }
 
 export interface SceneHandle {
@@ -932,19 +934,30 @@ export async function mountScene3D(
     const elev = Math.PI / 2 - t * ((38 * Math.PI) / 180);
     const halfH = dist * Math.tan((FOV * Math.PI) / 360);
     const halfW = halfH * aspect;
-    const limitX = Math.max(0, (model.cols * CELL) / 2 + CELL * 0.2 - halfW * 0.72);
-    const limitZ = Math.max(0, (model.rows * CELL) / 2 + CELL * 0.2 - halfH * 0.72);
-    if (t <= 0.02) {
-      panX = 0;
-      panZ = 0;
-    } else {
-      panX = clamp(panX, -limitX, limitX);
-      panZ = clamp(panZ, -limitZ, limitZ);
-    }
     // 首屏棋盘居中于未被 HUD 和教学提示遮挡的区域
     const worldPerPixel = (2 * dist * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, hostHeight);
     const shiftX = (hudInsetRight() / 2) * worldPerPixel;
     const shiftZ = ((hudInsetBottom() - topInset) / 2) * worldPerPixel;
+    if (t <= 0.02) {
+      panX = 0;
+      panZ = 0;
+    } else if (options.clampPanToBoard) {
+      // 原生浮层：镜头中心收在棋盘内；最远处再让出一格，保证棋盘边缘完整可见
+      const boardHalfX = (model.cols * CELL) / 2;
+      const boardHalfZ = (model.rows * CELL) / 2;
+      const croppedX = boardHalfX - halfW;
+      const croppedZ = boardHalfZ - halfH;
+      const reveal = CELL * 0.9;
+      const maxCenterX = croppedX > 0.01 ? croppedX + reveal : 0;
+      const maxCenterZ = croppedZ > 0.01 ? croppedZ + reveal : 0;
+      panX = clamp(panX, -maxCenterX - shiftX, maxCenterX - shiftX);
+      panZ = clamp(panZ, -maxCenterZ - shiftZ, maxCenterZ - shiftZ);
+    } else {
+      const limitX = Math.max(0, (model.cols * CELL) / 2 + CELL * 0.2 - halfW * 0.72);
+      const limitZ = Math.max(0, (model.rows * CELL) / 2 + CELL * 0.2 - halfH * 0.72);
+      panX = clamp(panX, -limitX, limitX);
+      panZ = clamp(panZ, -limitZ, limitZ);
+    }
     camera.position.set(panX + shiftX, Math.sin(elev) * dist, panZ + shiftZ + Math.cos(elev) * dist);
     camera.up.set(0, 0, -1);
     camera.lookAt(panX + shiftX, 0, panZ + shiftZ);

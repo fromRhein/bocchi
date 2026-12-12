@@ -471,3 +471,17 @@ html.native-app .github-link {
   left: 16px;
   bottom: 8px;
 }
+
+/* R48：Android 原生启动器不再摇背景，图片静止并略微下移。 */
+html.native-app .bg-image {
+  inset: 0;
+  background-position: center -12%;
+  transform: none;
+  transition: none;
+  will-change: auto;
+}
+
+html.native-app .brand,
+html.native-app .mode-button {
+  transform: none;
+}

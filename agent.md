@@ -843,6 +843,22 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 - **验证**：tsc 0；155 passed / 2 skipped；build 0；Chromium 915×412/800×360 启动器无溢出、侧栏满高、教学提示不遮棋盘；88 步教学两尺寸全绿，done「教学完成」、回 launcher、errors []，教学 fit 分别固定 109.06/119.12、topInset 固定 152，步骤间不再自动缩放；加载页背景截图 `.tmp/r46-boot-final.png`；开场截图 `.tmp/r46-intro-915x412.png`。真机/模拟器仍受宿主无 hypervisor 限制，未安装验证。
 - **涉及文件**：`src/launcher/main.ts`、`src/launcher/launcher.css`、`index.html`、`src/online/chat.ts`、`src/online/online.css`、`src/style.css`、`src/three3d/three3d.css`、`src/ui/view3d.ts`、`public/audio/music/*.mp3`、`agent.md`。
 
+### 3.42 R47 安卓原生浮层 HUD
+
+- **仅 native 生效**：所有新规则都要求 `html.native-app`，桌面版和网页版仍走 R46 的布局，避免把桌面窗口的形变带进手机。
+- **2D/3D 统一浮层**：对局区铺满视口，右侧 HUD 改为 `position:absolute`、`top/right:8px`、宽 `clamp(208px,27vw,248px)`、高度自适应、毛玻璃背景，不再是一整列不透明黑底；棋盘与 HUD 外缘保留约 26px 重叠，3D 画布不再从 right 截断。
+- **标题页**：右侧选项整体下移、左侧品牌上移，选项宽度 `clamp(208px,30vw,252px)`、间距 18px，按钮外扩阴影收紧，避免相邻按钮视觉叠在一起。
+- **倾斜**：R47 曾用 DeviceOrientation + MainActivity 加速度计 `window.bocchiTilt` 兜底；R48 按用户要求取消传感器，改为固定背景。
+
+### 3.43 R48 原生启动器、棋盘平移边界与 4:3 弹窗
+
+- **启动器（仅 native）**：删除传感器、`window.bocchiTilt` 与 ambient 漂移，背景图固定为 `center -12% / cover`（负百分比让 cover 后高于容器的人物再下移）、无 transform/transition，品牌与按钮也取消倾斜；网页端 pointermove 与 DeviceOrientation 视差保留。`MainActivity` 同步删除加速度计监听，回到纯沉浸式壳。
+- **3D 平移边界**：`SceneOptions.clampPanToBoard` 在 native 下启用；`updateCamera` 用视锥半宽/半高算出镜头中心允许范围，并把 HUD 水平偏移、教学 topInset 计入，拖拽/缩放后 `panX/panZ` 不会越过棋盘外缘导致整盘移出画面；到边界后再让出 `reveal = CELL * 0.9`（约一格），棋盘外框完整可见。桌面仍用旧限制公式。
+- **设置弹窗（仅 native）**：4:3 卡片，宽 `min(calc((100dvh - 36px) * 4 / 3), calc(100vw - 48px), 560px)`、`aspect-ratio: 4 / 3`、`max-height: calc(100dvh - 36px)`；周边 padding 10/16，内边距 10/14/8、gap 5；左栏 1.5fr、README 1fr；左栏 gap 5、右 padding 10，主按钮 30px、普通按钮 28px；README 标题与正文 11px，其余字号 12/12.5/16px 不变。
+- **规则弹窗（仅 native）**：与设置弹窗同一 4:3 公式与 560px 上限，`aspect-ratio: 4 / 3`、`overflow: hidden`；头/身 padding 收紧，正文 12.5px、正文区内部滚动。
+- **验证**：tsc 0；`pnpm build` 0；Chromium 原生代理 915×412 与 800×360 启动器无溢出；设置卡 501.3×376 / 432×324（均 1.333），README 11px，主按钮真实鼠标点击可进对局（915 约 30.8s、800 9.7s，3D 初始化阻塞）；3D 拖拽下界 `panX=-18.516` 等于计算下界（inside true），棋盘左缘在屏幕 x≈111px；规则卡 501.3×376 / 432×324，正文 12.5px、内部滚动。按用户要求未重跑 88 步教学；宿主无 hypervisor，真机仍未安装验证。
+- **涉及文件**：`src/launcher/main.ts`、`src/launcher/launcher.css`、`src/style.css`、`src/three3d/scene3d.ts`、`src/ui/view3d.ts`、`src/ui/instant3d.ts`、`android/app/src/main/java/com/fromrhein/bocchi/MainActivity.java`。
+
 ### 3.11 版本记录
 
 > 本表是 agent.md 自己的开发日志；`rules.md` 从 2026-11-29 起不再使用版本号，早期行中的「规则书 vN」只作历史记录。
@@ -898,3 +914,5 @@ GameState { board, boardRows, currentPlayer, turnUsed, demolitionUsed, firedArti
 | R44.1 | 教学 85→88：补要塞保护要塞实操（第 23 步选要塞、第 24 步在旧要塞旁建第二座、蓝方再开炮被挡、第 25 步观察第一座仍 1 血），讲清编号更大/保护者须补给/只防炮击；蓝方 B9 再开火、B10 建步兵；155 单测 / 构建 / 88 步教学全过 |
 | R45 | 安卓横屏移植（Capacitor 7.6.11）：新增 `android/` 工程与 `com.fromrhein.bocchi`；native 入口重定向到 launcher；沉浸式全屏、刘海 `NEVER`、系统返回键桥接；短横屏 CSS（启动器双列、侧栏 248–304px、按钮 38px）、教学提示避开 HUD、3D 相机 topInset + 水平让位；替换应用图标与深色启动主题；`versionCode 4 / 0.4.0`，APK 构建；Chromium 915×412 / 800×360 与 88 步教学通过，真机待验证 |
 | R46 | 恢复开场黑幕与制作者、启动器重力视差与缩小选项、加载页共享背景；侧栏收窄并撑满、3D 让位，教学顶部预留锁定不再自动缩放；聊天触摸拖动修复；web/win/android 同步高音质 v0.1–v0.3；88 步教学 915×412/800×360 全绿、tsc/test/build 通过，真机待验证 |
+| R47 | 安卓原生浮层 HUD：2D/3D 侧栏改绝对定位、宽度随视口、去掉整列黑底，棋盘/3D 让位；标题页选项下移、品牌上移、间距与宽度调整；曾加倾斜兜底，R48 取消 |
+| R48 | 仅安卓：启动器改静止背景（center -12%，删除传感器与 ambient）、3D 平移限制在棋盘内并让出一格、设置/规则弹窗改 4:3 且更小（README 11px、其余字号不变）；设置主按钮真实点击可进对局；未重跑教学、真机待验证 |

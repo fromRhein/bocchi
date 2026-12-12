@@ -59,7 +59,7 @@ let sensorActive = false;
 window.addEventListener(
   "pointermove",
   (event) => {
-    if (reduced || sensorActive) return;
+    if (reduced || sensorActive || nativeApp) return;
     const mx = (event.clientX / window.innerWidth) * 2 - 1;
     const my = (event.clientY / window.innerHeight) * 2 - 1;
     root.style.setProperty("--mx", mx.toFixed(3));
@@ -68,7 +68,7 @@ window.addEventListener(
   { passive: true },
 );
 
-// 网页仍保留原来的设备方向视差；Android 原生改用下面更稳的通道
+// 网页保留设备方向视差；Android 原生不启用传感器，背景固定
 if (!nativeApp && "DeviceOrientationEvent" in window) {
   window.addEventListener(
     "deviceorientation",
@@ -86,102 +86,6 @@ if (!nativeApp && "DeviceOrientationEvent" in window) {
   );
 }
 
-// Android 原生：不因系统「减少动画」直接停掉；先请求权限，再同时监听方向/运动，
-// 最后还有 MainActivity 的加速度计通过 window.bocchiTilt 兜底。
-if (nativeApp) {
-  const clampParallax = (value: number): number => Math.max(-1, Math.min(1, value));
-  const screenAngle = (): number => {
-    const orientation = window.screen.orientation;
-    if (orientation !== undefined && typeof orientation.angle === "number") return orientation.angle;
-    const legacy = (window as Window & { orientation?: number }).orientation;
-    return typeof legacy === "number" ? legacy : 0;
-  };
-  const applyVisual = (mx: number, my: number): void => {
-    sensorActive = true;
-    root.style.setProperty("--mx", clampParallax(mx).toFixed(3));
-    root.style.setProperty("--my", clampParallax(my).toFixed(3));
-  };
-
-  let nativeTiltSeen = false;
-  let ambientFrame = 0;
-  let ambientStart = 0;
-  const markTiltSeen = (): void => {
-    nativeTiltSeen = true;
-    if (ambientFrame !== 0) {
-      window.cancelAnimationFrame(ambientFrame);
-      ambientFrame = 0;
-    }
-  };
-  const setTilt = (mx: number, my: number): void => {
-    markTiltSeen();
-    const angle = ((screenAngle() % 360) + 360) % 360;
-    if (angle === 90) applyVisual(my, -mx);
-    else if (angle === 270) applyVisual(-my, mx);
-    else if (angle === 180) applyVisual(-mx, -my);
-    else applyVisual(mx, my);
-  };
-
-  // 网页事件：以启动时读数为基准，避免一进页面就因握持角度整块背景跳走
-  let orientationBase: { beta: number; gamma: number } | null = null;
-  const onOrientation = (event: Event): void => {
-    const orientation = event as DeviceOrientationEvent;
-    if (orientation.beta === null || orientation.gamma === null) return;
-    if (orientationBase === null) {
-      orientationBase = { beta: orientation.beta, gamma: orientation.gamma };
-      return;
-    }
-    setTilt((orientation.gamma - orientationBase.gamma) / 32, (orientation.beta - orientationBase.beta) / 45);
-  };
-  let orientationAttached = false;
-  const attachOrientation = (): void => {
-    if (orientationAttached) return;
-    orientationAttached = true;
-    window.addEventListener("deviceorientation", onOrientation, { passive: true });
-    window.addEventListener("deviceorientationabsolute", onOrientation, { passive: true });
-  };
-  const orientationCtor = (window as Window & {
-    DeviceOrientationEvent?: { requestPermission?: () => Promise<string> };
-  }).DeviceOrientationEvent;
-  if ("DeviceOrientationEvent" in window) {
-    // Android WebView 通常不需要授权，先挂上；首次触摸再请求一次，兼容 iOS 风格实现
-    attachOrientation();
-    if (typeof orientationCtor?.requestPermission === "function") {
-      const askPermission = (): void => {
-        void orientationCtor.requestPermission?.().then((state) => {
-          if (state === "granted") attachOrientation();
-        }).catch(() => {
-          // 拒绝就交给原生加速度计与 ambient 兜底
-        });
-      };
-      window.addEventListener("pointerdown", askPermission, { once: true, passive: true });
-    }
-  }
-
-  // MainActivity 的加速度计：单位 m/s²，先校零，再交给同一套屏幕方向旋转
-  let accelBase: { x: number; y: number } | null = null;
-  (window as Window & { bocchiTilt?: (x: number, y: number) => void }).bocchiTilt = (x, y) => {
-    const normalizedX = x / 4.9;
-    const normalizedY = y / 4.9;
-    if (accelBase === null) {
-      accelBase = { x: normalizedX, y: normalizedY };
-      return;
-    }
-    setTilt(normalizedX - accelBase.x, normalizedY - accelBase.y);
-  };
-
-  // 传感器完全不可用时给一个很轻的呼吸式漂移，至少让背景是活的
-  window.setTimeout(() => {
-    if (nativeTiltSeen) return;
-    ambientStart = performance.now();
-    const tick = (now: number): void => {
-      if (nativeTiltSeen) return;
-      const t = (now - ambientStart) / 1000;
-      applyVisual(Math.sin(t * 0.42) * 0.22, Math.cos(t * 0.31) * 0.16);
-      ambientFrame = window.requestAnimationFrame(tick);
-    };
-    ambientFrame = window.requestAnimationFrame(tick);
-  }, 1400);
-}
 
 // 浏览器自动播放策略：第一次触摸/按键时解锁音频并补播
 const unlock = (): void => {

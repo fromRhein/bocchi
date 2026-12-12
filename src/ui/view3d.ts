@@ -145,7 +145,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         if (key === null) return;
         handlers.onHoverCell?.(parseKey(key));
       },
-    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom })
+    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom, clampPanToBoard: nativeApp() })
       .then((handle) => {
         if (disposed) {
           handle.destroy();

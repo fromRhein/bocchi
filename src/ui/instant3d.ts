@@ -68,7 +68,7 @@ export function mountInstant3D(
         handlers.onOrientation(facing as never);
       },
       onCancel: () => handlers.onAction("cancel"),
-    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom })
+    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom, clampPanToBoard: nativeApp() })
       .then((handle) => {
         if (disposed) {
           handle.destroy();
