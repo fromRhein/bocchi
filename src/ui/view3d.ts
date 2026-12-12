@@ -45,6 +45,18 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
   const hudInsetBottom = (): number =>
     narrowScreen() && !landscapeScreen() ? Math.min(window.innerHeight * 0.46, 380) : 0;
 
+  // Android 原生把 HUD 浮在棋盘上：镜头按卡片真实宽度收，并留 18px 给棋盘外框压边
+  const nativeApp = (): boolean => document.documentElement.classList.contains("native-app");
+  const nativeHudInsetRight = (): number => {
+    if (sidePanel === null) return 0;
+    const rect = sidePanel.getBoundingClientRect();
+    if (rect.width < 1) return 0;
+    return Math.max(0, window.innerWidth - rect.left - 18);
+  };
+  const effectiveHudInsetRight = (): number => (nativeApp() ? nativeHudInsetRight() : hudInsetRight());
+  let hudObserver: ResizeObserver | null = null;
+  let lastHudWidth = -1;
+
   const stop = (): void => {
     scene?.destroy();
     scene = null;
@@ -133,7 +145,7 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         if (key === null) return;
         handlers.onHoverCell?.(parseKey(key));
       },
-    }, { insetRight: hudInsetRight, insetBottom: hudInsetBottom })
+    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom })
       .then((handle) => {
         if (disposed) {
           handle.destroy();
@@ -142,6 +154,16 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
         }
         handle.canvas.classList.add("scene3d-canvas");
         scene = handle;
+        if (nativeApp() && sidePanel !== null && hudObserver === null && typeof ResizeObserver !== "undefined") {
+          lastHudWidth = sidePanel.getBoundingClientRect().width;
+          hudObserver = new ResizeObserver(() => {
+            const width = sidePanel.getBoundingClientRect().width;
+            if (Math.abs(width - lastHudWidth) < 1) return;
+            lastHudWidth = width;
+            scene?.resize();
+          });
+          hudObserver.observe(sidePanel);
+        }
         syncTutorialInset();
         starting = false;
         (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = {
@@ -178,6 +200,8 @@ export function mountGame3D(root: HTMLElement, handlers: GameHandlers): GameView
     destroy(): void {
       disposed = true;
       stop();
+      hudObserver?.disconnect();
+      hudObserver = null;
       disposeHud?.();
       app?.classList.remove("use-3d");
       app?.classList.remove("scene-booting");

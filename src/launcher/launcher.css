@@ -407,3 +407,67 @@ body { user-select: none; }
     font-size: 17px;
   }
 }
+
+/* ---------- R47：仅 Android 原生 App 的标题页 ----------
+   html.native-app 由入口内联脚本添加；桌面和网页保持原版布局。 */
+html.native-app .stage {
+  grid-template-columns: minmax(0, 1fr) minmax(190px, clamp(208px, 30vw, 252px));
+  align-items: stretch;
+  align-content: stretch;
+  gap: clamp(12px, 2.5vw, 22px);
+  padding: 12px clamp(16px, 3vw, 30px);
+}
+
+/* 左侧文字上移并左对齐，不再和右侧按钮垂直居中对齐 */
+html.native-app .brand {
+  align-self: start;
+  justify-self: start;
+  text-align: left;
+  padding-top: 0;
+}
+
+html.native-app .brand-title {
+  font-size: clamp(52px, 7.6vw, 92px);
+}
+
+html.native-app .brand-version {
+  margin-top: 8px;
+}
+
+/* 右侧选项整体下移，列宽随视口收缩；gap 和 mode-edge 一起收紧，避免按钮视觉粘连 */
+html.native-app .modes {
+  align-self: end;
+  justify-self: end;
+  width: 100%;
+  max-width: clamp(208px, 30vw, 252px);
+  gap: clamp(18px, 2.8vh, 22px);
+  padding-bottom: 6px;
+}
+
+html.native-app .mode-button {
+  height: auto;
+  min-height: clamp(48px, 13vh, 56px);
+  border-radius: 14px;
+}
+
+html.native-app .mode-edge {
+  inset: 4px -2px -3px;
+  border-radius: 16px;
+}
+
+html.native-app .mode-label {
+  font-size: clamp(15px, 3.9vw, 17px);
+}
+
+html.native-app .tutorial-button {
+  height: 28px;
+}
+
+html.native-app .tutorial-label {
+  font-size: 11px;
+}
+
+html.native-app .github-link {
+  left: 16px;
+  bottom: 8px;
+}

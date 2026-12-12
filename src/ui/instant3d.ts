@@ -35,6 +35,18 @@ export function mountInstant3D(
   const hudInsetBottom = (): number =>
     narrowScreen() && !landscapeScreen() ? Math.min(window.innerHeight * 0.46, 380) : 0;
 
+  // Android 原生 HUD 浮层：按卡片实际位置扣右侧留白
+  const nativeApp = (): boolean => document.documentElement.classList.contains("native-app");
+  const nativeHudInsetRight = (): number => {
+    if (sidePanel === null) return 0;
+    const rect = sidePanel.getBoundingClientRect();
+    if (rect.width < 1) return 0;
+    return Math.max(0, window.innerWidth - rect.left - 18);
+  };
+  const effectiveHudInsetRight = (): number => (nativeApp() ? nativeHudInsetRight() : hudInsetRight());
+  let hudObserver: ResizeObserver | null = null;
+  let lastHudWidth = -1;
+
   const apply = (): void => {
     app?.classList.toggle("use-3d", scene !== null);
     if (scene !== null) {
@@ -56,7 +68,7 @@ export function mountInstant3D(
         handlers.onOrientation(facing as never);
       },
       onCancel: () => handlers.onAction("cancel"),
-    }, { insetRight: hudInsetRight, insetBottom: hudInsetBottom })
+    }, { insetRight: effectiveHudInsetRight, insetBottom: hudInsetBottom })
       .then((handle) => {
         if (disposed) {
           handle.destroy();
@@ -65,6 +77,16 @@ export function mountInstant3D(
         }
         handle.canvas.classList.add("scene3d-canvas");
         scene = handle;
+        if (nativeApp() && sidePanel !== null && hudObserver === null && typeof ResizeObserver !== "undefined") {
+          lastHudWidth = sidePanel.getBoundingClientRect().width;
+          hudObserver = new ResizeObserver(() => {
+            const width = sidePanel.getBoundingClientRect().width;
+            if (Math.abs(width - lastHudWidth) < 1) return;
+            lastHudWidth = width;
+            scene?.resize();
+          });
+          hudObserver.observe(sidePanel);
+        }
         starting = false;
         (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = {
           info: () => scene?.info() ?? null,
@@ -92,6 +114,8 @@ export function mountInstant3D(
       disposed = true;
       scene?.destroy();
       scene = null;
+      hudObserver?.disconnect();
+      hudObserver = null;
       disposeHud?.();
       (window as unknown as { __bocchi3d?: unknown }).__bocchi3d = undefined;
       app?.classList.remove("use-3d");
